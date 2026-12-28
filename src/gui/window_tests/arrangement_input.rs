@@ -128,7 +128,7 @@ fn shift_and_a_drag_on_the_ruler_scrub() {
             (live, ArrangementUi::default(), Vec::new()),
         );
     harness.step();
-    let area = harness.state().1.timeline;
+    let area = harness.state().1.view.timeline;
     // One bar has 96 points. The ruler is over the timeline.
     let at = |bar: f32| Pos2::new(area.left() + bar * 96.0, area.top() - 8.0);
     let tick = |x: f32| f64::from(x - area.left()) * 40.0;

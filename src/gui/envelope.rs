@@ -28,6 +28,7 @@ use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope
 use super::actions::{Action, AutomationAction};
 use crate::controller::{AutomationShape, ScaleFrom, ShapeEdit, ValueScale};
 use crate::gui::info::Hint;
+pub use crate::gui::time_axis::TimeAxis;
 
 /// The radius of a point in points.
 const POINT_RADIUS: f32 = 4.0;
@@ -46,29 +47,6 @@ const LINE_HIT: f32 = 6.0;
 
 /// The size of the texts of the value scale and the value labels.
 const LABEL_SIZE: f32 = 9.5;
-
-/// The conversion between ticks and x positions of a view.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TimeAxis {
-    /// The x position of tick `scroll`.
-    pub left: f32,
-    /// The tick at `left`.
-    pub scroll: f64,
-    /// The points for one tick.
-    pub points_per_tick: f64,
-}
-
-impl TimeAxis {
-    /// The x position of a tick.
-    pub fn x_of(&self, tick: f64) -> f32 {
-        self.left + ((tick - self.scroll) * self.points_per_tick) as f32
-    }
-
-    /// The tick at an x position.
-    pub fn tick_of(&self, x: f32) -> f64 {
-        self.scroll + f64::from(x - self.left) / self.points_per_tick
-    }
-}
 
 /// A drag on a lane that is in progress.
 #[derive(Debug, Clone, PartialEq)]

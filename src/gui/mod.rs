@@ -125,6 +125,7 @@ mod synth_ui;
 mod tabs;
 mod text;
 mod theme;
+mod time_axis;
 mod time_grid;
 mod tools;
 mod track_controls;

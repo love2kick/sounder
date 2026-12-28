@@ -87,21 +87,21 @@ fn big_project_frames() {
     };
     // Fit the song in the view: all clips of the rows in view show.
     // The audio tracks are the second half: scroll them into view.
-    harness.state_mut().arrangement.zoom = 4.0;
-    harness.state_mut().arrangement.track_scroll = 1_792.0;
+    harness.state_mut().arrangement.view.zoom = 4.0;
+    harness.state_mut().arrangement.view.track_scroll = 1_792.0;
     for _ in 0..200 {
         frames(&mut harness, 1);
         std::thread::sleep(Duration::from_millis(5));
     }
     measure(&mut harness, "arrangement still", &|_, _| {});
     measure(&mut harness, "arrangement scroll", &|app, frame| {
-        app.arrangement.scroll = (frame % 30) as f64 * 240.0;
+        app.arrangement.view.scroll = (frame % 30) as f64 * 240.0;
     });
     measure(&mut harness, "arrangement track scroll", &|app, frame| {
-        app.arrangement.track_scroll = 1_792.0 + (frame % 30) as f32 * 7.0;
+        app.arrangement.view.track_scroll = 1_792.0 + (frame % 30) as f32 * 7.0;
     });
     measure(&mut harness, "arrangement zoom", &|app, frame| {
-        app.arrangement.zoom = 4.0 * 1.1_f32.powi((frame % 16) as i32 - 8);
+        app.arrangement.view.zoom = 4.0 * 1.1_f32.powi((frame % 16) as i32 - 8);
     });
     harness.state_mut().view = View::Session;
     frames(&mut harness, 3);

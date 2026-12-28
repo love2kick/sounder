@@ -38,7 +38,7 @@ fn space(harness: &mut Window, shift: bool) -> Vec<String> {
 /// Tell if the ruler shows the start marker "▶".
 fn mark_shows(harness: &Window) -> bool {
     let color = Palette::of_ctx(&harness.ctx).playhead;
-    let timeline = harness.state().arrangement.timeline;
+    let timeline = harness.state().arrangement.view.timeline;
     // The view tabs have a mark with the same color.
     let ruler = Rect::from_x_y_ranges(timeline.x_range(), timeline.top() - 26.0..=timeline.top());
     harness.output().shapes.iter().any(|clipped| {

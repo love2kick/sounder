@@ -381,21 +381,21 @@ fn a_new_lane_is_high_enough_and_in_the_view() {
     click_exact(&mut harness, "↕ Fit");
     frames(&mut harness, 3);
     assert!(rects_of(&harness, "A").is_empty(), "the rows are low");
-    harness.state_mut().arrangement.track_scroll = 10_000.0;
+    harness.state_mut().arrangement.view.track_scroll = 10_000.0;
     frames(&mut harness, 2);
     let last = tracks[23];
     let owner = AutomationOwner::Track(last);
     open_from_header(&mut harness, last);
     press_key(&mut harness, Key::Enter, Modifiers::NONE);
     frames(&mut harness, 3);
-    let view = harness.state().arrangement.timeline;
+    let view = harness.state().arrangement.view.timeline;
     let lane = harness.state().arrangement.lane_rect(last, 0).unwrap();
     assert!(lane.height() >= 28.0, "{lane:?}");
     assert!(view.expand(1.0).contains_rect(lane), "{lane:?} {view:?}");
 
     // Scrolled away in both directions, "Show automation" goes back to the lane.
     for (track, scroll) in [(last, 0.0), (tracks[0], 10_000.0)] {
-        harness.state_mut().arrangement.track_scroll = scroll;
+        harness.state_mut().arrangement.view.track_scroll = scroll;
         frames(&mut harness, 2);
         show_lane(&mut harness, track);
         frames(&mut harness, 3);
@@ -412,9 +412,9 @@ fn the_mark_ends_and_the_window_sleeps() {
     open_from_header(&mut harness, a);
     press_key(&mut harness, Key::Enter, Modifiers::NONE);
     frames(&mut harness, 2);
-    assert!(harness.state().arrangement.marked.is_some());
+    assert!(harness.state().arrangement.reveal.marked.is_some());
     wait_for(&mut harness, "a lane without a mark", |h| {
-        h.state().arrangement.marked.is_none()
+        h.state().arrangement.reveal.marked.is_none()
     });
     wait_for(&mut harness, "a quiet window", |h| {
         let output = &h.output().viewport_output[&egui::ViewportId::ROOT];

@@ -1,20 +1,21 @@
 use super::*;
+
 #[test]
 fn paste_goes_to_the_insert_position_and_moves_it() {
     let mut state = ArrangementUi::default();
     // Without a click the paste uses the play position.
-    assert_eq!(state.paste_position(0.0), 0.0);
+    assert_eq!(state.selection.paste_position(0.0), 0.0);
     // A click on a clip from 0 to 1920 puts the insert position at its end.
-    state.insert = Some(1920.0);
-    assert_eq!(state.paste_position(0.0), 1920.0);
+    state.selection.insert = Some(1920.0);
+    assert_eq!(state.selection.paste_position(0.0), 1920.0);
     // The pasted clips are selected, and the next paste goes after them.
     state.select_pasted(&[
         (TrackId(1), ClipId(7), 1920.0, 3840.0),
         (TrackId(2), ClipId(8), 1920.0, 5760.0),
     ]);
-    assert_eq!(state.selected, Some(ClipId(7)));
-    assert_eq!(state.extra, [ClipId(8)]);
-    assert_eq!(state.paste_position(0.0), 5760.0);
+    assert_eq!(state.selection.clip, Some(ClipId(7)));
+    assert_eq!(state.selection.extra, [ClipId(8)]);
+    assert_eq!(state.selection.paste_position(0.0), 5760.0);
 }
 
 /// Give a controller with three MIDI tracks and an arrangement state
@@ -41,11 +42,9 @@ fn three_rows() -> (Controller, ArrangementUi, Vec<TrackId>, Vec<ClipId>) {
             (*id, Rect::from_x_y_ranges(0.0..=1_000.0, top..=top + 50.0))
         })
         .collect();
-    let state = ArrangementUi {
-        timeline: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1_000.0, 250.0)),
-        rows,
-        ..ArrangementUi::default()
-    };
+    let mut state = ArrangementUi::default();
+    state.view.timeline = Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1_000.0, 250.0));
+    state.rows.tracks = rows;
     (controller, state, tracks, clips)
 }
 
@@ -83,4 +82,23 @@ fn shift_click_selects_the_clips_between_on_one_track() {
     );
     let other = controller.project().track(tracks[1]).unwrap();
     assert!(clips_between(other, clips[0], clips[1]).is_none());
+}
+
+#[test]
+fn ctrl_click_and_a_drag_keep_the_other_clips() {
+    let [a, b, c] = [ClipId(1), ClipId(2), ClipId(3)];
+    let mut selection = Selection::default();
+    selection.select(&[a]);
+    selection.toggle(b);
+    selection.toggle(c);
+    assert_eq!(selection.clips(), [a, b, c]);
+    // The last clip takes the place of a removed main clip.
+    selection.toggle(a);
+    assert_eq!(selection.clips(), [c, b]);
+    selection.select_for_drag(b);
+    assert_eq!(selection.clips(), [b, c]);
+    selection.select_for_drag(a);
+    assert_eq!(selection.clips(), [a]);
+    selection.clear();
+    assert!(selection.clips().is_empty());
 }

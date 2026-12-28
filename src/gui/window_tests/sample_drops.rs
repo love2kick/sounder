@@ -88,7 +88,7 @@ fn drop_sample_on_lane(mut harness: Harness<'static, SounderApp>) {
     // The views keep their place during the drag (the info view stays one
     // line): the lane is still under the pointer.
     assert!(
-        harness.state().arrangement.timeline.contains(to),
+        harness.state().arrangement.view.timeline.contains(to),
         "the lane moved away from the pointer"
     );
     assert!(

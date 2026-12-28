@@ -1,12 +1,12 @@
 //! The rows of the tracks and of the other channels: their heights and their places.
 
-use eframe::egui::{Pos2, Rect};
-use sounder_core::time::TimeSignature;
+use eframe::egui::{Color32, Pos2, Rect};
 use sounder_engine::{ChannelTarget, TrackId};
-use sounder_model::{AutomationOwner, TrackModel};
+use sounder_model::{AutomationOwner, AutomationTarget, Project, TrackModel};
 
-use super::{ArrangementUi, ROW_HEIGHT, lane_headers};
+use super::{ArrangementUi, HEADER_WIDTH, ROW_HEIGHT, lane_headers};
 use crate::controller::Controller;
+use crate::gui::menus;
 
 /// The height of an automation lane of a track with the default height, and
 /// of the lanes of the return tracks and the master, in points.
@@ -24,10 +24,13 @@ pub(super) const CHANNEL_ROW: f32 = 26.0;
 
 /// The clip row of track `index` in the timeline area.
 pub(super) fn row_timeline_rect(state: &ArrangementUi, index: usize) -> Rect {
-    let top = state.rows.get(index).map_or(0.0, |(_, row)| row.top());
+    let top = state.rows.top(index);
     Rect::from_min_max(
-        Pos2::new(state.timeline.left(), top),
-        Pos2::new(state.timeline.right(), top + state.clip_row(index)),
+        Pos2::new(state.view.timeline.left(), top),
+        Pos2::new(
+            state.view.timeline.right(),
+            top + state.rows.clip_height(index),
+        ),
     )
 }
 
@@ -117,71 +120,86 @@ pub(super) fn channel_height(controller: &Controller, owner: AutomationOwner) ->
     CHANNEL_ROW + lane_headers::total_height(lanes, project.lanes_folded(owner), LANE_HEIGHT)
 }
 
-impl ArrangementUi {
-    /// Tell if the view had no frame with tracks yet.
-    pub fn rows_are_empty(&self) -> bool {
-        self.rows.is_empty()
-    }
+/// The places of the rows in the last frame.
+pub(super) struct Rows {
+    /// The rows of the tracks (the clip row and the lanes), in the track order.
+    pub(super) tracks: Vec<(TrackId, Rect)>,
+    /// The automation rows of the return tracks and the master.
+    pub(super) channels: Vec<(AutomationOwner, Rect)>,
+    /// The clip row height of each track, in the track order.
+    pub(super) clip_heights: Vec<f32>,
+    /// The width of the track headers with the rails of the groups.
+    pub(super) header_width: f32,
+    /// The frames of the groups, for the window tests.
+    #[cfg(test)]
+    pub(super) frames: super::group_frames::Frames,
+}
 
-    /// Scroll to `track` in the next frame.
-    pub fn reveal_track(&mut self, track: TrackId) {
-        self.reveal_track = Some(track);
-    }
-
-    /// The height of the clip row of `track`: the height of a running edge
-    /// drag, the height of the track or the default height.
-    pub(super) fn row_height(&self, track: &TrackModel) -> f32 {
-        match self.height_drag {
-            Some((id, height)) if id == track.id => height.clamp(
-                sounder_model::MIN_TRACK_HEIGHT,
-                sounder_model::MAX_TRACK_HEIGHT,
-            ),
-            _ => track.height.unwrap_or(ROW_HEIGHT),
+impl Default for Rows {
+    fn default() -> Self {
+        Self {
+            tracks: Vec::new(),
+            channels: Vec::new(),
+            clip_heights: Vec::new(),
+            header_width: HEADER_WIDTH,
+            #[cfg(test)]
+            frames: super::group_frames::Frames::default(),
         }
     }
+}
 
-    /// The clip row height of the track at `index` in the last frame.
-    pub(super) fn clip_row(&self, index: usize) -> f32 {
-        self.clip_rows.get(index).copied().unwrap_or(ROW_HEIGHT)
+impl Rows {
+    /// The clip row height of the track at `index`.
+    pub(super) fn clip_height(&self, index: usize) -> f32 {
+        self.clip_heights.get(index).copied().unwrap_or(ROW_HEIGHT)
     }
 
-    /// Give the track header of a channel in the last frame: the place for the
-    /// window "Add automation". `None` if the header is not in the view.
-    pub fn header_rect(&self, channel: ChannelTarget) -> Option<Rect> {
-        let row = match channel {
-            ChannelTarget::Track(id) => self.rows.iter().find(|(track, _)| *track == id)?.1,
-            _ => {
-                let owner = AutomationOwner::of_channel(channel);
-                self.channel_rows.iter().find(|(o, _)| *o == owner)?.1
-            }
-        };
-        let column = Rect::from_x_y_ranges(
-            self.timeline.left() - self.header_width..=self.timeline.left(),
-            self.timeline.y_range(),
-        );
-        let header = row.intersect(column);
-        header.is_positive().then_some(header)
+    /// The top of the row of the track at `index`.
+    pub(super) fn top(&self, index: usize) -> f32 {
+        self.tracks.get(index).map_or(0.0, |(_, row)| row.top())
     }
 
-    /// Scroll so that the lane in `span` (its track, its top and its bottom, in
-    /// points from the top of the rows) is in the view, with its track if both fit.
-    pub(super) fn scroll_to_lane(&mut self, [track, top, bottom]: [f32; 3]) {
-        let view = self.timeline.height();
-        let first = if bottom - track <= view { track } else { top };
-        if bottom > self.track_scroll + view {
-            self.track_scroll = bottom - view;
+    /// The row of a track or of another channel, or `None` if it has no row.
+    pub(super) fn of_channel(&self, channel: ChannelTarget) -> Option<Rect> {
+        if let ChannelTarget::Track(id) = channel {
+            return Some(self.tracks.iter().find(|(track, _)| *track == id)?.1);
         }
-        self.track_scroll = self.track_scroll.min(first);
+        let owner = AutomationOwner::of_channel(channel);
+        Some(self.channels.iter().find(|(o, _)| *o == owner)?.1)
     }
+}
 
-    /// Give the track and the snapped position for a file drop at `position`, or `None`.
-    pub fn drop_target(&self, position: Pos2, signature: TimeSignature) -> Option<(TrackId, f64)> {
-        if !self.timeline.contains(position) {
-            return None;
-        }
-        let (track, _) = self.rows.iter().find(|(_, rect)| rect.contains(position))?;
-        Some((*track, self.snapped(self.tick_of(position.x), signature)))
-    }
+/// The lane and the track that the view goes to in the next frame.
+#[derive(Default)]
+pub(in crate::gui) struct Reveal {
+    /// The lane to scroll to and to mark (see [`ArrangementUi::reveal_lane`]).
+    pub(super) lane: Option<(AutomationOwner, AutomationTarget)>,
+    /// The track to scroll to.
+    pub(super) track: Option<TrackId>,
+    /// The lane with a mark, and the time until which it has the mark.
+    pub(in crate::gui) marked: Option<(AutomationOwner, AutomationTarget, f64)>,
+}
+
+/// A track with its place in the track order and its color.
+#[derive(Clone, Copy)]
+pub(super) struct TrackRow<'a> {
+    pub(super) track: &'a TrackModel,
+    pub(super) index: usize,
+    pub(super) color: Color32,
+}
+
+/// Give the tracks that show, in the track order.
+pub(super) fn shown_tracks(project: &Project) -> impl Iterator<Item = TrackRow<'_>> {
+    project
+        .tracks()
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| !project.is_hidden(track.id))
+        .map(|(index, track)| TrackRow {
+            track,
+            index,
+            color: menus::track_color(track, index),
+        })
 }
 
 #[cfg(test)]

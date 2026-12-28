@@ -1,12 +1,17 @@
 //! The content of the clips: waveforms and notes as meshes that stay between the frames.
 
-use eframe::egui::{self, Align2, Color32, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, Align2, Color32, Painter, Pos2, Rect, Stroke, Vec2};
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::ClipSource;
-use sounder_model::{ClipParams, TimelineClip, TimelineContent, TrackModel};
+use sounder_model::{
+    ClipId, ClipModel, ClipParams, MidiArrangementClip, TimelineContent, TrackModel,
+};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use super::ArrangementUi;
+use super::clip::ClipBlock;
+use crate::controller::Controller;
 use crate::gui::label_font;
 use crate::overview::Peaks;
 
@@ -16,7 +21,7 @@ use crate::overview::Peaks;
 type PeaksDone = (usize, Arc<Peaks>, ClipSource);
 
 /// The channel of the overviews that worker threads make.
-pub(super) type PeaksChannel = (
+type PeaksChannel = (
     std::sync::mpsc::Sender<PeaksDone>,
     std::sync::mpsc::Receiver<PeaksDone>,
 );
@@ -45,7 +50,7 @@ pub(super) struct WaveKey {
 /// What the note mesh of a MIDI clip depends on: the project revision (each
 /// note edit changes it), the tempo, the zoom and the size of the clip body.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct NotesKey {
+struct NotesKey {
     revision: u64,
     tempo: f64,
     points_per_tick: f64,
@@ -171,137 +176,11 @@ fn wave_mesh(
     mesh
 }
 
-/// Draw the content of a clip: the waveform overview of audio in memory, or the MIDI notes.
-pub(super) fn draw_content(
-    painter: &egui::Painter,
-    state: &mut ArrangementUi,
-    clip: &TimelineClip,
-    rect: Rect,
-    tempo: f64,
-    revision: u64,
-    missing: &[std::path::PathBuf],
-) {
-    let body = Rect::from_min_max(
-        Pos2::new(rect.left(), rect.top() + 16.0),
-        rect.max - Vec2::new(0.0, 2.0),
-    );
-    let visible = body.intersect(state.timeline);
-    if !visible.is_positive() {
-        return;
-    }
-    let ink = Color32::from_black_alpha(150);
-    match &clip.content {
-        TimelineContent::Audio(audio) => {
-            // The audio that plays: the render if it is ready. It plays at the
-            // project tempo, so its frames per tick do not depend on warp.
-            let played = audio.playback();
-            // The audio of an opened project comes from the import threads:
-            // a grey body until then, or the missing file.
-            if played.source.is_placeholder() {
-                let missing = clip
-                    .file
-                    .as_deref()
-                    .is_some_and(|file| missing.iter().any(|m| m == file));
-                painter.rect_filled(visible, 0.0, Color32::from_black_alpha(40));
-                painter.text(
-                    visible.left_center() + Vec2::new(4.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    if missing {
-                        "file is missing"
-                    } else {
-                        "loading…"
-                    },
-                    label_font(&painter.ctx().global_style()),
-                    ink,
-                );
-                return;
-            }
-            // A clip that streams from disk draws the overview of its cache
-            // file like a clip in memory (D94).
-            let params = played.params;
-            let fpt = sounder_model::frames_per_tick(played.sample_rate, tempo);
-            let key = WaveKey {
-                buffer: source_key(&played.source),
-                params,
-                frames_per_tick: fpt,
-                points_per_tick: state.points_per_tick(),
-                size: body.size(),
-            };
-            let cached =
-                (state.waves.get_mut(&clip.id)).and_then(|wave| wave.place(&key, body, visible));
-            let mesh = match cached {
-                Some(mesh) => Some(mesh),
-                None => state
-                    .peaks_or_start(&played.source, painter.ctx())
-                    .map(|peaks| {
-                        let width = state.timeline.width();
-                        let (entry, mesh) =
-                            ClipMesh::make(key, body, visible, width, |body, part| {
-                                wave_mesh(&peaks, &key, body, part, ink)
-                            });
-                        state.waves.insert(clip.id, entry);
-                        mesh
-                    }),
-            };
-            match mesh {
-                Some(mesh) => {
-                    painter.add(egui::Shape::Mesh(mesh));
-                }
-                // The overview of new audio comes from a worker thread.
-                None => {
-                    painter.rect_filled(visible, 0.0, Color32::from_black_alpha(40));
-                }
-            }
-            let content = params.content_frames().max(1);
-            let points_per_tick = state.points_per_tick();
-            if params.looped && content > 0 {
-                // Mark the start of each repeat of the content.
-                let pass = content as f64 / fpt;
-                let first = ((params.loop_offset as f64 / fpt) - pass).abs();
-                let mut tick = if params.loop_offset == 0 { pass } else { first };
-                while tick < clip.length(tempo) {
-                    let x = rect.left() + (tick * points_per_tick) as f32;
-                    if x > visible.left() && x < visible.right() {
-                        painter.vline(
-                            x,
-                            body.y_range(),
-                            Stroke::new(1.0, Color32::from_white_alpha(60)),
-                        );
-                    }
-                    tick += pass;
-                }
-            }
-        }
-        TimelineContent::Midi(midi) => {
-            // The notes are one mesh that changes only with the notes, the
-            // tempo or the place: a dense pattern is thousands of rectangles.
-            let key = NotesKey {
-                revision,
-                tempo,
-                points_per_tick: state.points_per_tick(),
-                size: body.size(),
-            };
-            let cached =
-                (state.notes.get_mut(&clip.id)).and_then(|notes| notes.place(&key, body, visible));
-            let mesh = cached.unwrap_or_else(|| {
-                let length = clip.length(tempo);
-                let width = state.timeline.width();
-                let (entry, mesh) = ClipMesh::make(key, body, visible, width, |body, part| {
-                    notes_mesh(midi, length, &key, body, part, ink)
-                });
-                state.notes.insert(clip.id, entry);
-                mesh
-            });
-            painter.add(egui::Shape::Mesh(mesh));
-        }
-    }
-}
-
 /// Make the mesh of the notes of a MIDI clip in the part `visible` of its
 /// `body`. `length` is the clip length in ticks. The clip starts at the left
 /// edge of the body.
 fn notes_mesh(
-    midi: &sounder_model::MidiArrangementClip,
+    midi: &MidiArrangementClip,
     length: f64,
     key: &NotesKey,
     body: Rect,
@@ -346,7 +225,159 @@ fn notes_mesh(
     mesh
 }
 
-impl ArrangementUi {
+/// The clip shapes of the last frame: they stay while nothing changes.
+pub(super) struct Shapes {
+    /// The waveform overviews, by the address of the audio data.
+    peaks: HashMap<usize, Arc<Peaks>>,
+    /// The overviews that worker threads make, by buffer address.
+    pending: HashSet<usize>,
+    /// The finished overviews of the worker threads.
+    done: PeaksChannel,
+    /// The waveform shapes of the last frame, by clip.
+    pub(super) waves: HashMap<ClipId, ClipMesh<WaveKey>>,
+    /// The notes of the visible part of each MIDI clip as one mesh.
+    notes: HashMap<ClipId, ClipMesh<NotesKey>>,
+}
+
+impl Default for Shapes {
+    fn default() -> Self {
+        Self {
+            peaks: HashMap::new(),
+            pending: HashSet::new(),
+            done: std::sync::mpsc::channel(),
+            waves: HashMap::new(),
+            notes: HashMap::new(),
+        }
+    }
+}
+
+/// The place of the content of a clip.
+struct ContentPlace {
+    /// The clip.
+    clip: ClipId,
+    /// The body of the clip under its title.
+    body: Rect,
+    /// The part of `body` in the view.
+    visible: Rect,
+    /// The width of the timeline in points.
+    view_width: f32,
+    points_per_tick: f64,
+    tempo: f64,
+}
+
+/// The color of the content of a clip.
+const INK: Color32 = Color32::from_black_alpha(150);
+
+/// Draw the content of a clip: the waveform overview of audio in memory, or the MIDI notes.
+pub(super) fn draw_content(
+    painter: &Painter,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    block: &ClipBlock<'_>,
+) {
+    let rect = block.rect;
+    let body = Rect::from_min_max(
+        Pos2::new(rect.left(), rect.top() + 16.0),
+        rect.max - Vec2::new(0.0, 2.0),
+    );
+    let visible = body.intersect(state.view.timeline);
+    if !visible.is_positive() {
+        return;
+    }
+    let place = ContentPlace {
+        clip: block.clip.id,
+        body,
+        visible,
+        view_width: state.view.timeline.width(),
+        points_per_tick: state.view.points_per_tick(),
+        tempo: block.tempo,
+    };
+    let length = block.clip.length(block.tempo);
+    match &block.clip.content {
+        TimelineContent::Audio(audio) => {
+            let played = audio.playback();
+            if played.source.is_placeholder() {
+                // The audio of an opened project comes from the import threads.
+                let file = block.clip.file.as_deref();
+                let mut missing = controller.missing_files().iter();
+                let missing = file.is_some_and(|file| missing.any(|m| m == file));
+                draw_no_audio(painter, visible, missing);
+            } else {
+                draw_wave(painter, &mut state.shapes, &place, &played, length);
+            }
+        }
+        TimelineContent::Midi(midi) => {
+            let revision = controller.project().revision();
+            let mesh = (state.shapes).notes_shape(&place, midi, length, revision);
+            painter.add(egui::Shape::Mesh(mesh));
+        }
+    }
+}
+
+/// Draw the grey body of a clip that has no audio yet, or whose file is missing.
+fn draw_no_audio(painter: &Painter, visible: Rect, missing: bool) {
+    painter.rect_filled(visible, 0.0, Color32::from_black_alpha(40));
+    painter.text(
+        visible.left_center() + Vec2::new(4.0, 0.0),
+        Align2::LEFT_CENTER,
+        if missing {
+            "file is missing"
+        } else {
+            "loading…"
+        },
+        label_font(&painter.ctx().global_style()),
+        INK,
+    );
+}
+
+/// Draw the waveform of the audio that plays, and a mark at each repeat of its content.
+/// `length` is the length of the clip in ticks.
+///
+/// The render of a warped clip plays at the project tempo, so its frames per tick do not
+/// depend on warp. A clip that streams from disk draws the overview of its cache file like a
+/// clip in memory (D94).
+fn draw_wave(
+    painter: &Painter,
+    shapes: &mut Shapes,
+    place: &ContentPlace,
+    played: &ClipModel,
+    length: f64,
+) {
+    let params = played.params;
+    let fpt = sounder_model::frames_per_tick(played.sample_rate, place.tempo);
+    let key = WaveKey {
+        buffer: source_key(&played.source),
+        params,
+        frames_per_tick: fpt,
+        points_per_tick: place.points_per_tick,
+        size: place.body.size(),
+    };
+    match shapes.wave_shape(place, key, &played.source, painter.ctx()) {
+        Some(mesh) => {
+            painter.add(egui::Shape::Mesh(mesh));
+        }
+        // The overview of new audio comes from a worker thread.
+        None => {
+            painter.rect_filled(place.visible, 0.0, Color32::from_black_alpha(40));
+        }
+    }
+    if !params.looped {
+        return;
+    }
+    let pass = params.content_frames().max(1) as f64 / fpt;
+    let first = ((params.loop_offset as f64 / fpt) - pass).abs();
+    let mut tick = if params.loop_offset == 0 { pass } else { first };
+    while tick < length {
+        let x = place.body.left() + (tick * place.points_per_tick) as f32;
+        if x > place.visible.left() && x < place.visible.right() {
+            let stroke = Stroke::new(1.0, Color32::from_white_alpha(60));
+            painter.vline(x, place.body.y_range(), stroke);
+        }
+        tick += pass;
+    }
+}
+
+impl Shapes {
     /// Give the waveform overview of an audio buffer. The first call makes it.
     #[cfg(test)]
     fn peaks_of(&mut self, buffer: &Arc<AudioBuffer>) -> Arc<Peaks> {
@@ -363,17 +394,17 @@ impl ArrangementUi {
     /// the view draws a grey body until then. A stream reads its cache file
     /// once (D94), or the overview file next to it.
     fn peaks_or_start(&mut self, source: &ClipSource, ctx: &egui::Context) -> Option<Arc<Peaks>> {
-        while let Ok((key, peaks, _source)) = self.peaks_done.1.try_recv() {
-            self.peaks_pending.remove(&key);
+        while let Ok((key, peaks, _source)) = self.done.1.try_recv() {
+            self.pending.remove(&key);
             self.peaks.insert(key, peaks);
         }
         let key = source_key(source);
         if let Some(peaks) = self.peaks.get(&key) {
             return Some(Arc::clone(peaks));
         }
-        if self.peaks_pending.insert(key) {
+        if self.pending.insert(key) {
             let source = source.clone();
-            let done = self.peaks_done.0.clone();
+            let done = self.done.0.clone();
             let ctx = ctx.clone();
             std::thread::spawn(move || {
                 // A stream without a readable file draws a flat line.
@@ -388,13 +419,61 @@ impl ArrangementUi {
         None
     }
 
+    /// Give the waveform `key` of a clip, or `None` while a worker thread makes its overview.
+    fn wave_shape(
+        &mut self,
+        place: &ContentPlace,
+        key: WaveKey,
+        source: &ClipSource,
+        ctx: &egui::Context,
+    ) -> Option<Arc<egui::Mesh>> {
+        let (body, visible) = (place.body, place.visible);
+        let cached = self.waves.get_mut(&place.clip);
+        if let Some(mesh) = cached.and_then(|wave| wave.place(&key, body, visible)) {
+            return Some(mesh);
+        }
+        let peaks = self.peaks_or_start(source, ctx)?;
+        let (entry, mesh) = ClipMesh::make(key, body, visible, place.view_width, |body, part| {
+            wave_mesh(&peaks, &key, body, part, INK)
+        });
+        self.waves.insert(place.clip, entry);
+        Some(mesh)
+    }
+
+    /// Give the notes of a MIDI clip of `length` ticks as one mesh. It changes only with the
+    /// notes, the tempo or the place: a dense pattern is thousands of rectangles.
+    fn notes_shape(
+        &mut self,
+        place: &ContentPlace,
+        midi: &MidiArrangementClip,
+        length: f64,
+        revision: u64,
+    ) -> Arc<egui::Mesh> {
+        let (body, visible) = (place.body, place.visible);
+        let key = NotesKey {
+            revision,
+            tempo: place.tempo,
+            points_per_tick: place.points_per_tick,
+            size: body.size(),
+        };
+        let cached = self.notes.get_mut(&place.clip);
+        if let Some(mesh) = cached.and_then(|notes| notes.place(&key, body, visible)) {
+            return mesh;
+        }
+        let (entry, mesh) = ClipMesh::make(key, body, visible, place.view_width, |body, part| {
+            notes_mesh(midi, length, &key, body, part, INK)
+        });
+        self.notes.insert(place.clip, entry);
+        mesh
+    }
+
     /// Remove the overviews of audio that no clip plays now, and the
     /// waveform shapes of removed clips.
-    pub(super) fn forget_unused_peaks(&mut self, tracks: &[TrackModel]) {
+    pub(super) fn forget_unused(&mut self, tracks: &[TrackModel]) {
         // The render of a warped clip is the audio that plays and that the
         // view draws: keep its overview, not only the one of the source.
-        let mut used = std::collections::HashSet::new();
-        let mut clips = std::collections::HashSet::new();
+        let mut used = HashSet::new();
+        let mut clips = HashSet::new();
         for clip in tracks.iter().flat_map(|t| &t.clips) {
             clips.insert(clip.id);
             if let TimelineContent::Audio(audio) = &clip.content {

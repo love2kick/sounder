@@ -135,7 +135,7 @@ fn the_arrangement_view_tells_that_the_grid_plays() {
     let place = |h: &Harness<'static, SounderApp>| {
         let tabs = ["Session", "Arrangement", "Mixer", "▶ Play", "■ Stop"];
         let mut rects: Vec<Rect> = tabs.iter().map(|t| rects_of(h, t)[0]).collect();
-        rects.push(h.state().arrangement.timeline);
+        rects.push(h.state().arrangement.view.timeline);
         rects.push(h.state().arrangement.timeline_rect(a, 0.0, BAR).unwrap());
         rects
     };
@@ -203,7 +203,7 @@ fn the_notice_fits_at_125_percent_and_in_all_themes() {
         report(&mut harness, Source::Grid, true);
         frames(&mut harness, 3);
         let button = rects_of(&harness, "Back to the Arrangement")[0];
-        let timeline = harness.state().arrangement.timeline;
+        let timeline = harness.state().arrangement.view.timeline;
         assert!(timeline.contains_rect(button), "{theme:?} {button:?}");
     }
 }

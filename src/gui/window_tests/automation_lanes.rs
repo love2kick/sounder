@@ -342,11 +342,12 @@ fn a_new_lane_of_the_user_unfolds_the_lanes() {
     let marked = harness
         .state()
         .arrangement
+        .reveal
         .marked
         .expect("the lane has a mark");
     assert_eq!((marked.0, marked.1), (owner, AutomationTarget::Pan));
     let lane = harness.state().arrangement.lane_rect(t.track, 4).unwrap();
-    let view = harness.state().arrangement.timeline;
+    let view = harness.state().arrangement.view.timeline;
     assert!(
         view.y_range().contains(lane.center().y),
         "{lane:?} {view:?}"
@@ -450,5 +451,5 @@ fn a_group_frame_holds_the_strip() {
     app.controller = Some(live);
     frames(&mut harness, 3);
     assert!(!folded(&harness, AutomationOwner::Track(t.track)));
-    assert!(harness.state().arrangement.marked.is_some());
+    assert!(harness.state().arrangement.reveal.marked.is_some());
 }

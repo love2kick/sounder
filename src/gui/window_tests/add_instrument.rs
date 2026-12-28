@@ -193,7 +193,7 @@ fn the_shortcuts_add_to_the_group_and_the_button_adds_at_the_end() {
         assert_eq!(controller(&harness).project().group_of(id), Some(bus));
     }
     // The button is under the last header: it scrolls into the view.
-    harness.state_mut().arrangement.track_scroll = f32::MAX;
+    harness.state_mut().arrangement.view.track_scroll = f32::MAX;
     frames(&mut harness, 2);
     click_exact(&mut harness, "+ Track");
     frames(&mut harness, 2);
@@ -364,7 +364,7 @@ fn the_view_scrolls_to_the_new_track() {
             .unwrap();
     }
     frames(&mut harness, 3);
-    harness.state_mut().arrangement.track_scroll = 0.0;
+    harness.state_mut().arrangement.view.track_scroll = 0.0;
     let first = order(&harness)[1];
     harness.state_mut().select_track(first);
     frames(&mut harness, 2);

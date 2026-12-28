@@ -274,7 +274,7 @@ impl SounderApp {
         if self.arrangement.header_rect(channel).is_none() {
             // The view has no frame yet, or the track is below it.
             let above = number.map_or(0, |n| n.saturating_sub(2));
-            self.arrangement.track_scroll = above as f32 * arrangement::ROW_HEIGHT;
+            self.arrangement.view.track_scroll = above as f32 * arrangement::ROW_HEIGHT;
             self.startup.automation = Some(choice.to_owned());
             return;
         }

@@ -317,7 +317,7 @@ fn fit_tracks_with_12_tracks_fills_the_timeline_height() {
         .map(|t| arrangement.row_rect(*t).expect("the row shows"))
         .collect();
     let total: f32 = rows.iter().map(Rect::height).sum();
-    let timeline = arrangement.timeline;
+    let timeline = arrangement.view.timeline;
     assert!(
         (total - timeline.height()).abs() < 1.0,
         "{total} {timeline:?}"
@@ -345,7 +345,7 @@ fn z_zooms_to_the_time_selection() {
     press_key(&mut harness, Key::Z, Modifiers::NONE);
     let (zoom, scroll, _) = harness.state().arrangement.view_place();
     assert_eq!(scroll, 2.0 * BAR);
-    let shown = f64::from(harness.state().arrangement.timeline.width() / zoom) * 960.0;
+    let shown = f64::from(harness.state().arrangement.view.timeline.width() / zoom) * 960.0;
     assert!((2.0 * BAR..2.2 * BAR).contains(&shown), "{shown} ticks");
 }
 
@@ -382,7 +382,7 @@ fn the_view_of_each_project_comes_back() {
     harness.state_mut().view = View::Arrangement;
     frames(&mut harness, 2);
     let full = harness.state().arrangement.view_place();
-    let shown = f64::from(harness.state().arrangement.timeline.width() / full.0) * 960.0;
+    let shown = f64::from(harness.state().arrangement.view.timeline.width() / full.0) * 960.0;
     assert!(
         (61.0 * BAR..70.0 * BAR).contains(&shown),
         "Fit: {shown} ticks"

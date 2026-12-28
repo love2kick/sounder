@@ -94,7 +94,7 @@ fn the_arrangement_menus_do_not_ask_the_agent() {
     let clip = controller(&harness).project().track(track).unwrap().clips[0].id;
     let at = timeline_clip(&harness, clip).center();
     check_menu_at(&mut harness, at, "Split here");
-    let ruler = harness.state().arrangement.timeline.top() - 4.0;
+    let ruler = harness.state().arrangement.view.timeline.top() - 4.0;
     check_menu_at(&mut harness, Pos2::new(at.x, ruler), "Add locator here");
     let row = harness.state().arrangement.row_rect(track).unwrap();
     let header = row.left_top() + egui::vec2(14.0, row.height() - 8.0);

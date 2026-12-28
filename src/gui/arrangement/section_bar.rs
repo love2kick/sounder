@@ -56,8 +56,8 @@ pub(super) fn show(
     actions: &mut Vec<Action>,
 ) {
     let rect = Rect::from_min_size(
-        Pos2::new(state.timeline.left(), state.ruler_top - HEIGHT),
-        Vec2::new(state.timeline.width(), HEIGHT),
+        Pos2::new(state.view.timeline.left(), state.view.ruler_top - HEIGHT),
+        Vec2::new(state.view.timeline.width(), HEIGHT),
     );
     let palette = Palette::of_ui(ui);
     let font = label_font(ui.style());
@@ -75,16 +75,16 @@ pub(super) fn show(
         return;
     }
     if ui.input(|i| i.key_pressed(Key::Escape)) {
-        state.section_drag = None;
+        state.drags.section = None;
     }
-    let selected = state.selected_section(&sections);
+    let selected = state.selection.section_index(&sections);
     for (index, section) in sections.iter().enumerate() {
         let block = Rect::from_x_y_ranges(
-            state.x_of(section.start)..=state.x_of(section.end) - 1.0,
+            state.view.x_of(section.start)..=state.view.x_of(section.end) - 1.0,
             rect.y_range().shrink(1.0),
         );
         let visible = block.intersect(rect);
-        if !visible.is_positive() && state.section_drag != Some(index) {
+        if !visible.is_positive() && state.drags.section != Some(index) {
             continue;
         }
         // A light tint: the bar must not outshine the clips.
@@ -129,17 +129,17 @@ pub(super) fn show(
             actions.push(TransportAction::LoopTicks(section.start, section.end).into());
         }
         if response.drag_started() {
-            state.section_drag = Some(index);
+            state.drags.section = Some(index);
         }
-        if state.section_drag == Some(index)
+        if state.drags.section == Some(index)
             && let Some(pointer) = response.interact_pointer_pos()
         {
-            let pointer = state.in_view(pointer);
-            let place = nearest_place(&sections, state.tick_of(pointer.x));
+            let pointer = state.view.in_view(pointer);
+            let place = nearest_place(&sections, state.view.tick_of(pointer.x));
             let copy = copies(ui);
             let moves = place != index && place != index + 1;
             if response.drag_stopped() {
-                state.section_drag = None;
+                state.drags.section = None;
                 if copy {
                     actions.push(SongAction::Section(SectionEdit::Duplicate(index, place)).into());
                 } else if moves {
@@ -208,8 +208,8 @@ fn draw_drop(
 ) {
     let palette = Palette::of_ui(ui);
     let area = Rect::from_min_max(
-        Pos2::new(state.timeline.left(), state.ruler_top - HEIGHT),
-        state.timeline.max,
+        Pos2::new(state.view.timeline.left(), state.view.ruler_top - HEIGHT),
+        state.view.timeline.max,
     );
     let painter = ui.ctx().layer_painter(eframe::egui::LayerId::new(
         eframe::egui::Order::Foreground,
@@ -221,9 +221,9 @@ fn draw_drop(
         .map(|s| s.start)
         .or(sections.last().map(|s| s.end))
         .unwrap_or_default();
-    let x = state.x_of(tick);
+    let x = state.view.x_of(tick);
     painter.vline(x, area.y_range(), Stroke::new(2.0, palette.drop));
-    let width = state.x_of(sections[index].end) - state.x_of(sections[index].start);
+    let width = state.view.x_of(sections[index].end) - state.view.x_of(sections[index].start);
     painter.rect_filled(
         Rect::from_min_size(Pos2::new(x, area.top()), Vec2::new(width, HEIGHT)),
         2.0,

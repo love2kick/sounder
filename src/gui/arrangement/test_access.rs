@@ -12,26 +12,26 @@ impl ArrangementUi {
     /// The rectangle of a section in the section bar, for the window tests.
     pub fn section_rect(&self, section: &Section) -> Rect {
         Rect::from_x_y_ranges(
-            self.x_of(section.start)..=self.x_of(section.end),
-            self.ruler_top - section_bar::HEIGHT..=self.ruler_top,
+            self.view.x_of(section.start)..=self.view.x_of(section.end),
+            self.view.ruler_top - section_bar::HEIGHT..=self.view.ruler_top,
         )
     }
 
     /// The clip row of `track` in the last frame (the header and the timeline),
     /// for the window tests.
     pub(in crate::gui) fn row_rect(&self, track: TrackId) -> Option<Rect> {
-        let index = self.rows.iter().position(|(id, _)| *id == track)?;
-        let row = self.rows[index].1;
+        let index = self.rows.tracks.iter().position(|(id, _)| *id == track)?;
+        let row = self.rows.tracks[index].1;
         Some(Rect::from_min_size(
             row.min,
-            Vec2::new(row.width(), self.clip_row(index)),
+            Vec2::new(row.width(), self.rows.clip_height(index)),
         ))
     }
 
     /// The frames of the groups in the last frame with their group tracks, for
     /// the window tests.
     pub(in crate::gui) fn group_rects(&self) -> Vec<(TrackId, Rect)> {
-        self.frames.rects(self)
+        self.rows.frames.rects(self)
     }
 
     /// Give the screen rectangle of the clip row part from `start` to `end`
@@ -43,19 +43,22 @@ impl ArrangementUi {
         end: f64,
     ) -> Option<Rect> {
         // The first row of a track is its clip row, the lanes follow.
-        let (_, row) = self.rows.iter().find(|(id, _)| *id == track)?;
+        let (_, row) = self.rows.tracks.iter().find(|(id, _)| *id == track)?;
         let rect = Rect::from_x_y_ranges(
-            self.x_of(start)..=self.x_of(end),
+            self.view.x_of(start)..=self.view.x_of(end),
             row.top() + 2.0..=row.bottom() - 2.0,
         );
-        Some(rect.intersect(self.timeline))
+        Some(rect.intersect(self.view.timeline))
     }
 
     /// The rectangle of automation lane `lane` of a track, for the window tests.
     pub(in crate::gui) fn lane_rect(&self, track: TrackId, lane: usize) -> Option<Rect> {
-        let index = self.rows.iter().position(|(id, _)| *id == track)?;
-        let (top, row) = (self.rows[index].1.top(), self.clip_row(index));
-        let (left, right) = (self.timeline.left(), self.timeline.right());
+        let index = self.rows.tracks.iter().position(|(id, _)| *id == track)?;
+        let (top, row) = (
+            self.rows.tracks[index].1.top(),
+            self.rows.clip_height(index),
+        );
+        let (left, right) = (self.view.timeline.left(), self.view.timeline.right());
         Some(lane_rect_at(top + row, lane_height(row), lane, left, right))
     }
 
@@ -69,30 +72,30 @@ impl ArrangementUi {
     ) -> Option<Pos2> {
         let rect = self.lane_rect(track, lane)?;
         Some(Pos2::new(
-            self.x_of(point.0),
+            self.view.x_of(point.0),
             envelope::y_of(rect, scale, point.1),
         ))
     }
 
     /// The time selection (tracks, start and end in ticks), for the window tests.
     pub fn time_selection(&self) -> Option<(Vec<TrackId>, f64, f64)> {
-        let range = self.range.as_ref()?;
+        let range = self.selection.range.as_ref()?;
         Some((range.tracks.clone(), range.start, range.end))
     }
 
     /// The selected clips, for the window tests.
     pub(in crate::gui) fn selected_clips(&self) -> Vec<ClipId> {
-        self.selection()
+        self.selection.clips()
     }
 
     /// The overview strip of the last frame and the left edge of the view in
     /// ticks, for the window tests.
     pub(in crate::gui) fn overview_state(&self) -> (Rect, f64) {
-        (self.overview_rect, self.scroll)
+        (self.overview.rect, self.view.scroll)
     }
 
     /// Tell if the view drew the waveform of clip `id` in the last frame.
     pub(in crate::gui) fn has_wave(&self, id: ClipId) -> bool {
-        self.waves.contains_key(&id)
+        self.shapes.waves.contains_key(&id)
     }
 }

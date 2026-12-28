@@ -1,6 +1,6 @@
 //! The overview strip of the full song above the ruler.
 
-use eframe::egui::{self, CursorIcon, Id, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use eframe::egui::{self, CursorIcon, Id, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2};
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
 use sounder_model::TrackModel;
 use std::sync::Arc;
@@ -20,7 +20,7 @@ const OVERVIEW_EDGE: f32 = 5.0;
 
 /// What a drag on the overview strip changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum OverviewDrag {
+enum OverviewDrag {
     /// Move the view: the pointer tick minus this offset is the left edge.
     Move(f64),
     /// Move the left edge of the view: the right edge (ticks) stays.
@@ -31,16 +31,68 @@ pub(super) enum OverviewDrag {
 
 /// The values that the clip shapes of the overview depend on.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct OverviewKey {
+struct OverviewKey {
     revision: u64,
     tempo: f64,
     rect: Rect,
     length: f64,
 }
 
-/// The ruler: bar numbers, locators, time signature changes and the loop band.
-/// A click locates, a drag sets the loop. The context menu adds a locator or
-/// a time signature change.
+/// The overview strip of the full song.
+pub(super) struct Overview {
+    /// Tells if the strip shows above the ruler.
+    pub(super) shows: bool,
+    /// The place of the strip in this frame. It has no height if the strip does not show.
+    pub(super) rect: Rect,
+    /// A drag on the strip.
+    drag: Option<OverviewDrag>,
+    /// The clip shapes, made again after an edit.
+    mesh: Option<(OverviewKey, Arc<egui::Mesh>)>,
+}
+
+impl Default for Overview {
+    fn default() -> Self {
+        Self {
+            shows: true,
+            rect: Rect::NOTHING,
+            drag: None,
+            mesh: None,
+        }
+    }
+}
+
+impl Overview {
+    /// Give the clip shapes for `key`: the ones of the last frame if nothing changed.
+    fn mesh_for(&mut self, controller: &Controller, key: OverviewKey) -> Arc<egui::Mesh> {
+        if let Some((old, mesh)) = &self.mesh
+            && *old == key
+        {
+            return Arc::clone(mesh);
+        }
+        let mesh = Arc::new(overview_mesh(controller, key.rect, key.length, key.tempo));
+        self.mesh = Some((key, Arc::clone(&mesh)));
+        mesh
+    }
+}
+
+/// The time axis of the strip: the full song in its width.
+#[derive(Clone, Copy)]
+struct Strip {
+    rect: Rect,
+    /// The length in ticks that the strip shows.
+    length: f64,
+}
+
+impl Strip {
+    fn x_of(&self, tick: f64) -> f32 {
+        self.rect.left() + (tick / self.length) as f32 * self.rect.width()
+    }
+
+    fn tick_of(&self, x: f32) -> f64 {
+        f64::from((x - self.rect.left()) / self.rect.width()) * self.length
+    }
+}
+
 /// Give the length in ticks that the overview strip shows: the song, the
 /// visible range and some room after them.
 fn overview_length(song_end: f64, view_end: f64, signature: TimeSignature) -> f64 {
@@ -49,12 +101,7 @@ fn overview_length(song_end: f64, view_end: f64, signature: TimeSignature) -> f6
 }
 
 /// Make the clip shapes of the overview: one thin row for each shown track.
-pub(super) fn overview_mesh(
-    controller: &Controller,
-    rect: Rect,
-    length: f64,
-    tempo: f64,
-) -> egui::Mesh {
+fn overview_mesh(controller: &Controller, rect: Rect, length: f64, tempo: f64) -> egui::Mesh {
     let project = controller.project();
     let tracks: Vec<(usize, &TrackModel)> = project
         .tracks()
@@ -94,49 +141,24 @@ pub(super) fn overview_mesh(
 ///
 /// A drag in the frame moves the view, a drag of a frame edge zooms, and a
 /// click or a drag outside the frame centers the view on the pointer.
-pub(super) fn overview(ui: &mut Ui, controller: &Controller, state: &mut ArrangementUi) {
-    let rect = state.overview_rect;
+pub(super) fn overview(ui: &Ui, controller: &Controller, state: &mut ArrangementUi) {
+    let rect = state.overview.rect;
     if !rect.is_positive() {
         return;
     }
     let settings = controller.settings();
-    let tempo = settings.tempo;
-    let song_end = controller.project().arrangement_end(tempo);
-    let visible = state.visible_ticks();
-    let length = overview_length(song_end, state.scroll + visible, settings.time_signature);
-    let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
-    let key = OverviewKey {
-        revision: controller.project().revision(),
-        tempo,
+    let song_end = controller.project().arrangement_end(settings.tempo);
+    let view_end = state.view.scroll + state.view.visible_ticks();
+    let strip = Strip {
         rect,
-        length,
+        length: overview_length(song_end, view_end, settings.time_signature),
     };
-    let mesh = match &state.overview_mesh {
-        Some((old, mesh)) if *old == key => Arc::clone(mesh),
-        _ => {
-            let mesh = Arc::new(overview_mesh(controller, rect, length, tempo));
-            state.overview_mesh = Some((key, Arc::clone(&mesh)));
-            mesh
-        }
-    };
-    painter.add(egui::Shape::Mesh(mesh));
-    let x_of = |tick: f64| rect.left() + (tick / length) as f32 * rect.width();
-    let tick_of = |x: f32| f64::from((x - rect.left()) / rect.width()) * length;
     let frame = Rect::from_x_y_ranges(
-        x_of(state.scroll)..=x_of(state.scroll + visible).max(x_of(state.scroll) + 3.0),
+        strip.x_of(state.view.scroll)
+            ..=(strip.x_of(view_end)).max(strip.x_of(state.view.scroll) + 3.0),
         rect.y_range(),
     );
-    let accent = ui.visuals().selection.stroke.color;
-    painter.rect_filled(frame, 2.0, accent.gamma_multiply(0.12));
-    painter.rect_stroke(frame, 2.0, Stroke::new(1.5, accent), StrokeKind::Inside);
-    let play = x_of(settings.position);
-    painter.vline(
-        play,
-        rect.y_range(),
-        Stroke::new(1.0, Palette::of_ui(ui).playhead),
-    );
-
+    paint(ui, controller, state, strip, frame);
     let response = ui
         .interact(
             rect,
@@ -147,70 +169,106 @@ pub(super) fn overview(ui: &mut Ui, controller: &Controller, state: &mut Arrange
             "Overview of the song. Drag the frame: move the view. Drag a frame edge: zoom. \
              Click: show this place. Right-click: hide it.",
         );
-    let near_edge = |x: f32| {
-        (x - frame.left()).abs() <= OVERVIEW_EDGE || (x - frame.right()).abs() <= OVERVIEW_EDGE
-    };
-    if let Some(pointer) = response.hover_pos() {
-        let icon = if near_edge(pointer.x)
-            || state
-                .overview_drag
-                .is_some_and(|d| matches!(d, OverviewDrag::Start(_) | OverviewDrag::End(_)))
-        {
-            CursorIcon::ResizeHorizontal
-        } else {
-            CursorIcon::Grab
-        };
-        ui.ctx().set_cursor_icon(icon);
-    }
-    let press = ui.input(|input| input.pointer.press_origin());
-    if response.drag_started()
-        && let Some(position) = press.or_else(|| response.interact_pointer_pos())
-    {
-        let tick = tick_of(position.x);
-        let end = state.scroll + visible;
-        state.overview_drag = Some(if (position.x - frame.left()).abs() <= OVERVIEW_EDGE {
-            OverviewDrag::Start(end)
-        } else if (position.x - frame.right()).abs() <= OVERVIEW_EDGE {
-            OverviewDrag::End(state.scroll)
-        } else if frame.x_range().contains(position.x) {
-            OverviewDrag::Move(tick - state.scroll)
-        } else {
-            OverviewDrag::Move(visible / 2.0)
-        });
-    }
-    let pointer = response.interact_pointer_pos();
-    if let (Some(drag), Some(pointer)) = (state.overview_drag, pointer) {
-        let tick = tick_of(pointer.x).max(0.0);
-        // The shortest view of a drag of an edge: one beat.
-        let shortest = f64::from(TICKS_PER_QUARTER);
-        match drag {
-            OverviewDrag::Move(offset) => state.scroll = (tick - offset).max(0.0),
-            OverviewDrag::Start(end) => {
-                state.zoom_to_exact(tick.min(end - shortest).max(0.0), end);
-            }
-            OverviewDrag::End(start) => {
-                state.zoom_to_exact(start, tick.max(start + shortest));
-            }
-        }
-        state.follow = false;
-    }
-    if response.drag_stopped() {
-        state.overview_drag = None;
-    }
-    if response.clicked()
-        && let Some(pointer) = pointer
-    {
-        state.scroll = (tick_of(pointer.x) - visible / 2.0).max(0.0);
-        state.follow = false;
-    }
+    show_cursor(ui, state.overview.drag, frame, &response);
+    move_view(ui, state, strip, frame, &response);
     response.context_menu(|ui| {
         if ui
             .button("Hide the overview")
             .hint("The ruler menu shows it again")
             .clicked()
         {
-            state.overview = false;
+            state.overview.shows = false;
             ui.close();
         }
     });
+}
+
+/// Paint the clips, the `frame` of the visible range and the play head.
+fn paint(ui: &Ui, controller: &Controller, state: &mut ArrangementUi, strip: Strip, frame: Rect) {
+    let Strip { rect, length } = strip;
+    let settings = controller.settings();
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+    let key = OverviewKey {
+        revision: controller.project().revision(),
+        tempo: settings.tempo,
+        rect,
+        length,
+    };
+    let mesh = state.overview.mesh_for(controller, key);
+    painter.add(egui::Shape::Mesh(mesh));
+    let accent = ui.visuals().selection.stroke.color;
+    painter.rect_filled(frame, 2.0, accent.gamma_multiply(0.12));
+    painter.rect_stroke(frame, 2.0, Stroke::new(1.5, accent), StrokeKind::Inside);
+    painter.vline(
+        strip.x_of(settings.position),
+        rect.y_range(),
+        Stroke::new(1.0, Palette::of_ui(ui).playhead),
+    );
+}
+
+/// Show with the cursor if a drag at the pointer zooms or moves the view.
+fn show_cursor(ui: &Ui, drag: Option<OverviewDrag>, frame: Rect, response: &Response) {
+    let Some(pointer) = response.hover_pos() else {
+        return;
+    };
+    let near_edge = [frame.left(), frame.right()]
+        .iter()
+        .any(|edge| (pointer.x - edge).abs() <= OVERVIEW_EDGE);
+    let zooms = matches!(drag, Some(OverviewDrag::Start(_) | OverviewDrag::End(_)));
+    ui.ctx().set_cursor_icon(if near_edge || zooms {
+        CursorIcon::ResizeHorizontal
+    } else {
+        CursorIcon::Grab
+    });
+}
+
+/// Give what a drag with the press at `x` changes.
+fn drag_at(state: &ArrangementUi, strip: Strip, frame: Rect, x: f32) -> OverviewDrag {
+    let visible = state.view.visible_ticks();
+    if (x - frame.left()).abs() <= OVERVIEW_EDGE {
+        OverviewDrag::Start(state.view.scroll + visible)
+    } else if (x - frame.right()).abs() <= OVERVIEW_EDGE {
+        OverviewDrag::End(state.view.scroll)
+    } else if frame.x_range().contains(x) {
+        OverviewDrag::Move(strip.tick_of(x) - state.view.scroll)
+    } else {
+        OverviewDrag::Move(visible / 2.0)
+    }
+}
+
+/// Move and zoom the view with the drags and the clicks on the strip.
+fn move_view(ui: &Ui, state: &mut ArrangementUi, strip: Strip, frame: Rect, response: &Response) {
+    let visible = state.view.visible_ticks();
+    let press = ui.input(|input| input.pointer.press_origin());
+    if response.drag_started()
+        && let Some(position) = press.or_else(|| response.interact_pointer_pos())
+    {
+        state.overview.drag = Some(drag_at(state, strip, frame, position.x));
+    }
+    let pointer = response.interact_pointer_pos();
+    if let (Some(drag), Some(pointer)) = (state.overview.drag, pointer) {
+        let tick = strip.tick_of(pointer.x).max(0.0);
+        // The shortest view of a drag of an edge: one beat.
+        let shortest = f64::from(TICKS_PER_QUARTER);
+        match drag {
+            OverviewDrag::Move(offset) => state.view.scroll = (tick - offset).max(0.0),
+            OverviewDrag::Start(end) => {
+                (state.view).zoom_to_exact(tick.min(end - shortest).max(0.0), end);
+            }
+            OverviewDrag::End(start) => {
+                (state.view).zoom_to_exact(start, tick.max(start + shortest));
+            }
+        }
+        state.view.follow = false;
+    }
+    if response.drag_stopped() {
+        state.overview.drag = None;
+    }
+    if response.clicked()
+        && let Some(pointer) = pointer
+    {
+        state.view.scroll = (strip.tick_of(pointer.x) - visible / 2.0).max(0.0);
+        state.view.follow = false;
+    }
 }

@@ -30,7 +30,7 @@ pub(super) fn song(view: View) -> (Window, Vec<TrackId>, [ClipId; 2]) {
     let mut saved = crate::settings::Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
     let mut harness = open_window(live, saved, view);
-    harness.state_mut().arrangement.zoom = 24.0;
+    harness.state_mut().arrangement.view.zoom = 24.0;
     harness.state_mut().arrangement.set_follow(false);
     frames(&mut harness, 3);
     (harness, tracks, clips)
@@ -68,19 +68,20 @@ fn scroll(harness: &Window) -> (f64, f32) {
 }
 
 fn set_scroll(harness: &mut Window, time: f64, tracks: f32) {
-    harness.state_mut().arrangement.scroll = time;
-    harness.state_mut().arrangement.track_scroll = tracks;
+    harness.state_mut().arrangement.view.scroll = time;
+    harness.state_mut().arrangement.view.track_scroll = tracks;
     frames(harness, 2);
 }
 
 pub(super) fn timeline(harness: &Window) -> Rect {
-    harness.state().arrangement.timeline
+    harness.state().arrangement.view.timeline
 }
 
 /// The tick at `x` of the timeline.
 fn tick_at(harness: &Window, x: f32) -> f64 {
     let state = &harness.state().arrangement;
-    state.scroll + f64::from(x - state.timeline.left()) / f64::from(state.zoom) * 960.0
+    state.view.scroll
+        + f64::from(x - state.view.timeline.left()) / f64::from(state.view.zoom) * 960.0
 }
 
 /// The track under `at` in the Arrangement.
@@ -372,7 +373,7 @@ fn only_a_drag_at_an_edge_asks_for_frames() {
 
     // A press on a clip in the edge zone: the first frames of the drag scroll nothing.
     press_key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.state_mut().arrangement.zoom = 200.0;
+    harness.state_mut().arrangement.view.zoom = 200.0;
     let start = 4.5 * BAR - f64::from(area.width() - 12.0) / 200.0 * 960.0;
     set_scroll(&mut harness, start, 0.0);
     let at = clip_center(&harness, tracks[0]);
@@ -564,7 +565,7 @@ fn a_tempo_point_goes_to_a_far_bar_and_back() {
         (point.tick, point.tempo)
     };
     let x_at = |h: &Window, tick: f64| {
-        area.left() + ((tick - scroll(h).0) / 960.0) as f32 * h.state().arrangement.zoom
+        area.left() + ((tick - scroll(h).0) / 960.0) as f32 * h.state().arrangement.view.zoom
     };
     let from = Pos2::new(x_at(&harness, 4.0 * BAR), y);
     let right = Pos2::new(area.right() - 1.0, y);

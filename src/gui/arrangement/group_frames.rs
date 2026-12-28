@@ -127,7 +127,7 @@ impl Frames {
 
     /// Give the frame of `run` with the headers and the timeline.
     fn rect(&self, state: &ArrangementUi, run: &Run) -> Rect {
-        let row = |place: usize| state.rows[self.visible[place]].1;
+        let row = |place: usize| state.rows.tracks[self.visible[place]].1;
         let (first, last) = (run.places.start, run.places.end - 1);
         let bands = self.runs.starts(first);
         let bands = bands.filter(|r| !r.headed && r.depth >= run.depth).count();
@@ -135,14 +135,14 @@ impl Frames {
         let ends = self.runs.ends(last).count() as f32 * LINE_STEP;
         // The band of the next track is under the lines.
         let bottom = row(last).bottom() - self.before.get(last + 1).copied().unwrap_or(0.0);
-        let left = state.timeline.left() - state.header_width;
+        let left = state.view.timeline.left() - state.rows.header_width;
         Rect::from_min_max(
             Pos2::new(
                 left + run.depth as f32 * self.rail(),
                 row(first).top() - bands as f32 * BAND,
             ),
             Pos2::new(
-                state.timeline.right() - run.depth as f32 * LINE_STEP,
+                state.view.timeline.right() - run.depth as f32 * LINE_STEP,
                 bottom - ends + lines + LINE,
             ),
         )
@@ -164,14 +164,14 @@ impl Frames {
         self.runs.all.iter().filter_map(move |run| {
             let rect = self.rect(state, run);
             let (track, color) = groups::group_track(project, run.group)?;
-            let shows = rect.y_range().intersects(state.timeline.y_range());
+            let shows = rect.y_range().intersects(state.view.timeline.y_range());
             shows.then_some((run, rect, track, color))
         })
     }
 
     /// Paint the lines of the frames on the timeline, under the clips.
     pub(super) fn paint_timeline(&self, ui: &Ui, project: &Project, state: &ArrangementUi) {
-        let painter = ui.painter_at(state.timeline);
+        let painter = ui.painter_at(state.view.timeline);
         let palette = Palette::of_ui(ui);
         for (run, rect, _, color) in self.shown(project, state) {
             let line = palette.group_line(color);
@@ -192,7 +192,7 @@ impl Frames {
     /// Give the top of the note and the lines under the track at `place`.
     fn note_top(&self, state: &ArrangementUi, place: usize) -> f32 {
         let index = self.visible[place];
-        state.rows[index].1.bottom() - self.extra(index)
+        state.rows.tracks[index].1.bottom() - self.extra(index)
     }
 
     /// Show the frames at the headers in `column`: the rails, the lines, the
@@ -208,7 +208,7 @@ impl Frames {
     ) {
         let project = controller.project();
         let palette = Palette::of_ui(ui);
-        let whole = ui.painter_at(state.timeline.with_min_x(column.left()));
+        let whole = ui.painter_at(state.view.timeline.with_min_x(column.left()));
         let mut ui = ui.new_child(UiBuilder::new().max_rect(column));
         ui.shrink_clip_rect(column);
         for (run, rect, track, color) in self.shown(project, state) {
@@ -283,7 +283,7 @@ impl Frames {
         let place = self
             .visible
             .iter()
-            .position(|index| state.rows[*index].0 == target.over);
+            .position(|index| state.rows.tracks[*index].0 == target.over);
         let run = place.and_then(|place| {
             let mut around = self.runs.around(place);
             around.find(|run| Some(run.group) == target.group)
@@ -302,7 +302,7 @@ impl Frames {
         state: &mut ArrangementUi,
         corner: Rect,
     ) {
-        let top = state.timeline.top();
+        let top = state.view.timeline.top();
         let hidden = self
             .shown(project, state)
             .filter(|(_, rect, _, _)| rect.top() + TITLE <= top && rect.bottom() > top + LINE)
@@ -328,7 +328,7 @@ impl Frames {
         });
         response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &text));
         if response.clicked() {
-            state.track_scroll += rect.top() - top;
+            state.view.track_scroll += rect.top() - top;
         }
     }
 }

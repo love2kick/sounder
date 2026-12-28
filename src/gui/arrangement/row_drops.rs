@@ -19,8 +19,7 @@ pub(super) fn slot_drop(
     controller: &Controller,
     state: &ArrangementUi,
     row: &egui::Response,
-    track: &TrackModel,
-    place: Place,
+    (track, place): (&TrackModel, Place),
     actions: &mut Vec<Action>,
 ) {
     let Place::Timeline(_, tick) = place else {
@@ -72,37 +71,37 @@ pub(super) fn slot_drop(
 }
 
 /// Draw a new MIDI clip with a drag on an empty row in Draw mode: show the
-/// clip while the drag runs and make it at the release.
+/// clip while the drag runs and make it at the release. `tick` is the snapped place of the
+/// pointer.
 pub(super) fn draw_new_clip(
     ui: &Ui,
     state: &mut ArrangementUi,
     row: &egui::Response,
-    track: TrackId,
-    tick: Option<f64>,
+    (track, tick): (TrackId, Option<f64>),
     signature: TimeSignature,
     actions: &mut Vec<Action>,
 ) {
     if row.drag_started()
         && let Some(tick) = tick
     {
-        state.clip_draw = Some((track, tick));
+        state.drags.new_clip = Some((track, tick));
     }
-    let Some((from_track, from)) = state.clip_draw.filter(|(t, _)| *t == track) else {
+    let Some((from_track, from)) = state.drags.new_clip.filter(|(t, _)| *t == track) else {
         return;
     };
     let to = tick.unwrap_or(from);
-    let (start, length) = state.drawn_clip(from, to, signature);
+    let (start, length) = state.grid.drawn_clip(from, to, signature);
     if row.drag_stopped() {
-        state.clip_draw = None;
+        state.drags.new_clip = None;
         actions.push(MidiClipAction::InsertOnTimeline(from_track, start, length).into());
         return;
     }
     let rect = Rect::from_x_y_ranges(
-        state.x_of(start)..=state.x_of(start + length),
+        state.view.x_of(start)..=state.view.x_of(start + length),
         row.rect.top() + 2.0..=row.rect.bottom() - 2.0,
     );
     let palette = Palette::of_ui(ui);
-    ui.painter_at(state.timeline).rect_stroke(
+    ui.painter_at(state.view.timeline).rect_stroke(
         rect,
         3.0,
         palette.stroke(2.0, palette.selected),

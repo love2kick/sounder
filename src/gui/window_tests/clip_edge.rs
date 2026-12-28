@@ -27,7 +27,7 @@ fn midi(harness: &Window, id: ClipId) -> MidiArrangementClip {
 /// The right edge of the frame that the drag draws.
 fn preview_end(harness: &Window) -> f32 {
     let selected = Palette::of_ctx(&harness.ctx).selected;
-    let timeline = harness.state().arrangement.timeline;
+    let timeline = harness.state().arrangement.view.timeline;
     let shapes = harness.output().shapes.iter();
     let mut frames = shapes.filter_map(|clipped| match &clipped.shape {
         egui::epaint::Shape::Rect(rect)

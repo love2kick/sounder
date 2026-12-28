@@ -180,7 +180,8 @@ The text names the development phase that added or measured a function
   away. A content with notes after the new end stays complete, so a longer clip shows
   them again. The project file needs no new field. The window draws a drag of an edge with
   the same trim (`draw_drag_preview`).
-- The start marker is window state (`ArrangementUi::start`), apart from the
+- The start marker is window state (`StartMarker` in
+  `src/gui/arrangement/start_marker.rs`), apart from the
   insert marker of the paste. The controller knows only the play position:
   `Controller::locate`, `locate_bar` and a second `stop` keep the last jump, and
   the window takes it each frame (`take_located`) and moves the marker. The
@@ -1260,6 +1261,10 @@ and panics. `assets/macos/Info.plist` declares the file type.
 - `SounderApp::step_history` runs each undo and redo of the window. It shows the text of
   `actions::step_history` in the status bar (`StatusNote`) and selects the track that the step added, or
   a neighbour of the selected track that it removed.
+- `arrangement::show` is a list of steps. Their order is the order of the layers: a later step
+  paints over an earlier one and gets the click where both have a widget. The state has a part for
+  each subject. Each drag has its own field in `Drags`, because the end of one drag and the start of
+  the next can come in the same frame.
 - `src/gui/arrangement/lane_headers.rs` draws the headers of the automation lanes and the strip of
   folded lanes. The names come from `Controller::target_label` (`TargetLabel`: the device and the
   parameter). It also names a lane of a frozen track or of a removed device, and never gives a device
@@ -2459,7 +2464,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/cli.rs`          | Command line flags                            |
 | `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
+| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs` and `arrangement/`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/gui/app.rs`      | The state of the window (`SounderApp`) and the list of the steps of a frame (`ui`) |
 | `src/gui/app/`        | The parts of the window application. Steps of a frame: `steps.rs` (follow the engine, the agents, the project), `input.rs` (keys, piano, focus), `panels.rs` (bars, browser, view), `file_drop.rs` (drags and files), `overlays.rs` (windows over the panels), `window_actions.rs` with `window_actions/` (the actions), `frame_times.rs` (next frame). `frame.rs`: what the steps share. State: `track_selection.rs`, `toasts.rs`, `dialogs.rs` with `dialog_files.rs`, `windows.rs`, `rename_window.rs`, `song_window.rs`, `whats_new.rs`, `startup.rs`, `meters.rs`, `key_queue.rs`. Functions by subject: `selection.rs`, `edits.rs`, `edit_keys.rs`, `shortcut_keys.rs`, `playing.rs`, `changes.rs`, `choosers.rs`, `file_flow.rs`, `main_menus.rs`, `saved.rs`, `status_bar.rs`, `tabs_view.rs` |
 | `src/gui/text.rs`     | The label fonts and the width of a button     |
@@ -2484,6 +2489,16 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/sections.rs` | Sections of the song: move, copy, delete |
 | `src/controller/shapes.rs` | Automation shapes, scale and stretch of automation points |
 | `src/gui/session/repeat.rs` | The repeat button of a slot and the choices of the menu "Loop" |
+| `src/gui/time_axis.rs` | The arithmetic of a time axis: ticks, points, zoom and scroll |
+| `src/gui/arrangement.rs` | The Arrangement view: its state in parts and the steps of a frame |
+| `src/gui/arrangement/requests.rs` | What the window, the menus and the project file ask of the view |
+| `src/gui/arrangement/{time_view,snap,selection,start_marker,drags}.rs` | The parts of the state: zoom, scroll and "Follow", the snap grid, the selection, the start marker, the drags that run |
+| `src/gui/arrangement/{rows,row_layout,row_input,row_drops}.rs` | The rows of the tracks: heights and places, the layout of a frame, clicks and drags on an empty place, drops |
+| `src/gui/arrangement/{clip,clip_content,clip_drag,clip_menu}.rs` | A clip: look and clicks, waveform and notes as meshes, drags, menu |
+| `src/gui/arrangement/{automation_lanes,take_lanes,tempo_lane}.rs` | The lanes under the clips and the tempo lane under the ruler |
+| `src/gui/arrangement/{headers,track_header}.rs` | The column of the headers, the header of one track |
+| `src/gui/arrangement/{overview,ruler,ruler_menu,locators}.rs` | The overview strip, the ruler, its menu and the locators |
+| `src/gui/arrangement/{toolbar,clip_controls,groove_menu,keyboard,background}.rs` | The toolbar, the controls of the selected clip, the Groove menu, the keys, the grid, the play head and the notices |
 | `src/gui/arrangement/section_bar.rs` | The section bar above the ruler |
 | `src/controller/clipboard.rs` | Arrangement clipboard: copy, cut and paste of clips and time ranges, delete, duplicate and insert time |
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |

@@ -339,7 +339,7 @@ fn ctrl_shift_l_loops_the_time_selection_and_the_slot_clip() {
 
 /// Tell if the ghost of a clip drag shows the copy mark.
 fn shows_copy_mark(harness: &Harness<'static, SounderApp>) -> bool {
-    let timeline = harness.state().arrangement.timeline;
+    let timeline = harness.state().arrangement.view.timeline;
     texts_in(harness, timeline)
         .iter()
         .any(|(text, _)| text == "+")

@@ -9,21 +9,21 @@ fn a_stop_with_follow_and_fit_show_the_start() {
     let mut harness = window();
     harness.state_mut().view = View::Arrangement;
     frames(&mut harness, 2);
-    harness.state_mut().arrangement.scroll = 200_000.0;
+    harness.state_mut().arrangement.view.scroll = 200_000.0;
     // The play head stopped at 0 after it was somewhere else.
-    harness.state_mut().arrangement.last_position = 50_000.0;
+    harness.state_mut().arrangement.view.last_position = 50_000.0;
     frames(&mut harness, 2);
     assert!(
-        harness.state().arrangement.scroll < 1.0,
+        harness.state().arrangement.view.scroll < 1.0,
         "the view follows the stop: {}",
-        harness.state().arrangement.scroll
+        harness.state().arrangement.view.scroll
     );
     // "Fit" from a scrolled view (Follow is off after a zoom) shows bar 1.
-    harness.state_mut().arrangement.scroll = 200_000.0;
+    harness.state_mut().arrangement.view.scroll = 200_000.0;
     frames(&mut harness, 1);
     click_button(&mut harness, "Fit");
     frames(&mut harness, 2);
-    assert_eq!(harness.state().arrangement.scroll, 0.0);
+    assert_eq!(harness.state().arrangement.view.scroll, 0.0);
 }
 
 /// A1: a Play that the engine does not confirm shows "Wait" in the button of
@@ -173,7 +173,7 @@ fn jumps_move_the_start_marker_and_a_recording_starts_there() {
     let (mut harness, [a, _]) = midi_window();
     let ruler = |h: &Harness<'static, SounderApp>, tick: f64| {
         let x = row_point(h, a, tick).x;
-        Pos2::new(x, h.state().arrangement.timeline.top() - 4.0)
+        Pos2::new(x, h.state().arrangement.view.timeline.top() - 4.0)
     };
     let at = ruler(&harness, 3.0 * BAR);
     click_at(&mut harness, at, Modifiers::NONE);

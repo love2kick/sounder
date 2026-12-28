@@ -1,5 +1,6 @@
 use super::*;
 use crate::overview::PEAK_BLOCK;
+
 #[test]
 fn the_overview_of_a_render_stays_while_its_clip_plays_it() {
     // Before phase 68 the view kept only the overview of the source and
@@ -27,10 +28,10 @@ fn the_overview_of_a_render_stays_while_its_clip_plays_it() {
         source: ClipSource::Memory(Arc::clone(&render)),
     });
     assert_eq!(audio.playback().source.frames(), 41_143);
-    let mut state = ArrangementUi::default();
-    let peaks = state.peaks_of(&render);
-    state.forget_unused_peaks(project.tracks());
-    assert!(Arc::ptr_eq(&peaks, &state.peaks_of(&render)));
+    let mut shapes = Shapes::default();
+    let peaks = shapes.peaks_of(&render);
+    shapes.forget_unused(project.tracks());
+    assert!(Arc::ptr_eq(&peaks, &shapes.peaks_of(&render)));
 }
 
 #[test]
