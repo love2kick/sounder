@@ -1,6 +1,8 @@
 //! The ruler above the notes: the bar numbers and the loop brace.
 
-use eframe::egui::{Align2, Color32, CursorIcon, Id, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use eframe::egui::{
+    Align2, Color32, CursorIcon, Id, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2,
+};
 use sounder_model::MIN_CLIP_TICKS;
 
 use super::ClipEditorUi;
@@ -136,6 +138,15 @@ fn draw_brace(painter: &Painter, brace: &Brace<'_>, loop_start: f64) {
     }
 }
 
+/// Keep the place of the press of a drag on the brace.
+fn start_drag(ui: &Ui, brace: &Brace<'_>, response: &Response, drags: &mut Drags) {
+    if response.drag_started()
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
+    {
+        drags.brace = Some(brace.snap(origin.x));
+    }
+}
+
 /// The middle of the brace: a drag moves the loop.
 fn drag_loop(ui: &Ui, brace: &Brace<'_>, drags: &mut Drags, actions: &mut Vec<Action>) {
     let (rect, midi) = (brace.rect, brace.clip.midi);
@@ -148,20 +159,18 @@ fn drag_loop(ui: &Ui, brace: &Brace<'_>, drags: &mut Drags, actions: &mut Vec<Ac
         .interact(middle, Id::unique("clip loop brace"), Sense::drag())
         .on_hover_cursor(CursorIcon::Grab)
         .hint("Drag to move the loop. The notes outside the loop stay in the clip.");
-    if middle.drag_started()
-        && let Some(origin) = ui.input(|i| i.pointer.press_origin())
-    {
-        drags.brace_origin = brace.snap(origin.x);
-    }
+    start_drag(ui, brace, &middle, drags);
     if middle.dragged()
+        && let Some(origin) = drags.brace
         && let Some(pointer) = middle.interact_pointer_pos()
     {
         let span = midi.length() - midi.loop_start();
-        let moved = (brace.snap(pointer.x) - drags.brace_origin).max(-midi.loop_start());
+        let moved = (brace.snap(pointer.x) - origin).max(-midi.loop_start());
         drags.loop_start = Some(midi.loop_start() + moved);
         drags.length = Some(midi.loop_start() + moved + span);
     }
     if middle.drag_stopped()
+        && drags.brace.take().is_some()
         && let (Some(start), Some(end)) = (drags.loop_start.take(), drags.length.take())
         && brace.moves_start(start)
     {
@@ -176,13 +185,16 @@ fn drag_loop_start(ui: &Ui, brace: &Brace<'_>, drags: &mut Drags, actions: &mut 
         .interact(brace.handle(brace.start), Id::unique("clip loop start handle"), Sense::drag())
         .on_hover_cursor(CursorIcon::ResizeHorizontal)
         .hint("Drag to change the loop start. The clip plays from its start one time, then repeats the loop.");
+    start_drag(ui, brace, &response, drags);
     if response.dragged()
+        && drags.brace.is_some()
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let last = (midi.length() - brace.step).max(0.0);
         drags.loop_start = Some(brace.snap(pointer.x).clamp(0.0, last));
     }
     if response.drag_stopped()
+        && drags.brace.take().is_some()
         && let Some(start) = drags.loop_start.take()
         && brace.moves_start(start)
     {
@@ -201,13 +213,16 @@ fn drag_end(ui: &Ui, brace: &Brace<'_>, drags: &mut Drags, actions: &mut Vec<Act
         )
         .on_hover_cursor(CursorIcon::ResizeHorizontal)
         .hint("Drag to change the clip length. The notes after the end stay hidden in the clip.");
+    start_drag(ui, brace, &response, drags);
     if response.dragged()
+        && drags.brace.is_some()
         && let Some(pointer) = response.interact_pointer_pos()
     {
         let tick = brace.snap(pointer.x);
         drags.length = Some(tick.max(midi.loop_start() + brace.step).max(MIN_CLIP_TICKS));
     }
     if response.drag_stopped()
+        && drags.brace.take().is_some()
         && let Some(length) = drags.length.take()
         && (length - midi.length()).abs() > 1e-6
     {

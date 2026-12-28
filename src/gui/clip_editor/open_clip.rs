@@ -20,7 +20,32 @@ pub(super) struct OpenClip<'a> {
     pub(super) signature: TimeSignature,
 }
 
-impl OpenClip<'_> {
+impl<'a> OpenClip<'a> {
+    /// Give the clip with the notes of the last edit in `actions`, or `None` without an edit.
+    ///
+    /// The edits apply after the frame. The later parts of the editor go on with these notes:
+    /// two edits in one frame both stay, and the selection of the new notes stays.
+    pub(super) fn edited(&self, actions: &[Action]) -> Option<MidiClip> {
+        let notes = actions.iter().rev().find_map(|action| match action {
+            Action::MidiClip(MidiClipAction::SetNotes(clip, notes, _)) if *clip == self.id => {
+                Some(notes)
+            }
+            _ => None,
+        })?;
+        Some(self.midi.with_notes(notes.clone()))
+    }
+
+    /// Give the same clip with the content `midi`, or with its own content for `None`.
+    pub(super) fn or<'b>(self, midi: Option<&'b MidiClip>) -> OpenClip<'b>
+    where
+        'a: 'b,
+    {
+        OpenClip {
+            midi: midi.unwrap_or(self.midi),
+            ..self
+        }
+    }
+
     /// Give the action that stores `notes` in the clip: one undo step with the name `label`.
     pub(super) fn set_notes(&self, notes: Vec<Note>, label: &str) -> Action {
         MidiClipAction::SetNotes(self.id, notes, label.into()).into()

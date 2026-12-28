@@ -302,3 +302,48 @@ fn a_new_device_scrolls_into_view() {
         "the new LFO is in the view: {map:?} in {detail:?}"
     );
 }
+
+/// The map of the chain shows the mark of a device that an agent changed in each frame, on the
+/// corner of its box, until the person edits the project.
+#[test]
+fn the_map_of_the_chain_shows_the_change_of_an_agent() {
+    use crate::controller::DeviceChoice;
+    use sounder_model::DeviceKind;
+    let mut harness = window();
+    let track = controller(&harness).project().tracks()[0].id;
+    let target = ChannelTarget::Track(track);
+    let live = controller_mut(&mut harness);
+    let eq = live
+        .insert_device(target, None, &DeviceChoice::Builtin(DeviceKind::Eq))
+        .unwrap();
+    live.insert_device(target, None, &DeviceChoice::Builtin(DeviceKind::Filter))
+        .unwrap();
+    let label = live.device_label(eq);
+    harness.state_mut().devices.show_channel(target);
+    harness.state_mut().show_detail(DetailTab::Devices);
+    frames(&mut harness, 4);
+    let marks = |h: &Harness<'static, SounderApp>| -> Vec<Pos2> {
+        let detail = h.state().layout_rects.1;
+        let shapes = h.output().shapes.iter();
+        let circles = shapes.filter_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.fill == crate::gui::agents::MARK_COLOR => Some(c.center),
+            _ => None,
+        });
+        circles.filter(|at| detail.contains(*at)).collect()
+    };
+    assert_eq!(marks(&harness), []);
+    let live = controller_mut(&mut harness);
+    let before = live.begin_agent_edit();
+    live.set_device_params(eq, &[(1, -6.0)]).unwrap();
+    live.end_agent_edit(&before);
+    frames(&mut harness, 5);
+    let found = marks(&harness);
+    let detail = harness.state().layout_rects.1;
+    let name = texts_in(&harness, detail)
+        .into_iter()
+        .find(|(text, _)| *text == format!("● {label}"))
+        .expect("the box of the device");
+    assert_eq!(found.len(), 1, "{found:?}");
+    let way = found[0] - name.1.right_top();
+    assert!(way.x > 0.0 && way.x < 40.0 && way.y.abs() < 10.0, "{way:?}");
+}

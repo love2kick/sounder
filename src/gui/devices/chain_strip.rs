@@ -33,6 +33,10 @@ pub(super) fn chain_strip(
             let peak = controller.device_status(device.id).map_or(0.0, |s| s.peak);
             let name = controller.device_label(device.id);
             let rect = strip_box(ui, device, &name, selected, peak);
+            if controller.agent_changed_device(device.id) {
+                // On the corner of the box: the meter stays free.
+                agents::paint_mark(ui.painter(), rect.expand(4.0));
+            }
             let id = Id::unique(("strip box", device.id.0));
             let response = ui
                 .interact(rect, id, Sense::click_and_drag())
@@ -43,10 +47,6 @@ pub(super) fn chain_strip(
                     )
                 });
             if response.drag_started() {
-                if controller.agent_changed_device(device.id) {
-                    let mark = response.rect.expand2(vec2(10.0, 4.0));
-                    agents::paint_mark(ui.painter(), mark);
-                }
                 response.dnd_set_drag_payload(DeviceDrag(device.id));
             }
             if response.clicked() {

@@ -97,7 +97,8 @@ fn the_step_input_goes_on_while_the_mouse_works() {
         modifiers,
     };
     play(&mut harness, VecDeque::from([vec![up(Modifiers::SHIFT)]]));
-    assert_eq!(selected(&harness), [60]);
+    // Shift adds the box to the selected chord.
+    assert_eq!(selected(&harness), [67, 60]);
     assert_eq!(depth(&harness), undo + 4);
     let free = vec![Event::ModifiersChanged(Modifiers::NONE)];
     play(&mut harness, VecDeque::from([free]));
@@ -333,4 +334,58 @@ fn the_end_of_the_loop_brace_is_over_its_start() {
     let middle = start + step * 2.0;
     drag(&mut harness, middle, middle + step * 2.0);
     assert_eq!(range(&harness), (BAR + STEP, BAR + 7.0 * STEP));
+}
+
+/// The notes of a chord stay selected after the frame that writes them, and so do the notes that
+/// "Quantize" of the toolbar moves.
+#[test]
+fn new_notes_of_the_editor_stay_selected() {
+    let (mut harness, track, clip) =
+        roll(&[(8.0 * STEP + 30.0, STEP, 60), (12.0 * STEP, STEP, 60)]);
+    let at_note = at(&harness, 8.5 * STEP, 60);
+    single_click(&mut harness, at_note);
+    assert_eq!(selected(&harness), [60]);
+    click_exact(&mut harness, "Quantize");
+    frames(&mut harness, 2);
+    let moved = shapes(&harness, clip)[0];
+    assert_eq!(moved.0, 8.0 * STEP);
+    let starts: Vec<f64> = (harness.state().editor.selected().iter())
+        .map(|n| n.start)
+        .collect();
+    assert_eq!(starts, [moved.0]);
+
+    click_exact(&mut harness, "Step");
+    frames(&mut harness, 2);
+    chord(&mut harness, track, &[62, 65]);
+    assert_eq!(selected(&harness), [62, 65]);
+}
+
+/// The last key of a chord goes up in the frame of the release of a note drag, and during a
+/// drag: both edits stay, each with its undo step, and the drag keeps its note.
+#[test]
+fn a_chord_and_a_drag_of_a_note_both_stay() {
+    for same_frame in [true, false] {
+        let (mut harness, track, clip) = roll(&[(8.0 * STEP, 2.0 * STEP, 60)]);
+        click_exact(&mut harness, "Step");
+        frames(&mut harness, 2);
+        let undo = depth(&harness);
+        let from = at(&harness, 9.0 * STEP, 60);
+        let to = at(&harness, 13.0 * STEP, 62);
+        midi_key(&mut harness, track, 72, true);
+        hold(&mut harness, from, to, Modifiers::NONE, 1);
+        let key_up = MidiEvent::note_off(72);
+        controller_mut(&mut harness).play_step_for_tests(track, key_up);
+        if !same_frame {
+            frames(&mut harness, 2);
+        }
+        release(&mut harness, to);
+        let step = shapes(&harness, clip)[0];
+        assert_eq!((step.0, step.2), (0.0, 72), "same frame: {same_frame}");
+        assert_eq!(shapes(&harness, clip)[1..], [(12.0 * STEP, 2.0 * STEP, 62)]);
+        assert_eq!(selected(&harness), [62]);
+        assert_eq!(depth(&harness), undo + 2);
+        controller_mut(&mut harness).undo().unwrap();
+        let old = (8.0 * STEP, 2.0 * STEP, 60);
+        assert_eq!(shapes(&harness, clip), [step, old]);
+    }
 }

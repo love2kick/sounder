@@ -58,6 +58,7 @@ mod convolution_panel;
 mod delay_panel;
 mod device_panel;
 mod distortion_panel;
+mod drag_ends;
 mod draw_lanes;
 mod drum_header;
 mod edge_scroll;

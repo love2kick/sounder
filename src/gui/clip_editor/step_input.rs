@@ -83,7 +83,10 @@ pub(super) fn step_input(
             .collect();
         let mut notes = clip.midi.notes().to_vec();
         notes.extend(new.iter().copied());
-        state.selection = new;
+        // A drag of notes goes on with its own notes.
+        if state.drags.notes.is_none() {
+            state.selection = new;
+        }
         state.insert = start + step;
         actions.push(clip.set_notes(notes, "Step input"));
     }

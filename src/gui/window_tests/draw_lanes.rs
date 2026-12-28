@@ -174,3 +174,20 @@ fn a_draw_in_an_automation_lane_keeps_no_old_value() {
     assert_eq!(ticks, [1.0, 6.0], "{new:?}");
     assert!(new[0].1 < new[1].1);
 }
+
+/// A quick move after the press loses no part of the draw: it starts at the press.
+#[test]
+fn a_draw_in_an_automation_lane_starts_at_the_press() {
+    let (mut harness, tracks, _) = song(View::Arrangement);
+    let owner = volume_lane(&mut harness, tracks[0]);
+    harness.state_mut().arrangement.lanes.draw = true;
+    frames(&mut harness, 2);
+    let lane = harness.state().arrangement.lane_rect(tracks[0], 0).unwrap();
+    let left = timeline(&harness).left();
+    let place = |bar: f32| Pos2::new(left + bar * 96.0, lane.center().y);
+    draw(&mut harness, &[place(1.0), place(6.0)]);
+    release(&mut harness, place(6.0));
+    let new = points(&harness, owner);
+    assert_eq!(new.first().map(|p| p.0 / BAR), Some(1.0), "{new:?}");
+    assert_eq!(new.last().map(|p| p.0 / BAR), Some(6.0), "{new:?}");
+}

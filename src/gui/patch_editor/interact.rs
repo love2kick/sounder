@@ -32,6 +32,10 @@ impl Interaction<'_> {
         {
             self.start_drag(ui, start, pointer);
         }
+        if !self.response.dragged() && !self.response.drag_stopped() {
+            // The release was not here: another view was open.
+            self.state.drag = None;
+        }
         self.move_drag(ui);
         if self.response.drag_stopped() {
             self.end_drag(pointer);
@@ -44,10 +48,7 @@ impl Interaction<'_> {
             && let Some(Hit::Module(id)) = pointer.and_then(|p| self.layout.hit(p))
             && self.open.graph.module(id).is_some_and(|m| m.sub.is_some())
         {
-            self.state.path.push(id);
-            self.state.selected.clear();
-            self.state.cable = None;
-            self.state.camera.pan = Vec2::ZERO;
+            self.state.open_sub_patch(id);
             return;
         }
         if has_keys(ui.ctx()) && !ui.ctx().egui_wants_keyboard_input() {
@@ -67,7 +68,10 @@ impl Interaction<'_> {
         let before = pointer.map_or(Vec2::ZERO, |p| p - start - self.response.drag_delta());
         let layout = self.layout;
         self.state.drag = match layout.hit(start) {
-            Some(Hit::Output(id, port)) => Some(Drag::Cable(id, port)),
+            Some(Hit::Output(id, port)) => Some(Drag::Cable {
+                from: (id, port),
+                taken: None,
+            }),
             Some(Hit::Input(id, port)) => self.take_cable(id, port),
             Some(Hit::Module(id)) => {
                 if !self.state.selected.contains(&id) {
@@ -86,14 +90,15 @@ impl Interaction<'_> {
         };
     }
 
-    /// Take the last cable off input `port` of module `id`: it follows the pointer.
-    fn take_cable(&mut self, id: ModuleId, port: u8) -> Option<Drag> {
+    /// Take the last cable off input `port` of module `id`: it follows the pointer. The
+    /// release removes it or connects it with another input, in one undo step.
+    fn take_cable(&self, id: ModuleId, port: u8) -> Option<Drag> {
         let mut cables = self.open.graph.cables.iter().rev();
         let cable = cables.find(|c| c.to == id && c.input == port).copied()?;
-        self.edit("Remove cable", |g| {
-            g.disconnect(id, port, Some((cable.from, cable.output)));
-        });
-        Some(Drag::Cable(cable.from, cable.output))
+        Some(Drag::Cable {
+            from: (cable.from, cable.output),
+            taken: Some((id, port)),
+        })
     }
 
     /// Move the modules or the view with the pointer.
@@ -112,11 +117,12 @@ impl Interaction<'_> {
     /// End the drag at `pointer`: connect, move or select.
     fn end_drag(&mut self, pointer: Option<Pos2>) {
         match self.state.drag.take() {
-            Some(Drag::Cable(from, output)) => {
-                let target = pointer.and_then(|p| self.layout.hit(p));
-                if let Some(Hit::Input(to, input)) = target {
-                    self.connect((from, output), (to, input));
-                }
+            Some(Drag::Cable { from, taken }) => {
+                let target = pointer.and_then(|p| match self.layout.hit(p) {
+                    Some(Hit::Input(to, input)) => Some((to, input)),
+                    _ => None,
+                });
+                self.drop_cable(from, taken, target);
             }
             Some(Drag::Move(delta)) if delta != Vec2::ZERO => {
                 let selected = self.state.selected.clone();
@@ -138,16 +144,34 @@ impl Interaction<'_> {
         }
     }
 
-    /// Connect an output with an input, if they have no cable yet.
-    fn connect(&mut self, (from, output): (ModuleId, u8), (to, input): (ModuleId, u8)) {
-        let mut cables = self.open.graph.cables.iter();
-        let exists = cables.any(|c| (c.from, c.output, c.to, c.input) == (from, output, to, input));
-        if !exists {
-            self.edit("Connect", |g| {
-                // The ports exist: the editor shows only real ports.
-                let _ = g.connect(from, output, to, input);
-            });
+    /// End the drag of a cable from the output `from` on the input `target`: take it off the
+    /// input `taken`, and connect the ports if they have no cable yet.
+    fn drop_cable(
+        &mut self,
+        from: (ModuleId, u8),
+        taken: Option<(ModuleId, u8)>,
+        target: Option<(ModuleId, u8)>,
+    ) {
+        if taken == target {
+            return;
         }
+        let mut cables = self.open.graph.cables.iter();
+        let new = target
+            .filter(|to| !cables.any(|c| ((c.from, c.output), (c.to, c.input)) == (from, *to)));
+        let label = match (new, taken) {
+            (Some(_), _) => "Connect",
+            (None, Some(_)) => "Remove cable",
+            (None, None) => return,
+        };
+        self.edit(label, |g| {
+            if let Some((id, port)) = taken {
+                g.disconnect(id, port, Some(from));
+            }
+            if let Some((to, input)) = new {
+                // The ports exist: the editor shows only real ports.
+                let _ = g.connect(from.0, from.1, to, input);
+            }
+        });
     }
 
     /// Select the modules between the graph point `start` and the screen point `end`.

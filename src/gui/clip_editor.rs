@@ -189,6 +189,7 @@ pub fn show(
     mut settings: EditorSettings<'_>,
     actions: &mut Vec<Action>,
 ) {
+    state.drags.end_lost(ui);
     let Some((clip, track)) = state
         .clip
         .and_then(|c| Some((c, clip_track(controller, c)?)))
@@ -256,10 +257,16 @@ fn midi_editor(
     if std::mem::take(&mut state.quantize.request) {
         quantize_selection(state, clip, actions);
     }
+    let edited = clip.edited(actions);
+    let clip = clip.or(edited.as_ref());
     tools::toolbar(ui, state, clip, actions);
     quantize_window(ui, controller, state, clip, actions);
     generate_window(ui, controller, state, clip, actions);
+    let edited = clip.edited(actions);
+    let clip = clip.or(edited.as_ref());
     step_input(controller, state, clip, actions);
+    let edited = clip.edited(actions);
+    let clip = clip.or(edited.as_ref());
     line_light::separator(ui);
     if controller.pad_notes(clip.track).is_some() {
         drum_choice(ui, controller, state, clip, actions);

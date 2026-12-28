@@ -32,3 +32,17 @@ fn the_grid_scrolls_to_a_place_one_time() {
     assert!(!reveal.take_track(TrackId(2)) && reveal.take_track(TrackId(1)));
     assert!(!reveal.take_track(TrackId(1)));
 }
+
+#[test]
+fn a_jump_to_a_place_that_does_not_show_does_not_wait() {
+    let mut reveal = Reveal::default();
+    reveal.show_slot(Some((TrackId(3), 2)));
+    reveal.show_track(TrackId(3));
+    reveal.forget_hidden(&[TrackId(1), TrackId(3)], 3);
+    assert!(reveal.has_row(2));
+    reveal.forget_hidden(&[TrackId(1), TrackId(3)], 2);
+    assert!(!reveal.has_row(2));
+    reveal.show_slot(Some((TrackId(3), 0)));
+    reveal.forget_hidden(&[TrackId(1)], 3);
+    assert!(!reveal.has_row(0) && !reveal.take_track(TrackId(3)));
+}

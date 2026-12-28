@@ -83,8 +83,10 @@ pub(super) fn note_widgets(
         let (Some(note_rect), Some(hit)) = (grid.note_rect(&shown), grid.note_rect(note)) else {
             continue;
         };
-        // A dragged note keeps its widget: the widget tells the release.
-        let dragged = selected && state.drags.notes.is_some();
+        // A dragged note keeps its widget: the widget tells the release. After an edit during
+        // the drag, the widget can belong to another note.
+        let dragged = state.drags.notes.is_some()
+            && (selected || state.drags.note_widget == Some(note_id(index)));
         if !dragged && !note_rect.intersects(grid.rect) {
             continue;
         }
@@ -107,6 +109,11 @@ pub(super) fn note_widgets(
     }
 }
 
+/// The widget of the note `index` of the clip.
+fn note_id(index: usize) -> Id {
+    Id::unique(("note", index))
+}
+
 /// The response of a note with its hint.
 fn note_response(
     ui: &Ui,
@@ -120,7 +127,7 @@ fn note_response(
     } else {
         String::new()
     };
-    ui.interact(hit, Id::unique(("note", index)), Sense::click_and_drag())
+    ui.interact(hit, note_id(index), Sense::click_and_drag())
         .hint_with(|| {
             format!(
                 "{} ({}), velocity {}{chance}, at {}. Drag: move (Shift: one axis, Ctrl: copy). \
@@ -239,6 +246,7 @@ fn start_drag(ui: &Ui, widget: &NoteWidget<'_>, sheet: &NoteSheet<'_>, state: &m
             }
         }
         let kind = widget.drag_kind(origin, modifiers.alt);
+        state.drags.note_widget = Some(widget.response.id);
         state.drags.notes = Some(NoteDrag {
             kind,
             origin: sheet.grid.place_at(origin),
@@ -283,7 +291,8 @@ fn follow_drag(
     }
 }
 
-/// Apply the drag at its release if it changed something.
+/// Apply the drag at its release if it changed something. Without a selection the notes of the
+/// drag are gone.
 fn end_drag(
     widget: &NoteWidget<'_>,
     clip: OpenClip<'_>,
@@ -293,6 +302,7 @@ fn end_drag(
     if widget.response.drag_stopped()
         && let Some(drag) = state.drags.notes.take()
         && (drag.ticks != 0.0 || drag.pitch != 0 || drag.velocity != 0)
+        && !state.selection.is_empty()
     {
         finish_drag(state, clip, drag, actions);
     }

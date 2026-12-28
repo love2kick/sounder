@@ -1,6 +1,6 @@
 //! The keys of the Session view.
 
-use eframe::egui::{Key, Ui};
+use eframe::egui::{Event, InputState, Key, Ui};
 use sounder_engine::TrackId;
 use sounder_model::{SlotState, TrackModel};
 
@@ -39,6 +39,13 @@ struct SlotKeys {
     record: bool,
 }
 
+/// Tell if `key` went down in this frame. The repeats of a key that stays down do not count.
+fn first_press(input: &InputState, key: Key) -> bool {
+    input.events.iter().any(|event| {
+        matches!(event, Event::Key { key: pressed, pressed: true, repeat: false, .. } if *pressed == key)
+    })
+}
+
 impl SlotKeys {
     /// Read the keys of this frame.
     fn read(ui: &Ui, piano: PianoKeys) -> Self {
@@ -55,14 +62,14 @@ impl SlotKeys {
                     .or_else(|| step(Key::ArrowLeft, (-1, 0)))
                     .or_else(|| step(Key::ArrowRight, (1, 0))),
                 extend: modifiers.shift,
-                enter: !modifiers.any() && input.key_pressed(Key::Enter),
+                enter: !modifiers.any() && first_press(input, Key::Enter),
                 copy: command(Key::C),
                 cut: command(Key::X),
                 paste: command(Key::V),
                 duplicate: command(Key::D),
                 delete: input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
                 new: !modifiers.any() && input.key_pressed(Key::N),
-                record: !modifiers.any() && !piano.plays_r && input.key_pressed(Key::R),
+                record: !modifiers.any() && !piano.plays_r && first_press(input, Key::R),
             }
         })
     }

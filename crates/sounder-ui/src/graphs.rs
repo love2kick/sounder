@@ -497,8 +497,9 @@ pub fn envelope_editor(
     let id = response.id.with("handle");
     let pointer = response.interact_pointer_pos();
     if response.drag_started()
-        && let Some(position) = pointer
+        && let Some(position) = ui.input(|i| i.pointer.press_origin()).or(pointer)
     {
+        // The press tells the handle: a fast drag starts far from it.
         let near = handles
             .iter()
             .map(|(h, at)| (*h, at.distance(position)))

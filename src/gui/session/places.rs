@@ -83,6 +83,14 @@ impl Reveal {
         self.track = Some(track);
     }
 
+    /// Forget a place that the grid cannot show: a track that is not in `shown` (its group is
+    /// folded), or a row after the last one. The grid does not jump there later.
+    pub(super) fn forget_hidden(&mut self, shown: &[TrackId], rows: usize) {
+        self.slot
+            .take_if(|(track, row)| !shown.contains(track) || *row >= rows);
+        self.track.take_if(|track| !shown.contains(track));
+    }
+
     /// Tell if the grid scrolls to a slot of the row `row`.
     pub(super) fn has_row(&self, row: usize) -> bool {
         self.slot.is_some_and(|(_, target)| target == row)

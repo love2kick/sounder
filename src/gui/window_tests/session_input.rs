@@ -351,3 +351,50 @@ fn the_band_follows_the_pointer_and_its_row_is_the_selected_scene() {
     drag(&mut harness, mark, far);
     assert_eq!(harness.state().session.selection(), selection);
 }
+
+/// Hold `key` down for some frames as the system does: the press comes again and again.
+fn hold_key(harness: &mut Window, key: Key) {
+    let event = |pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let mut events: VecDeque<Vec<Event>> = (0..5).map(|_| vec![event(true)]).collect();
+    events.push_back(vec![event(false)]);
+    play(harness, events);
+}
+
+/// Enter that stays down starts the selected slot or the selected scene one time, and R that
+/// stays down starts one recording and does not end it. The next press counts again.
+#[test]
+fn a_launch_key_that_stays_down_counts_one_time() {
+    let (mut harness, [_, synth, _]) = cells_window();
+    put_clip(controller_mut(&mut harness), synth, 0);
+    harness.state_mut().session.show_slot((synth, 0));
+    frames(&mut harness, 2);
+    for _ in 0..2 {
+        sent(&mut harness);
+        hold_key(&mut harness, Key::Enter);
+        let commands = sent(&mut harness);
+        assert_eq!(count(&commands, "PressSlot"), 1, "{commands}");
+        assert_eq!(count(&commands, "ReleaseSlot"), 1, "{commands}");
+    }
+    // The arrow to the left of the first track: the scene column.
+    for _ in 0..3 {
+        press_key(&mut harness, Key::ArrowLeft, Modifiers::NONE);
+    }
+    assert_eq!(selected(&harness), None);
+    sent(&mut harness);
+    hold_key(&mut harness, Key::Enter);
+    let commands = sent(&mut harness);
+    assert_eq!(count(&commands, "LaunchScene"), 1, "{commands}");
+    harness.state_mut().session.show_slot((synth, 1));
+    frames(&mut harness, 2);
+    sent(&mut harness);
+    hold_key(&mut harness, Key::R);
+    let commands = sent(&mut harness);
+    assert_eq!(count(&commands, "RecordLine"), 1, "{commands}");
+    assert_eq!(count(&commands, "PressSlot"), 0, "{commands}");
+}

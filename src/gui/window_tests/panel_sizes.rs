@@ -137,3 +137,26 @@ fn a_second_click_on_the_plus_closes_the_menu() {
         assert_eq!(rects_of(&harness, "Limiter").len(), shown);
     }
 }
+
+/// The Devices tab with a synth is very low in the smallest window: no part of it asks for a
+/// negative size (a debug build stops then).
+#[test]
+fn a_low_devices_tab_has_no_negative_size() {
+    // Without the browser the rail of the sources has room. The Workstation has a display
+    // above the rail.
+    let mut harness = window_with(|s| s.show_browser = false);
+    let track = plugin_track(&mut harness, sounder_workstation::ID);
+    let ctx = harness.ctx.clone();
+    for size in [Vec2::new(640.0, 420.0), Vec2::new(1000.0, 420.0)] {
+        harness.set_size(size);
+        for height in [120.0, 160.0] {
+            harness.state_mut().set_panel_height(&ctx, height);
+            for page in 0..6 {
+                synth_ui::set_plugin_page(&ctx, track, page);
+                frames(&mut harness, 3);
+            }
+        }
+    }
+    let height = harness.state().layout_rects.1.height();
+    assert!(height < 200.0, "the tab is low: {height}");
+}

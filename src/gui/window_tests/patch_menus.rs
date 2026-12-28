@@ -301,3 +301,82 @@ fn the_side_panel_of_a_cable_shows_and_removes_it() {
     assert_eq!(controller(&harness).history_depth(), steps + 1);
     assert!(!has(&harness, "Cable") && has(&harness, "Instrument · 3 modules"));
 }
+
+/// The graph that opens has no selected cable: its number is of the other graph.
+#[test]
+fn a_sub_patch_opens_without_the_selected_cable() {
+    let mut patch = small_patch();
+    let ends_of = (PITCH.from, PITCH.output, PITCH.to, PITCH.input);
+    let graph = &mut patch.graph;
+    graph
+        .connect(ends_of.0, ends_of.1, ends_of.2, ends_of.3)
+        .unwrap();
+    let sub = graph.add(ModuleKind::SubPatch).unwrap();
+    let sub_patch = graph.module_mut(sub).unwrap();
+    sub_patch.position = (210.0, 100.0);
+    let inside = sub_patch.sub.as_mut().unwrap();
+    let [first, second] = [(); 2].map(|()| inside.add(ModuleKind::Osc).unwrap());
+    inside.connect(first, 0, second, 0).unwrap();
+    let mut harness = window();
+    let owner = patch_window(&mut harness, patch, patch_editor::View::Graph);
+    let cable = |h: &Window| patch_editor::selected_cable(&h.ctx, owner);
+    let (start, end) = ends(&harness, owner, PITCH);
+    click_at(&mut harness, start.lerp(end, 0.5), Modifiers::NONE);
+    frames(&mut harness, 3);
+    assert_eq!(cable(&harness), Some(0));
+    let at = title(&harness, owner, sub);
+    menu(&mut harness, at, "Open the sub-patch");
+    frames(&mut harness, 3);
+    assert_eq!(cable(&harness), None);
+    // Delete has no cable to remove.
+    press_key(&mut harness, Key::Delete, Modifiers::NONE);
+    frames(&mut harness, 2);
+    let now = self::patch(&harness, owner).graph;
+    assert_eq!(
+        now.module(sub).unwrap().sub.as_ref().unwrap().cables.len(),
+        1
+    );
+}
+
+/// A cable that comes off an input follows the pointer. The release is one undo step: on another
+/// input, or on a free place. On the same input it changes nothing.
+#[test]
+fn a_cable_that_moves_is_one_undo_step() {
+    let (mut harness, owner) = cable_window();
+    let steps = controller(&harness).history_depth();
+    let now = |h: &Window| (cables(h, owner), controller(h).history_depth() - steps);
+    let (_, input) = ends(&harness, owner, PITCH);
+    let empty = free(&harness);
+    let away = |to: Pos2| {
+        let mut events = ui_driver::drag_events(input, empty, Modifiers::NONE);
+        let end = events.split_off(events.len() - 2);
+        events.push_back(vec![Event::PointerMoved(to)]);
+        events.extend(end.into_iter().map(|mut list| {
+            for event in &mut list {
+                if let Event::PointerButton { pos, .. } = event {
+                    *pos = to;
+                }
+            }
+            list
+        }));
+        events
+    };
+    play(&mut harness, away(input));
+    frames(&mut harness, 3);
+    assert_eq!(now(&harness), (vec![PITCH, SOUND], 0));
+
+    let moved = Cable { input: 1, ..PITCH };
+    let (_, other) = ends(&harness, owner, moved);
+    play(&mut harness, away(other));
+    frames(&mut harness, 3);
+    assert_eq!(now(&harness), (vec![SOUND, moved], 1));
+    assert_eq!(undo_label(&harness), "Connect");
+    controller_mut(&mut harness).undo().unwrap();
+    frames(&mut harness, 3);
+    assert_eq!(now(&harness), (vec![PITCH, SOUND], 0));
+
+    play(&mut harness, away(empty));
+    frames(&mut harness, 3);
+    assert_eq!(now(&harness), (vec![SOUND], 1));
+    assert_eq!(undo_label(&harness), "Remove cable");
+}

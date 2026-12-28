@@ -152,6 +152,9 @@ impl Picture<'_> {
     /// Paint the cables: they are under the boxes.
     fn cables(&self) {
         for (index, cable) in self.open.graph.cables.iter().enumerate() {
+            if self.is_taken(cable) {
+                continue;
+            }
             let Some(points) = self.layout.cable(index) else {
                 continue;
             };
@@ -180,6 +183,12 @@ impl Picture<'_> {
     /// Give the signal of output `output` of module `id`.
     fn signal(&self, id: ModuleId, output: u8) -> Option<(Rate, bool)> {
         self.open.cache.signal(self.open.graph, id, output)
+    }
+
+    /// Tell if the drag took `cable` off its input: it follows the pointer.
+    fn is_taken(&self, cable: &Cable) -> bool {
+        matches!(&self.state.drag, Some(Drag::Cable { from, taken: Some(taken) })
+            if *from == (cable.from, cable.output) && *taken == (cable.to, cable.input))
     }
 
     /// Give the hint of a cable: its error, its ends and its `signal`.
@@ -346,7 +355,10 @@ impl Picture<'_> {
     fn drag(&self) {
         let camera = self.state.camera;
         match &self.state.drag {
-            Some(Drag::Cable(from, output)) => {
+            Some(Drag::Cable {
+                from: (from, output),
+                ..
+            }) => {
                 let start = self.layout.output(*from, *output);
                 if let (Some(start), Some(end)) = (start, self.pointer) {
                     let (stroke, solid) = signal_stroke(self.signal(*from, *output));

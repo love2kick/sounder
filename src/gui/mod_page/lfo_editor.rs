@@ -151,8 +151,10 @@ impl DrawnShape<'_, '_> {
     ) -> Option<usize> {
         let (view, n) = (self.view, self.n);
         let pointer = response.interact_pointer_pos();
+        // A fast drag starts far from the point: the press tells what it moves.
+        let press = ui.input(|i| i.pointer.press_origin());
         if response.drag_started() {
-            held = pointer.and_then(|at| self.point_at(at));
+            held = press.or(pointer).and_then(|at| self.point_at(at));
         }
         if let Some(at) = pointer.filter(|_| response.dragged()) {
             if let Some(i) = held {
@@ -162,7 +164,7 @@ impl DrawnShape<'_, '_> {
                     (point.x, point.y) = (x, y);
                 });
             } else if ui.input(|i| i.modifiers.alt)
-                && let Some(i) = self.segment_at(at)
+                && let Some(i) = self.segment_at(press.unwrap_or(at))
             {
                 let way = response.drag_delta().y / 60.0;
                 let curve = (self.points[i].curve - way).clamp(-1.0, 1.0);

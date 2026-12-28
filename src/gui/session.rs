@@ -168,6 +168,7 @@ pub fn show(
     let shown = shown_tracks(controller.project());
     let rows = row_count(controller.project());
     state.selection.start_frame(&shown, rows);
+    state.reveal.forget_hidden(&shown, rows);
     toolbar(ui, controller, &mut state.mixer_row, actions);
     line_light::separator(ui);
 

@@ -150,3 +150,59 @@ fn the_switch_and_the_name_of_an_effect_share_no_click() {
     assert!(bypass(&harness), "the name does not change the effect");
     assert_eq!(harness.state().devices.channel(), Some(target));
 }
+
+/// A drag of the track delay shows its value at once and changes the track at the release, in one
+/// undo step. A drag back to the old value makes none.
+#[test]
+fn a_drag_changes_the_track_delay_in_one_step() {
+    let (mut harness, [_, snare, ..], _) = small_mixer();
+    harness
+        .state_mut()
+        .update_settings(|s| s.mixer_routing = true);
+    frames(&mut harness, 4);
+    let delay = |h: &Window| {
+        let track = controller(h).project().track(snare).unwrap();
+        track.routing.delay_ms
+    };
+    let [left, right] = edges(&harness, ChannelTarget::Track(snare)).map(|at| at.x);
+    // The text of the value, left of its unit.
+    let field = |h: &Window| {
+        let texts = texts_in(h, h.state().layout_rects.0);
+        let unit = |(t, r): &&(String, Rect)| t == " ms" && (left..right).contains(&r.center().x);
+        let unit = texts.iter().find(unit).expect("the delay").1;
+        let mut values = texts.iter().filter(|(_, r)| {
+            (r.center().y - unit.center().y).abs() < 3.0
+                && (left..unit.left()).contains(&r.center().x)
+        });
+        values.next().expect("the value").clone()
+    };
+    let steps = controller(&harness).history_depth();
+    let from = field(&harness).1.center();
+    let mut events = ui_driver::drag_events(from, from + egui::vec2(60.0, 0.0), Modifiers::NONE);
+    let end = events.split_off(events.len() - 2);
+    play(&mut harness, events);
+    assert!(field(&harness).0 != "0.0", "the drag shows");
+    assert_eq!(
+        (delay(&harness), controller(&harness).history_depth()),
+        (0.0, steps)
+    );
+    play(&mut harness, end);
+    frames(&mut harness, 3);
+    let new = delay(&harness);
+    assert!(new > 1.0, "{new}");
+    assert_eq!(controller(&harness).history_depth(), steps + 1);
+    let (text, rect) = field(&harness);
+    assert_eq!(text, format!("{new:.1}"));
+    assert_eq!(rect.center().y, from.y);
+
+    let mut events = ui_driver::drag_events(from, from + egui::vec2(60.0, 0.0), Modifiers::NONE);
+    let end = events.split_off(events.len() - 2);
+    events.push_back(vec![Event::PointerMoved(from)]);
+    events.extend(end);
+    play(&mut harness, events);
+    frames(&mut harness, 3);
+    assert_eq!(
+        (delay(&harness), controller(&harness).history_depth()),
+        (new, steps + 1)
+    );
+}

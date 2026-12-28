@@ -41,16 +41,6 @@ pub(super) struct Drags {
 }
 
 impl Drags {
-    /// End the drags that left the view: a drop into the Session view after a tab change
-    /// gives no release here. A height and a scrub end only at their own widget.
-    fn end_lost(&mut self) {
-        *self = Self {
-            height: self.height,
-            scrub: self.scrub,
-            ..Self::default()
-        };
-    }
-
     /// Tell if a drag runs that scrolls the time, but not the tracks.
     fn scrolls_time(&self) -> bool {
         self.loop_start.is_some()
@@ -73,10 +63,12 @@ impl Drags {
     }
 }
 
-/// End the drags that left the view, if no button is down.
+/// End the drags that left the view, if no button is down: their widget went away, for example
+/// with a change of the tab, and gave no release.
 pub(super) fn end_lost_drags(ui: &Ui, state: &mut ArrangementUi) {
     if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
-        state.drags.end_lost();
+        state.drags = Drags::default();
+        state.overview.drag = None;
         state.lanes.end_drag();
     }
 }
@@ -125,19 +117,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_lost_drag_ends_but_not_a_height_and_a_scrub() {
+    fn a_row_shows_the_height_of_the_drag_in_the_limits() {
         let mut drags = Drags {
-            comp: Some(1.0),
-            section: Some(0),
-            scrub: Some(2.0),
             height: Some((TrackId(1), 500.0)),
             ..Drags::default()
         };
-        assert!(drags.scrolls_time());
-        drags.end_lost();
         assert!(!drags.scrolls_time());
-        assert_eq!(drags.scrub, Some(2.0));
-        // The row shows the height of the drag in the limits.
         let mut project = sounder_model::Project::new();
         let track = project.add_track("a");
         let track = project.track(track).unwrap();

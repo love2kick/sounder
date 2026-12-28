@@ -237,7 +237,7 @@ pub fn with_rail(
     ui.horizontal_top(|ui| {
         // Not lower than the panel shows: the end of the rail stays in view.
         let shown = ui.clip_rect().bottom() - ui.cursor().top();
-        source_rail(ui, view, height.min(shown), actions);
+        source_rail(ui, view, height.min(shown.max(0.0)), actions);
         let shown = ui.vertical(|ui| page(ui, actions, false)).response.rect;
         ui.data_mut(|d| d.insert_temp(height_id, shown.height()));
     });

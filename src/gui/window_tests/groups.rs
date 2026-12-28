@@ -486,3 +486,28 @@ fn the_frames_do_not_move_with_values_and_need_no_room_without_groups() {
     let clip = harness.state().arrangement.timeline_rect(t.kick, 0.0, 1.0);
     assert_eq!(clip.unwrap().left() - first.left(), 150.0);
 }
+
+/// A jump to a slot or to the header of a track in a folded group does nothing. The grid does not
+/// jump there when the group opens later. A jump to a track that shows works.
+#[test]
+fn a_jump_into_a_folded_group_does_not_wait() {
+    let (mut harness, tracks) = group_window(View::Session, Settings::default());
+    harness.set_size(Vec2::new(900.0, 1200.0));
+    controller_mut(&mut harness)
+        .set_folded(tracks.drums, true)
+        .unwrap();
+    frames(&mut harness, 4);
+    harness.state_mut().session.show_slot((tracks.snare, 0));
+    harness.state_mut().session.scroll_to(tracks.snare);
+    frames(&mut harness, 4);
+    controller_mut(&mut harness)
+        .set_folded(tracks.drums, false)
+        .unwrap();
+    frames(&mut harness, 1);
+    let start = column(&harness, tracks.drums).left();
+    frames(&mut harness, 6);
+    assert_eq!(column(&harness, tracks.drums).left(), start);
+    harness.state_mut().session.show_slot((tracks.snare, 0));
+    frames(&mut harness, 6);
+    assert!(column(&harness, tracks.drums).left() < start - 50.0);
+}

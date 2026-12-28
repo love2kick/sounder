@@ -20,7 +20,7 @@ const OVERVIEW_EDGE: f32 = 5.0;
 
 /// What a drag on the overview strip changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum OverviewDrag {
+pub(super) enum OverviewDrag {
     /// Move the view: the pointer tick minus this offset is the left edge.
     Move(f64),
     /// Move the left edge of the view: the right edge (ticks) stays.
@@ -45,7 +45,7 @@ pub(super) struct Overview {
     /// The place of the strip in this frame. It has no height if the strip does not show.
     pub(super) rect: Rect,
     /// A drag on the strip.
-    drag: Option<OverviewDrag>,
+    pub(super) drag: Option<OverviewDrag>,
     /// The clip shapes, made again after an edit.
     mesh: Option<(OverviewKey, Arc<egui::Mesh>)>,
 }

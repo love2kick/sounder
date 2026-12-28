@@ -436,17 +436,18 @@ fn lane_background(
         state.clear();
     }
     background.context_menu(|ui| lane_menu(ui, lane, state, actions));
+    // The pointer moves some points before a drag starts: the press is its place.
     if background.drag_started()
-        && let Some(pointer) = pointer
+        && let Some(origin) = ui.input(|i| i.pointer.press_origin()).or(pointer)
     {
-        let tick = axis.tick_of(pointer.x);
+        let tick = axis.tick_of(origin.x);
         let segment = lane
             .points
             .partition_point(|p| p.tick <= tick)
             .checked_sub(1);
         let drag = if state.draw {
             Some(LaneDrag::Draw {
-                points: vec![(snap(tick).max(0.0), value_at_y(rect, scale, pointer.y))],
+                points: vec![(snap(tick).max(0.0), value_at_y(rect, scale, origin.y))],
             })
         } else if modifiers.alt
             && !scale.holds()
@@ -457,10 +458,8 @@ fn lane_background(
                 curve: lane.points[index].curve,
             })
         } else if modifiers.shift {
-            // The pointer moves some points before a drag starts.
-            let origin = ui.input(|i| i.pointer.press_origin()).unwrap_or(pointer);
             Some(LaneDrag::Band {
-                from: axis.tick_of(origin.x),
+                from: tick,
                 to: tick,
             })
         } else {

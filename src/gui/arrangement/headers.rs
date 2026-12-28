@@ -6,7 +6,7 @@ use sounder_model::AutomationOwner;
 
 use super::group_frames::Frames;
 use super::rows::{CHANNEL_ROW, LANE_HEIGHT, shown_tracks};
-use super::track_header::HeaderPass;
+use super::track_header::{HeaderPass, follow_height};
 use super::{ArrangementUi, RULER_HEIGHT, lane_headers, section_bar};
 use crate::controller::Controller;
 use crate::gui::actions::{Action, SelectAction, ShowAction};
@@ -126,6 +126,7 @@ pub(super) fn track_headers(
     for row in shown_tracks(controller.project()) {
         pass.show_track(ui, controller, state, row, actions);
     }
+    follow_height(ui, controller, state, actions);
     let bottom = state.rows.channels.last().map(|(_, row)| row.bottom());
     let bottom = bottom.or_else(|| state.rows.tracks.last().map(|(_, row)| row.bottom()));
     add_track_button(ui, column, bottom.unwrap_or(column.top()), actions);

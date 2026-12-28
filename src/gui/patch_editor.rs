@@ -82,8 +82,12 @@ pub enum View {
 /// A drag on the graph.
 #[derive(Debug, Clone, PartialEq)]
 enum Drag {
-    /// A new cable from an output port: the module and the port.
-    Cable(ModuleId, u8),
+    /// A cable from an output port (the module and the port) to the pointer. `taken` is the
+    /// input that the cable came off. The patch changes at the release.
+    Cable {
+        from: (ModuleId, u8),
+        taken: Option<(ModuleId, u8)>,
+    },
     /// The selected modules move by the drag, in graph points.
     Move(Vec2),
     /// A selection rectangle from a point of the graph.
@@ -130,7 +134,14 @@ impl State {
     /// Open the graph of the sub-patch module `id` of the open graph.
     fn open_sub_patch(&mut self, id: ModuleId) {
         self.path.push(id);
+        self.change_graph();
+    }
+
+    /// Start again after another graph opened: the selection and the drag are of the old one.
+    fn change_graph(&mut self) {
         self.selected.clear();
+        self.cable = None;
+        self.drag = None;
         self.camera.pan = Vec2::ZERO;
     }
 }
@@ -243,6 +254,7 @@ fn show(
     // A sub-patch that an undo removed closes.
     while patch.graph.graph_at(&state.path).is_none() {
         state.path.pop();
+        state.change_graph();
     }
     let cache = cache(ui, owner, patch, &state.path);
     view_row(
@@ -535,9 +547,7 @@ fn path_bar(ui: &mut Ui, patch: &Patch, state: &mut State) {
 /// Show the graph at `depth` of the path: the selection and the view start again.
 fn leave(state: &mut State, depth: usize) {
     state.path.truncate(depth);
-    state.selected.clear();
-    state.cable = None;
-    state.camera.pan = Vec2::ZERO;
+    state.change_graph();
 }
 
 /// Give the selected modules of the open graph of `owner`, for the window tests.
@@ -546,6 +556,13 @@ pub fn selected(ctx: &egui::Context, owner: PatchOwner) -> Vec<ModuleId> {
     ctx.data(|d| d.get_temp::<State>(state_id(owner)))
         .map(|s| s.selected)
         .unwrap_or_default()
+}
+
+/// Give the number of the selected cable of the open graph of `owner`, for the window tests.
+#[cfg(test)]
+pub fn selected_cable(ctx: &egui::Context, owner: PatchOwner) -> Option<usize> {
+    let state = ctx.data(|d| d.get_temp::<State>(state_id(owner)));
+    state.unwrap_or_default().cable
 }
 
 /// Give the screen place of output `output` and input `input` of two

@@ -3,7 +3,7 @@
 use eframe::egui::{
     Align2, Color32, CursorIcon, FontId, Id, Mesh, Pos2, Rect, Response, Sense, Ui, UiBuilder, Vec2,
 };
-use sounder_engine::ChannelTarget;
+use sounder_engine::{ChannelTarget, TrackId};
 use sounder_model::{AutomationOwner, MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT, TrackModel};
 use sounder_ui::widgets::level_bar;
 
@@ -167,7 +167,7 @@ impl<'a> HeaderPass<'a> {
         let place = (header.index, Order::Down);
         self.target =
             groups::accept_drop(ui, &response, controller, place, actions).or(self.target);
-        height_edge(ui, state, header, actions);
+        height_edge(ui, state, header);
         paint_marks(ui, controller, header);
         if header.shows_name() {
             let handle = Rect::from_min_size(
@@ -391,9 +391,13 @@ fn show_buttons(
     }
 }
 
-/// Make the bottom edge of a track header a drag zone for the height of the track. The new
-/// height applies at the release.
-fn height_edge(ui: &Ui, state: &mut ArrangementUi, header: &Header<'_>, actions: &mut Vec<Action>) {
+/// The widget of the bottom edge of the header of `track`.
+fn height_edge_id(track: TrackId) -> Id {
+    Id::unique(("track height", track))
+}
+
+/// Make the bottom edge of a track header a drag zone for the height of the track.
+fn height_edge(ui: &Ui, state: &mut ArrangementUi, header: &Header<'_>) {
     let (track, row, column) = (header.track.id, header.rect, header.column);
     let zone = Rect::from_x_y_ranges(row.x_range(), row.bottom() - EDGE_HEIGHT..=row.bottom())
         .intersect(column);
@@ -401,7 +405,7 @@ fn height_edge(ui: &Ui, state: &mut ArrangementUi, header: &Header<'_>, actions:
         return;
     }
     let edge = ui
-        .interact(zone, Id::unique(("track height", track)), Sense::drag())
+        .interact(zone, height_edge_id(track), Sense::drag())
         .hint("Drag to change the height of the track. Alt+wheel changes all tracks.");
     if edge.hovered() || edge.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeVertical);
@@ -409,16 +413,27 @@ fn height_edge(ui: &Ui, state: &mut ArrangementUi, header: &Header<'_>, actions:
     if edge.drag_started() {
         state.drags.height = Some((track, row.height()));
     }
-    if edge.dragged()
-        && let Some((id, height)) = &mut state.drags.height
-        && *id == track
-    {
-        *height += edge.drag_delta().y;
-    }
-    if edge.drag_stopped()
-        && let Some((id, height)) = state.drags.height.take()
-    {
+}
+
+/// Let the height of a track follow the drag of its edge. The new height applies at the
+/// release. The edge can be out of the view then: a high track goes past the bottom.
+pub(super) fn follow_height(
+    ui: &Ui,
+    controller: &Controller,
+    state: &mut ArrangementUi,
+    actions: &mut Vec<Action>,
+) {
+    let Some((track, height)) = &mut state.drags.height else {
+        return;
+    };
+    let (track, edge) = (*track, height_edge_id(*track));
+    if ui.ctx().is_being_dragged(edge) {
+        *height += ui.input(|i| i.pointer.delta().y);
+    } else if ui.ctx().drag_stopped_id() == Some(edge) {
         let height = height.clamp(MIN_TRACK_HEIGHT, MAX_TRACK_HEIGHT);
-        actions.push(TrackAction::Heights(vec![(id, Some(height))]).into());
+        state.drags.height = None;
+        if controller.project().track(track).is_some() {
+            actions.push(TrackAction::Heights(vec![(track, Some(height))]).into());
+        }
     }
 }

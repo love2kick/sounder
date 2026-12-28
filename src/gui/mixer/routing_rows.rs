@@ -5,9 +5,12 @@
 
 use std::time::Instant;
 
-use eframe::egui::{Button, DragValue, Rect, RichText, Slider, Ui, pos2, vec2};
+use eframe::egui::{
+    Button, DragValue, Id, Layout, Rect, RichText, Slider, TextStyle, Ui, pos2, vec2,
+};
 use sounder_model::{
-    AutomationOwner, AutomationTarget, ChannelTarget, Crossfade, Project, TrackModel,
+    AutomationOwner, AutomationTarget, ChannelTarget, Crossfade, MAX_TRACK_DELAY_MS, Project,
+    TrackModel,
 };
 use sounder_ui::cell;
 
@@ -16,6 +19,7 @@ use super::Context;
 use super::strip::{Channel, Kind, part};
 use crate::controller::{LearnTarget, percent};
 use crate::gui::actions::{Action, MixerAction, RoutingAction};
+use crate::gui::clip_editor::drag_field;
 use crate::gui::info::Hint;
 use crate::gui::routing::{self, PortNames};
 use crate::gui::track_controls::learn_menu;
@@ -167,18 +171,11 @@ fn track_rows(
         });
     }
     part(ui, (target, "delay"), row(3), |ui| {
-        let mut delay = track.routing.delay_ms;
-        let limit = sounder_model::MAX_TRACK_DELAY_MS;
-        let drag = DragValue::new(&mut delay)
-            .range(-limit..=limit)
-            .speed(0.1)
-            .fixed_decimals(1)
-            .suffix(" ms");
-        ui.style_mut().override_text_style = Some(eframe::egui::TextStyle::Small);
-        let response = ui
-            .add_sized(ui.max_rect().size(), drag)
-            .hint("Track delay: a positive value plays later, a negative value earlier");
-        if response.drag_stopped() || (response.changed() && !response.dragged()) {
+        ui.style_mut().override_text_style = Some(TextStyle::Small);
+        let layout = Layout::centered_and_justified(ui.layout().main_dir());
+        let field =
+            ui.allocate_ui_with_layout(ui.max_rect().size(), layout, |ui| delay_field(ui, track));
+        if let Some(delay) = field.inner {
             actions.push(Action::Routing(RoutingAction::Delay(track.id, delay)));
         }
     });
@@ -198,6 +195,22 @@ fn track_rows(
         }
         cpu(ui, context, track);
     });
+}
+
+/// Show the field of the track delay. Give the new delay in milliseconds at the end of a drag or
+/// of the typing: a step of the drag does not build the render graph again.
+fn delay_field(ui: &mut Ui, track: &TrackModel) -> Option<f32> {
+    let id = Id::unique(("mixer track delay", track.id));
+    let limit = f64::from(MAX_TRACK_DELAY_MS);
+    let (response, delay) = drag_field(ui, id, track.routing.delay_ms.into(), |delay| {
+        DragValue::new(delay)
+            .range(-limit..=limit)
+            .speed(0.1)
+            .fixed_decimals(1)
+            .suffix(" ms")
+    });
+    response.hint("Track delay: a positive value plays later, a negative value earlier");
+    delay.map(|delay| delay as f32)
 }
 
 /// Show the CPU load of a track in the rest of the row, in the warning color for a heavy track.

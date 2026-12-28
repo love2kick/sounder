@@ -62,8 +62,7 @@ fn at(rect: Rect, x: f32, y: f32) -> Pos2 {
     )
 }
 
-/// Drag slowly from `from` to `to` with `modifiers`: the editor looks for the point under the
-/// pointer when the drag starts, some points after the press.
+/// Drag slowly from `from` to `to` with `modifiers`, one point in each frame.
 fn drag_with(harness: &mut Window, from: Pos2, to: Pos2, modifiers: Modifiers) {
     let button = |pos, pressed| Event::PointerButton {
         pos,
@@ -381,4 +380,79 @@ fn the_filter_picture_takes_a_drag_only_on_its_handle() {
     assert_eq!(depth(&harness), steps + 1);
     undo(&mut harness);
     assert_eq!(instrument_values(&harness, track), before);
+}
+
+/// A fast drag is far from the point when egui calls the movement a drag. The place of the press
+/// tells the point: another point near the pointer stays.
+#[test]
+fn a_fast_drag_moves_the_lfo_point_of_the_press() {
+    let (mut harness, track) = synth2(MOD_PAGE);
+    set_mods(&mut harness, track, |m| m.lfos = vec![LfoDef::default()]);
+    let points = |h: &Window| mods(h, track).lfos[0].points.clone();
+    let old = points(&harness);
+    let rect = editor(&harness);
+    let [from, near, to] = [
+        at(rect, 0.25, 0.97),
+        at(rect, 0.75, -0.97),
+        at(rect, 0.5, 0.5),
+    ];
+    let button = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    // The first movement goes over the third point.
+    let events = [
+        vec![Event::PointerMoved(from)],
+        vec![button(from, true)],
+        vec![Event::PointerMoved(near)],
+        vec![Event::PointerMoved(to)],
+        vec![button(to, false)],
+    ];
+    play(&mut harness, VecDeque::from(events));
+    frames(&mut harness, 2);
+    let new = points(&harness);
+    assert_eq!((new[1].x, new[1].y), (0.5, 0.5));
+    assert_eq!((new[0], new[2]), (old[0], old[2]));
+
+    // Alt and a fast drag bend the line of the press.
+    let from = at(rect, 0.62, 0.0);
+    drag(&mut harness, from, from);
+    let events = ui_driver::drag_events(from, at(rect, 0.1, 0.9), Modifiers::ALT);
+    play(&mut harness, events);
+    frames(&mut harness, 2);
+    let bent = points(&harness);
+    assert_eq!(bent[0].curve, new[0].curve);
+    assert!(bent[1].curve != new[1].curve, "{bent:?}");
+}
+
+/// A fast drag of a handle of the envelope graph changes the stage of this handle.
+#[test]
+fn a_fast_drag_moves_the_envelope_handle_of_the_press() {
+    use sounder_ui::graphs::{EnvelopeEdit, envelope_editor};
+    type Edits = (Rect, Vec<EnvelopeEdit>);
+    let size = Vec2::new(400.0, 100.0);
+    let mut harness = Harness::builder()
+        .with_size(Vec2::new(440.0, 140.0))
+        .build_ui_state(
+            |ui, (rect, edits): &mut Edits| {
+                let (response, edit) = envelope_editor(ui, size, [0.5; 4], Some(0.0));
+                *rect = response.rect;
+                edits.extend(edit);
+            },
+            (Rect::NOTHING, Vec::new()),
+        );
+    harness.step();
+    let rect = harness.state().0;
+    let peak = sounder_ui::graphs::envelope_point(rect, [0.5; 4], Some(0.0), 0, 1.0);
+    let far = Pos2::new(rect.right() - 10.0, rect.bottom() - 10.0);
+    for list in ui_driver::drag_events(peak, far, Modifiers::NONE) {
+        harness.input_mut().events.extend(list);
+        harness.step();
+    }
+    let edits = &harness.state().1;
+    assert!(!edits.is_empty());
+    let attack = |edit: &EnvelopeEdit| matches!(edit, EnvelopeEdit::Stage(0, _));
+    assert!(edits.iter().all(attack), "only the attack changes");
 }

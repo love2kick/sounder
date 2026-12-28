@@ -111,6 +111,8 @@ pub(super) fn piano_roll(
     use_keys(ui, state, clip, &column, &grid);
     lane(ui, layout.lane, &grid, clip, state, actions);
     update_preview(state, clip.track, pressed, actions);
+    let edited = clip.edited(actions);
+    let clip = clip.or(edited.as_ref());
     shortcuts(ui, state, clip, actions);
 }
 
@@ -143,7 +145,7 @@ fn choose_view(
         }
         state.scale.shown_fold = state.scale.fold;
         state.view.shown = Some(clip.id);
-        state.drags.length = None;
+        state.drags.leave_clip();
         state.view.follow_waits = false;
     }
     if std::mem::replace(&mut state.scale.shown_fold, state.scale.fold) != state.scale.fold {

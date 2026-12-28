@@ -366,7 +366,7 @@ impl WaveEditorUi {
             ]
         };
         if response.drag_started()
-            && let Some(pos) = response.interact_pointer_pos()
+            && let Some(pos) = ui.input(|i| i.pointer.press_origin())
         {
             self.start_draft(editor, place(pos));
         }
@@ -433,7 +433,7 @@ impl WaveEditorUi {
             }
         }
         if response.drag_started()
-            && let Some(pos) = response.interact_pointer_pos()
+            && let Some(pos) = ui.input(|i| i.pointer.press_origin())
         {
             self.start_draft(editor, [0.0, 0.0]);
             // The press decides the row of the whole drag: level or phase.

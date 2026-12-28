@@ -1,6 +1,6 @@
 //! The drags that can run on the editor.
 
-use eframe::egui::{Key, Modifiers, Pos2, Rect, Ui, Vec2b};
+use eframe::egui::{Id, Key, Modifiers, Pos2, Rect, Ui, Vec2b};
 use sounder_model::Note;
 
 use super::ClipEditorUi;
@@ -20,6 +20,8 @@ use crate::gui::edge_scroll::in_view;
 pub(super) struct Drags {
     /// A drag of the selected notes.
     pub(super) notes: Option<NoteDrag>,
+    /// The widget of the note under the press of a drag of notes: it tells the release.
+    pub(super) note_widget: Option<Id>,
     /// The start of a box selection.
     pub(super) select_box: Option<Place>,
     /// The note that a press on a free place draws.
@@ -44,11 +46,34 @@ pub(super) struct Drags {
     pub(super) length: Option<f64>,
     /// The loop start during a drag of the loop brace.
     pub(super) loop_start: Option<f64>,
-    /// The snapped tick of the press of a drag of the full loop brace.
-    pub(super) brace_origin: f64,
+    /// The snapped tick of the press of a drag of the loop brace or of one of its ends.
+    pub(super) brace: Option<f64>,
 }
 
 impl Drags {
+    /// Drop the drags without a release: their widget went away, for example with the
+    /// "Clip" tab. While no button is down, no drag runs.
+    pub(super) fn end_lost(&mut self, ui: &Ui) {
+        if ui.input(|i| !i.pointer.any_down() && !i.pointer.any_released()) {
+            *self = Self {
+                key: self.key.take(),
+                ..Self::default()
+            };
+        }
+    }
+
+    /// Drop the drags on the content of the old clip when the editor shows another clip. The
+    /// rest of the press does nothing.
+    pub(super) fn leave_clip(&mut self) {
+        *self = Self {
+            press_done: self.press_done || self.works_on_notes(),
+            key: self.key.take(),
+            scroll_bar: self.scroll_bar,
+            lane_height: self.lane_height,
+            ..Self::default()
+        };
+    }
+
     /// Tell if a press on the notes does some work that Escape can end.
     fn works_on_notes(&self) -> bool {
         self.pen.is_some()
