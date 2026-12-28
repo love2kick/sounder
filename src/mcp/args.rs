@@ -94,7 +94,6 @@ pub(super) fn in_range<T: PartialOrd + std::fmt::Display>(
     }
 }
 
-/// The owner of parameters.
 /// The owner of the parameters of `params_read` and `param_set`.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum ParamOwner {
@@ -113,7 +112,6 @@ pub(super) fn param_owner(device: Option<u32>, track: Option<u32>) -> Result<Par
     }
 }
 
-/// Give the parameter descriptions and the values of an owner.
 /// Give the parameter infos of an owner and its values. A device of an older
 /// project has fewer values than its kind has parameters now: the new
 /// parameters get their defaults.

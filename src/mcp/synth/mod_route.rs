@@ -1,13 +1,14 @@
 //! The tool `mod_route`: one modulation route by names.
 
 use serde_json::{Map, Value, json};
+use sounder_dsp::param::ParamInfo;
 use sounder_engine::TrackId;
-use sounder_modkit::{Route, Source};
+use sounder_modkit::{Route, Source, Target};
 
 use super::plan_mods::parse_route_target;
 use super::read::mods_json;
 use crate::controller::Controller;
-use crate::controller::mods::{ModOwner, Modulator, describe_route};
+use crate::controller::mods::{ModOwner, Modulator, SynthKit, describe_route};
 use crate::mcp::tools::synths::{ModAction, ModRouteArgs};
 
 /// Give the answer of `mod_route`: add, change or remove a route by names.
@@ -20,93 +21,25 @@ pub fn mod_route(c: &mut Controller, args: &ModRouteArgs) -> Result<Value, Strin
     let place = c.mods(owner)?;
     let (kit, infos) = (place.kit, place.infos);
     let routes = place.mods.into_owned().routes;
-    let source = args
-        .source
-        .as_deref()
-        .map(|s| kit.parse_source(s))
-        .transpose()?;
-    let target = args
-        .target
-        .as_deref()
-        .map(|t| parse_route_target(infos, t, routes.len()))
-        .transpose()?;
-    let aux = match args.aux.as_deref() {
-        Some(name) if name.eq_ignore_ascii_case("off") => Some(Source::Off),
-        Some(name) => Some(kit.parse_source(name)?),
-        None => None,
-    };
-    for (name, value) in [("amount", args.amount), ("curve", args.curve)] {
-        if value.is_some_and(|v| !(-1.0..=1.0).contains(&v)) {
-            return Err(format!("`{name}` must be from -1 to 1."));
-        }
-    }
-    let change = |route: &mut Route| {
-        if let Some(source) = source {
-            route.source = source;
-        }
-        if let Some(target) = target {
-            route.target = target;
-        }
-        if let Some(aux) = aux {
-            route.aux = aux;
-        }
-        if let Some(amount) = args.amount {
-            route.amount = amount as f32;
-        }
-        if let Some(curve) = args.curve {
-            route.curve = curve as f32;
-        }
-        if let Some(bipolar) = args.bipolar {
-            route.bipolar = bipolar;
-        }
-        if let Some(on) = args.on {
-            route.on = on;
-        }
-    };
+    let change = RouteChange::new(args, kit, infos, routes.len())?;
     let action = args.action.unwrap_or(ModAction::Add);
-    let found = || -> Result<usize, String> {
-        match (args.route, source, target) {
-            (Some(number), _, _) => (1..=routes.len())
-                .contains(&(number as usize))
-                .then(|| number as usize - 1)
-                .ok_or_else(|| {
-                    format!(
-                        "Route {number} does not exist. The synth has {} routes.",
-                        routes.len()
-                    )
-                }),
-            (None, Some(source), Some(target)) => routes
-                .iter()
-                .position(|r| r.source == source && r.target == target)
-                .ok_or_else(|| "No route has this source and target.".to_owned()),
-            _ => Err("Give `route` (the number), or `source` and `target` of the route.".into()),
-        }
-    };
+    let settings = args.settings.as_ref();
     let index = c.in_one_step("Modulation", |c| match action {
         ModAction::Add => {
-            let (Some(source), Some(target)) = (source, target) else {
-                return Err("Give `source` and `target` of the new route.".into());
-            };
-            let mut route = Route {
-                source,
-                target,
-                amount: 0.5,
-                ..Route::default()
-            };
-            change(&mut route);
+            let (source, route) = change.new_route()?;
             let index = c.add_mod_route(owner, route)?;
-            modulator_settings(c, owner, source, args.settings.as_ref())?;
+            modulator_settings(c, owner, source, settings)?;
             Ok(Some(index))
         }
         ModAction::Change => {
-            let index = found()?;
-            c.change_mod_route(owner, index, change)?;
-            let source = source.unwrap_or(routes[index].source);
-            modulator_settings(c, owner, source, args.settings.as_ref())?;
+            let index = change.find(&routes)?;
+            c.change_mod_route(owner, index, |route| change.apply(route))?;
+            let source = change.source.unwrap_or(routes[index].source);
+            modulator_settings(c, owner, source, settings)?;
             Ok(Some(index))
         }
         ModAction::Remove => {
-            c.remove_mod_route(owner, found()?)?;
+            c.remove_mod_route(owner, change.find(&routes)?)?;
             Ok(None)
         }
     })?;
@@ -125,6 +58,111 @@ pub fn mod_route(c: &mut Controller, args: &ModRouteArgs) -> Result<Value, Strin
         "routes": lines,
         "mods": mods_json(kit, infos, &mods),
     }))
+}
+
+/// The input of `mod_route` with its names read: `None` keeps the value of the route.
+struct RouteChange<'a> {
+    source: Option<Source>,
+    target: Option<Target>,
+    aux: Option<Source>,
+    args: &'a ModRouteArgs,
+}
+
+impl<'a> RouteChange<'a> {
+    /// Read the names and check the values. `routes` is the number of routes of the synth.
+    fn new(
+        args: &'a ModRouteArgs,
+        kit: &SynthKit,
+        infos: &[ParamInfo],
+        routes: usize,
+    ) -> Result<Self, String> {
+        let source = args
+            .source
+            .as_deref()
+            .map(|s| kit.parse_source(s))
+            .transpose()?;
+        let target = args
+            .target
+            .as_deref()
+            .map(|t| parse_route_target(infos, t, routes))
+            .transpose()?;
+        let aux = match args.aux.as_deref() {
+            Some(name) if name.eq_ignore_ascii_case("off") => Some(Source::Off),
+            Some(name) => Some(kit.parse_source(name)?),
+            None => None,
+        };
+        for (name, value) in [("amount", args.amount), ("curve", args.curve)] {
+            if value.is_some_and(|v| !(-1.0..=1.0).contains(&v)) {
+                return Err(format!("`{name}` must be from -1 to 1."));
+            }
+        }
+        Ok(Self {
+            source,
+            target,
+            aux,
+            args,
+        })
+    }
+
+    /// Write the given values into `route`.
+    fn apply(&self, route: &mut Route) {
+        if let Some(source) = self.source {
+            route.source = source;
+        }
+        if let Some(target) = self.target {
+            route.target = target;
+        }
+        if let Some(aux) = self.aux {
+            route.aux = aux;
+        }
+        if let Some(amount) = self.args.amount {
+            route.amount = amount as f32;
+        }
+        if let Some(curve) = self.args.curve {
+            route.curve = curve as f32;
+        }
+        if let Some(bipolar) = self.args.bipolar {
+            route.bipolar = bipolar;
+        }
+        if let Some(on) = self.args.on {
+            route.on = on;
+        }
+    }
+
+    /// Make a new route from the values. Gives its source too.
+    fn new_route(&self) -> Result<(Source, Route), String> {
+        let (Some(source), Some(target)) = (self.source, self.target) else {
+            return Err("Give `source` and `target` of the new route.".into());
+        };
+        let mut route = Route {
+            source,
+            target,
+            amount: 0.5,
+            ..Route::default()
+        };
+        self.apply(&mut route);
+        Ok((source, route))
+    }
+
+    /// Give the place in `routes` of the route that the input names.
+    fn find(&self, routes: &[Route]) -> Result<usize, String> {
+        match (self.args.route, self.source, self.target) {
+            (Some(number), _, _) => (1..=routes.len())
+                .contains(&(number as usize))
+                .then(|| number as usize - 1)
+                .ok_or_else(|| {
+                    format!(
+                        "Route {number} does not exist. The synth has {} routes.",
+                        routes.len()
+                    )
+                }),
+            (None, Some(source), Some(target)) => routes
+                .iter()
+                .position(|r| r.source == source && r.target == target)
+                .ok_or_else(|| "No route has this source and target.".to_owned()),
+            _ => Err("Give `route` (the number), or `source` and `target` of the route.".into()),
+        }
+    }
 }
 
 /// Set the settings of the kit modulator of `source` (an LFO, an envelope

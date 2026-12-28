@@ -1,6 +1,7 @@
 use super::describe_sound::describe;
-use super::heard::{compare_notes, detector_slip};
+use super::heard::detector_slip;
 use super::masking::StemBands;
+use super::notes::compare_notes;
 use super::reference::audio_key;
 use super::*;
 use sounder_core::time::TICKS_PER_QUARTER;

@@ -196,10 +196,19 @@ and no logic can stay, with its reason. Run them alone with
 - Each tool answers with the envelope `{"summary", "result", "messages"}`
   (`mcp::envelope`). The summary is always there. A list goes into
   `result.items`.
-- Name the main fields of `result` of a tool in `ANSWER_FIELDS`
-  (`src/mcp/tools.rs`). The tool description shows them.
-- The tool inputs are types with `schemars` in `src/mcp/tools.rs`. After a
-  planned change of a schema, write the snapshot again
+- One table has all tools: `SUBJECTS` in `src/mcp/tools.rs`. Each module in
+  `src/mcp/tools/` has the tools of one subject: the entries (`tools()`), the input
+  types with `schemars` and the code. To add a tool, add a `Tool` entry to the
+  module of its subject (`src/mcp/tools/table.rs` tells each field). The entry
+  has the main fields of `result` (`answer`), what takes the transport
+  (`transport`), the arguments with a path (`paths`) and what the call can
+  change (`effect`). A new tool does not compile without these fields.
+- An argument with a path has the type `AgentPath`. Its text comes only out of
+  `Files::path`, which checks it with `mcp::paths::Roots`. A path in a JSON part
+  (sample zones) goes through a check of `Files` too. Add a case with a path
+  outside the folders to `path_cases` in `src/mcp/agent/tests/limits.rs`: a test
+  compares the cases with the table.
+- After a planned change of a schema, write the snapshot again
   (`SOUNDER_UPDATE_SNAPSHOT=1 cargo test tool_schemas_match_snapshot`) and
   commit `src/mcp/tools.snapshot.json`.
 - Tools call the same controller functions as the window and the console.

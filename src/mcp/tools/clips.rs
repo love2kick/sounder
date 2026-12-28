@@ -13,6 +13,43 @@ use super::MAX_NOTES;
 use crate::controller::{ClipRef, Controller};
 use crate::mcp::args::{beats, clip_json, clip_ref, in_range, ticks};
 use crate::mcp::music;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "clip_create",
+            about: "Make an empty MIDI clip in a session slot (`scene`) or on the timeline (`bar`). Gives the clip.",
+            answer: "`clip` (a timeline clip), or `track` and `scene` (a slot)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ClipCreateArgs| clip_create(c, args)),
+        },
+        Tool {
+            name: "notes_read",
+            about: "Give the notes of a MIDI clip: index, pitch, note name, start and length in beats, velocity, chance, muted, and pitch_offset, pan_offset, decay_offset of drum hits.",
+            answer: "`clip`, `length_beats`, `looped`, `loop_start_beat`, `notes` (list of `start`, `length`, `pitch`, `velocity`), `grid`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Reads,
+            body: Body::now(|_, c, args: ClipArgs| {
+                let ClipArgs { clip, track, scene } = args;
+                notes_read(c, clip_ref(c, clip, track, scene)?)
+            }),
+        },
+        Tool {
+            name: "notes_write",
+            about: "Replace, add or remove notes of a MIDI clip. Times are in beats from the clip start. At most 1000 notes.",
+            answer: "`clip`, `notes` (the count)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: NotesWriteArgs| notes_write(c, args)),
+        },
+    ]
+}
 
 /// A clip: a timeline clip (`clip`) or a session slot (`track` and `scene`).
 #[derive(Debug, Deserialize, JsonSchema)]

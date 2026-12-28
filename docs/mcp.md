@@ -146,7 +146,14 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    goes into `result.items`, a text into the summary. The server puts the
    envelope on the answers of the window and of `task_next` too, and writes
    the keys in this order (`mcp::envelope_text`). The tool descriptions name
-   the main fields of `result` (`tools::ANSWER_FIELDS`).
+   the main fields of `result` (`Tool::answer`).
+   The table of the tools is in `mcp::tools`: one module for each subject has
+   the entries, the input types and the code. An entry (`tools::table::Tool`)
+   has the name, the texts, the input type, and tells when a call takes the
+   transport, which arguments are paths, what the call can change and how it
+   runs: at once, on a worker thread, as a console line, in the window, or when
+   the person asks a task. `Agent::handle` makes the checks from the entry.
+   A path in an input is an `AgentPath`: only `Roots::check` reads its text.
    `track_add` and `track_preset_load` take the place of a new track from
    `Controller::place_next_to`, as the window does: with `after`, the track is
    in the group of that track, and the answer names the `group`.
@@ -245,7 +252,7 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      semitones at 70 % or more (the mean cosine) and 15 points better than
      the notes as written.
    - `mcp::timbre` (`timbre_compare`) measures a track (its stem from the
-     render cache) or one note of a preset (`checks::prepare_preview`) and
+     render cache) or one note of a preset (`checks::preview::prepare_preview`) and
      the sample: the spectral centroid, the median rise time of the notes
      (10 % to 90 % of the peak, in steps of 2 ms, from the transients), the
      spectral flatness, the side energy, the mean MFCC 1 to 12 of the frames
@@ -280,8 +287,8 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      its detected tempo (120 BPM without a clear beat), the song has the
      bars of the project. The bars of one kind of section play one after
      the other in one buffer, which gives its loudness and loudness range
-     (`LoudnessMeter`), the tone curve (`checks::tilt`) and the 7 bands
-     (`checks::broad_bands`), the width in 3 bands (`hearing::listen`), and
+     (`LoudnessMeter`), the tone curve (`checks::reference::tilt`) and the 7 bands
+     (`checks::reference::broad_bands`), the width in 3 bands (`hearing::listen`), and
      the hits and their punch (`rhythm::hits`, `rhythm::punch`). The
      profile keeps the mean, the lowest and the highest value of the
      references in `agent/Profiles/<name>.json` of the data folder (about

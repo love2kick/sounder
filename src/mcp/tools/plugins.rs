@@ -7,6 +7,20 @@ use sounder_engine::{DeviceId, TrackId};
 use sounder_plugin::Owner;
 
 use crate::controller::Controller;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![Tool {
+        name: "plugin_restart",
+        about: "Start a crashed plugin process again, with the last state or with the default values.",
+        answer: SUMMARY_ONLY,
+        transport: Transport::Never,
+        paths: NO_PATHS,
+        effect: Effect::Edits,
+        body: Body::now(|_, c, args: PluginRestartArgs| plugin_restart(c, args)),
+    }]
+}
 
 /// The input of `plugin_restart`.
 #[derive(Debug, Deserialize, JsonSchema)]

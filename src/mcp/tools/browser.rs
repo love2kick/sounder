@@ -9,8 +9,37 @@ use serde_json::{Value, json};
 use crate::browser::{self, Category};
 use crate::candidates::MAX_CANDIDATES;
 use crate::controller::Controller;
-use crate::mcp::agent::Agent;
-use crate::mcp::agent::catalog::plain_path;
+use crate::mcp::agent::Files;
+use crate::mcp::paths::AgentPath;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "browser_search",
+            about: "Find instruments, effects, plugins, presets, track presets, kits and samples. Gives the keys for `device_add`.",
+            answer: "`items` (list of `key`, `name`, `category`)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Reads,
+            body: Body::now(|agent, c, args: BrowserArgs| {
+                browser_search(&mut agent.files, c, &args)
+            }),
+        },
+        Tool {
+            name: "candidates",
+            about: "Show or change the candidates: at most 32 browser items that wait for a choice of the person. Use it when the person asks for a few sounds, for example \"five kicks that fit this bass\": add them here and do not choose for the person. In the browser of the window, the person hears them one after the other (Shift+Right) and keeps one. It changes no project and makes no undo step. `in_browser` is false for a file outside the folders of the browser: it shows no row there. The person can add the folder in the browser.",
+            answer: "`items` (list of `key`, `name`, `in_browser`), `limit`",
+            transport: Transport::Never,
+            paths: &["paths[]", "keys[]"],
+            effect: Effect::Beside,
+            body: Body::now(|agent, c, args: CandidatesArgs| {
+                candidates(&mut agent.files, c, &args)
+            }),
+        },
+    ]
+}
 
 /// The input of `browser_search`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -49,109 +78,103 @@ pub struct CandidatesArgs {
     pub action: CandidatesAction,
     /// For `add` and `remove`: full paths of audio files, MIDI files, kits or presets.
     #[serde(default)]
-    pub paths: Vec<String>,
+    pub paths: Vec<AgentPath>,
     /// For `add` and `remove`: browser keys from `browser_search`, for example `preset:...`.
     #[serde(default)]
     pub keys: Vec<String>,
 }
 
-impl Agent {
-    pub(in crate::mcp) fn browser_search(
-        &mut self,
-        c: &Controller,
-        args: BrowserArgs,
-    ) -> Result<Value, String> {
-        let category = args.category.as_deref().map(parse_category).transpose()?;
-        let limit = args.limit.unwrap_or(50).min(200);
-        // A new search reads the preset folders again: an agent can save presets.
-        self.catalog = None;
-        let entries: Vec<Value> = self
-            .catalog(c)
-            .entries
-            .iter()
-            .filter(|e| category.is_none_or(|k| in_category(e, k)))
-            .filter(|e| e.matches(&args.query))
-            .take(limit)
-            .map(|e| {
-                let mut entry = json!({
-                    "key": e.item.key(),
-                    "name": e.name,
-                    "category": e.category.title(),
-                    "group": e.group,
-                    "detail": e.detail,
-                    "tags": e.tags,
-                });
-                if let browser::BrowserItem::Preset { path, .. } = &e.item
-                    && let Some(description) = crate::presets::description(path)
-                {
-                    entry["description"] = json!(description);
-                }
-                entry
-            })
-            .collect();
-        Ok(json!(entries))
-    }
+/// Search in the browser.
+fn browser_search(files: &mut Files, c: &Controller, args: &BrowserArgs) -> Result<Value, String> {
+    let category = args.category.as_deref().map(parse_category).transpose()?;
+    let limit = args.limit.unwrap_or(50).min(200);
+    // A new search reads the preset folders again: an agent can save presets.
+    let entries: Vec<Value> = files
+        .new_catalog(c)
+        .entries
+        .iter()
+        .filter(|e| category.is_none_or(|k| in_category(e, k)))
+        .filter(|e| e.matches(&args.query))
+        .take(limit)
+        .map(|e| {
+            let mut entry = json!({
+                "key": e.item.key(),
+                "name": e.name,
+                "category": e.category.title(),
+                "group": e.group,
+                "detail": e.detail,
+                "tags": e.tags,
+            });
+            if let browser::BrowserItem::Preset { path, .. } = &e.item
+                && let Some(description) = crate::presets::description(path)
+            {
+                entry["description"] = json!(description);
+            }
+            entry
+        })
+        .collect();
+    Ok(json!(entries))
+}
 
-    /// Show or change the candidates of the browser.
-    pub(in crate::mcp) fn candidates(
-        &mut self,
-        c: &mut Controller,
-        args: &CandidatesArgs,
-    ) -> Result<Value, String> {
-        let given = !(args.paths.is_empty() && args.keys.is_empty());
-        match args.action {
-            CandidatesAction::List | CandidatesAction::Clear if given => {
-                return Err("Give `paths` and `keys` only with `add` and `remove`.".into());
+/// Show or change the candidates of the browser.
+fn candidates(
+    files: &mut Files,
+    c: &mut Controller,
+    args: &CandidatesArgs,
+) -> Result<Value, String> {
+    let given = !(args.paths.is_empty() && args.keys.is_empty());
+    match args.action {
+        CandidatesAction::List | CandidatesAction::Clear if given => {
+            return Err("Give `paths` and `keys` only with `add` and `remove`.".into());
+        }
+        CandidatesAction::Add | CandidatesAction::Remove if !given => {
+            return Err("Give `paths` or `keys`.".into());
+        }
+        CandidatesAction::List => {}
+        CandidatesAction::Clear => {
+            c.candidates_mut().clear()?;
+        }
+        CandidatesAction::Add => {
+            let mut keys = Vec::new();
+            for path in &args.paths {
+                keys.push(files.file_key(c, path)?);
             }
-            CandidatesAction::Add | CandidatesAction::Remove if !given => {
-                return Err("Give `paths` or `keys`.".into());
+            for key in &args.keys {
+                let file = key.strip_prefix("sample:").or(key.strip_prefix("kit:"));
+                let found = files.catalog(c).find(key).is_some();
+                keys.push(match file {
+                    _ if found => key.clone(),
+                    // A file that `browser_search` did not give.
+                    Some(path) => files.file_key(c, &path.into())?,
+                    None => {
+                        return Err(format!(
+                            "No browser entry has the key `{key}`. Use browser_search."
+                        ));
+                    }
+                });
             }
-            CandidatesAction::List => {}
-            CandidatesAction::Clear => {
-                c.candidates_mut().clear()?;
+            c.candidates_mut().add(keys)?;
+        }
+        CandidatesAction::Remove => {
+            let mut keys = args.keys.clone();
+            for path in &args.paths {
+                // The file can be gone: the list has its key.
+                let path = files.plain_path(c, path)?.display().to_string();
+                let mut list = c.candidates().keys().iter();
+                let same = |k: &&String| k.split_once(':').is_some_and(|(_, p)| p == path);
+                keys.push(list.find(same).cloned().unwrap_or(path));
             }
-            CandidatesAction::Add => {
-                let mut keys = Vec::new();
-                for path in &args.paths {
-                    keys.push(self.file_key(c, path)?);
-                }
-                for key in &args.keys {
-                    let file = key.strip_prefix("sample:").or(key.strip_prefix("kit:"));
-                    let found = self.catalog(c).find(key).is_some();
-                    keys.push(match file {
-                        _ if found => key.clone(),
-                        // A file that `browser_search` did not give.
-                        Some(path) => self.file_key(c, path)?,
-                        None => {
-                            return Err(format!(
-                                "No browser entry has the key `{key}`. Use browser_search."
-                            ));
-                        }
-                    });
-                }
-                c.candidates_mut().add(keys)?;
+            if let Some(key) = keys.iter().find(|key| !c.candidates().has(key)) {
+                return Err(format!(
+                    "`{key}` is not a candidate. Use the action `list`."
+                ));
             }
-            CandidatesAction::Remove => {
-                let mut keys = args.keys.clone();
-                for path in &args.paths {
-                    // The file can be gone: the list has its key.
-                    let path = plain_path(&self.path(c, path)?).display().to_string();
-                    let mut list = c.candidates().keys().iter();
-                    let same = |k: &&String| k.split_once(':').is_some_and(|(_, p)| p == path);
-                    keys.push(list.find(same).cloned().unwrap_or(path));
-                }
-                if let Some(key) = keys.iter().find(|key| !c.candidates().has(key)) {
-                    return Err(format!(
-                        "`{key}` is not a candidate. Use the action `list`."
-                    ));
-                }
-                for key in &keys {
-                    c.candidates_mut().remove(key)?;
-                }
+            for key in &keys {
+                c.candidates_mut().remove(key)?;
             }
         }
-        Ok(candidates_answer(c))
     }
+    Ok(candidates_answer(c))
 }
 
 /// Give the candidates for an agent. An item without a row in the browser is marked: the

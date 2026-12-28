@@ -3,12 +3,15 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
+use sounder_core::buffer::AudioBuffer;
 
 use super::files::{RENDER_FOLDER, folder, next_call, remove_old_files};
 use super::request::{check_render_length, clock_at, range_of, rate_of, request, size_of};
 use super::{Export, Pictures, Task};
 use crate::controller::Controller;
-use crate::mcp::hearing::{self, Activity, Row};
+use crate::mcp::hearing::{self, Activity, BarClock, BarNumbers, Row, TrackBars};
+use crate::mcp::music::Bar;
+use crate::mcp::pictures::Canvas;
 use crate::mcp::tools::checks::MapArgs;
 use crate::mcp::{analysis, repetition, rhythm};
 use crate::project_io::{ExportContent, ExportProgress, range_ticks};
@@ -58,105 +61,140 @@ pub fn arrangement_map(
         let summary = export()?;
         let file = summary.files.first().ok_or("The render gave no file.")?;
         let buffer = analysis::read_file(file, &options)?;
-        let hearing = hearing::listen(&buffer, clock.clone());
-        let index_of = |bar: u64| bars.iter().position(|(b, ..)| *b == bar);
+        let map = SongMap::new(&buffer, &clock, &bars, tracks);
+        let mut pictures = Pictures::new();
+        if image {
+            let picture = map.picture(width, &format!("Song map - {range_name}"));
+            pictures.push(("map".to_owned(), picture.png()?));
+        }
+        Ok((map.answer(&range_name), pictures))
+    }))
+}
+
+/// The numbers of the song map. The lists `punch` and `novelty` have one value for each bar
+/// of `bars`.
+struct SongMap {
+    /// The numbers of the bars.
+    bars: Vec<u64>,
+    tracks: Vec<TrackBars>,
+    /// The levels of the bars that the render has.
+    numbers: Vec<BarNumbers>,
+    /// The punch of the hits of the mix in dB.
+    punch: Vec<Option<f64>>,
+    /// The novelty in percent.
+    novelty: Vec<Option<f64>>,
+}
+
+impl SongMap {
+    fn new(buffer: &AudioBuffer, clock: &BarClock, bars: &[Bar], tracks: Vec<TrackBars>) -> Self {
+        let numbers: Vec<u64> = bars.iter().map(|(b, ..)| *b).collect();
+        let prints = repetition::prints(buffer, &repetition::spans_of(bars, clock));
+        let mut levels = hearing::listen(buffer, clock.clone()).detail.bars;
         // A short piece of the next bar at the end of the render does not
         // count: the map has the columns of `repetition_check`.
-        let numbers: Vec<_> = hearing
-            .detail
-            .bars
-            .iter()
-            .filter(|n| index_of(n.bar).is_some())
-            .cloned()
-            .collect();
-        let numbers = &numbers;
-        // The punch of the hits of the mix and the novelty of each bar of `bars`.
-        let bar_numbers: Vec<u64> = bars.iter().map(|(b, ..)| *b).collect();
-        let punch = rhythm::punch_by_bar(&buffer, &clock, &bar_numbers);
-        let prints = repetition::prints(&buffer, &repetition::spans_of(&bars, &clock));
-        let novelty = repetition::Bars::new(prints, &tracks).novelty();
+        levels.retain(|n| numbers.contains(&n.bar));
+        Self {
+            punch: rhythm::punch_by_bar(buffer, clock, &numbers),
+            novelty: repetition::Bars::new(prints, &tracks).novelty(),
+            bars: numbers,
+            tracks,
+            numbers: levels,
+        }
+    }
+
+    /// Give the place of a bar in the lists, or `None`.
+    fn index_of(&self, bar: u64) -> Option<usize> {
+        self.bars.iter().position(|b| *b == bar)
+    }
+
+    fn answer(&self, range: &str) -> Value {
         let mut table =
             String::from("bar | section | LUFS | transients | punch dB | new % | notes | tracks\n");
-        let rows: Vec<Value> = numbers
+        let rows: Vec<Value> = self
+            .numbers
             .iter()
             .map(|n| {
-                let index = index_of(n.bar);
-                let playing: Vec<&str> = tracks
-                    .iter()
-                    .filter(|t| index.is_some_and(|i| t.activity[i] != Activity::Rest))
-                    .map(|t| t.name.as_str())
-                    .collect();
-                let notes: usize = tracks
-                    .iter()
-                    .filter_map(|t| match index.map(|i| t.activity[i]) {
-                        Some(Activity::Notes(k)) => Some(k),
-                        _ => None,
-                    })
-                    .sum();
-                let punch = index.and_then(|i| punch[i]);
-                let new = index.and_then(|i| novelty[i]);
-                let text = |v: Option<f64>| v.map_or("-".to_owned(), |v| v.to_string());
-                table.push_str(&format!(
-                    "{} | {} | {} | {} | {} | {} | {} | {}\n",
-                    n.bar,
-                    n.section.as_deref().unwrap_or("-"),
-                    n.loudness_lufs,
-                    n.onsets,
-                    text(punch),
-                    text(new),
-                    notes,
-                    playing.join(", ")
-                ));
-                json!({
-                    "bar": n.bar,
-                    "section": n.section,
-                    "loudness_lufs": n.loudness_lufs,
-                    "transients": n.onsets,
-                    "punch_db": punch,
-                    "novelty_percent": new,
-                    "notes": notes,
-                    "tracks": playing,
-                })
+                let (row, json) = self.bar_answer(n);
+                table.push_str(&row);
+                json
             })
             .collect();
-        let value = json!({
-            "range": range_name,
-            "summary": map_summary(&bar_numbers, &punch, &novelty),
+        json!({
+            "range": range,
+            "summary": map_summary(&self.bars, &self.punch, &self.novelty),
             "table": table,
             "bars": rows,
             "note": "`punch_db` is the mean level of the first 30 ms of the hits of the mix \
                      against their body (see `rhythm_check`): low in a bar where the drums do \
                      not stand out. `novelty_percent` is 100 % minus the similarity of the bar \
                      to the most similar of the 8 bars before it (see `repetition_check`).",
+        })
+    }
+
+    /// Give the row of a bar in the table and its JSON.
+    fn bar_answer(&self, n: &BarNumbers) -> (String, Value) {
+        let index = self.index_of(n.bar);
+        let playing: Vec<&str> = self
+            .tracks
+            .iter()
+            .filter(|t| index.is_some_and(|i| t.activity[i] != Activity::Rest))
+            .map(|t| t.name.as_str())
+            .collect();
+        let notes: usize = self
+            .tracks
+            .iter()
+            .filter_map(|t| match index.map(|i| t.activity[i]) {
+                Some(Activity::Notes(k)) => Some(k),
+                _ => None,
+            })
+            .sum();
+        let punch = index.and_then(|i| self.punch[i]);
+        let new = index.and_then(|i| self.novelty[i]);
+        let text = |v: Option<f64>| v.map_or("-".to_owned(), |v| v.to_string());
+        let row = format!(
+            "{} | {} | {} | {} | {} | {} | {} | {}\n",
+            n.bar,
+            n.section.as_deref().unwrap_or("-"),
+            n.loudness_lufs,
+            n.onsets,
+            text(punch),
+            text(new),
+            notes,
+            playing.join(", ")
+        );
+        let json = json!({
+            "bar": n.bar,
+            "section": n.section,
+            "loudness_lufs": n.loudness_lufs,
+            "transients": n.onsets,
+            "punch_db": punch,
+            "novelty_percent": new,
+            "notes": notes,
+            "tracks": playing,
         });
-        let mut pictures = Pictures::new();
-        if image {
-            let row = |label, values: &[Option<f64>], scale: f64, color| Row {
-                label,
-                values: numbers
-                    .iter()
-                    .map(|n| index_of(n.bar).and_then(|i| values[i]).map(|v| v / scale))
-                    .collect(),
-                color,
-            };
-            let rows = [
-                row("Punch", &punch, MAP_PUNCH_DB, [240, 100, 100]),
-                row("New %", &novelty, 100.0, repetition::NOVELTY_COLOR),
-            ];
-            pictures.push((
-                "map".to_owned(),
-                hearing::map_picture(
-                    &tracks,
-                    numbers,
-                    &rows,
-                    width,
-                    &format!("Song map - {range_name}"),
-                )
-                .png()?,
-            ));
-        }
-        Ok((value, pictures))
-    }))
+        (row, json)
+    }
+
+    fn picture(&self, width: usize, title: &str) -> Canvas {
+        let row = |label, values: &[Option<f64>], scale: f64, color| Row {
+            label,
+            values: self
+                .numbers
+                .iter()
+                .map(|n| {
+                    self.index_of(n.bar)
+                        .and_then(|i| values[i])
+                        .map(|v| v / scale)
+                })
+                .collect(),
+            color,
+        };
+        let rows = [
+            row("Punch", &self.punch, MAP_PUNCH_DB, [240, 100, 100]),
+            row("New %", &self.novelty, 100.0, repetition::NOVELTY_COLOR),
+        ];
+        hearing::map_picture(&self.tracks, &self.numbers, &rows, width, title)
+    }
 }
 
 /// Give the summary of the song map: the number of bars, the bar with the

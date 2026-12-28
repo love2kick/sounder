@@ -1,13 +1,14 @@
 //! The tool `profile_build`: the numbers of the references and the profile file.
 
+use crate::mcp::numbers::r1;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sounder_dsp::onset;
 
+use super::Kind;
 use super::measure::{Measured, Numbers, measure, reference_clock};
-use super::{Kind, r1};
 use crate::controller::Controller;
 use crate::mcp::analysis;
 use crate::mcp::ears::{Pictures, Task, rate_of};

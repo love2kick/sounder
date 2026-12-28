@@ -10,6 +10,40 @@ use super::MAX_NOTES;
 use crate::console;
 use crate::controller::{AutomationShape, Controller, ShapeEdit};
 use crate::mcp::args::{beats, param_value, ticks};
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "modulation_set",
+            about: "Make a parameter a target of a modulator, change its amount, or remove it. Add a modulator first with `device_add` and the key `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`. The envelope follower follows its input, or the side-chain of the device.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ModulationArgs| modulation_set(c, args)),
+        },
+        Tool {
+            name: "automation_read",
+            about: "Give the target name, its value without automation (the fader or the knob) and the points of an automation lane in beats.",
+            answer: "`target`, `value`, `value_text`, `points` (list of `beat`, `value`)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Reads,
+            body: Body::now(|_, c, args: AutomationArgs| automation_read(c, &args)),
+        },
+        Tool {
+            name: "automation_write",
+            about: "Add points to an automation lane, or replace its points. `shape` writes a ramp, saw, triangle, sine, square or pump (side-chain pumping) into a beat range as normal points.",
+            answer: "`target`, `value`, `value_text`, `points`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: AutomationArgs| automation_write(c, args)),
+        },
+    ]
+}
 
 /// One automation point.
 #[derive(Debug, Clone, Deserialize, JsonSchema)]

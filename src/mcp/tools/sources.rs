@@ -9,6 +9,40 @@ use sounder_model::Monitor;
 use super::clip_edits::{WarpModeArg, warp_mode};
 use crate::console;
 use crate::controller::Controller;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "sampler_warp",
+            about: "Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed.",
+            answer: "`track`, `sample`, `warp` (`bpm`, `mode`)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: SamplerWarpArgs| sampler_warp(c, args)),
+        },
+        Tool {
+            name: "track_input",
+            about: "Set when a track plays its input (monitor), let an armed audio track record the master output (resampling), or let a MIDI track play the notes of another MIDI track.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: TrackInputArgs| track_input(c, args)),
+        },
+        Tool {
+            name: "chain_instrument",
+            about: "Set the instrument of a chain of an instrument rack: a built-in synth, the sampler, a plugin, or none.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ChainInstrumentArgs| chain_instrument(c, args)),
+        },
+    ]
+}
 
 /// The input of `sampler_warp`.
 #[derive(Debug, Deserialize, JsonSchema)]

@@ -10,15 +10,22 @@
 //! bright note does not read as a chord.
 
 use serde_json::{Value, json};
+use sounder_core::time::TempoTimeline;
 use sounder_dsp::fft::{Fft, hann};
+use sounder_io::import::ImportOptions;
 use sounder_model::ProjectScale;
 
 use super::analysis;
 use super::checks::{level_at, mono};
-use super::ears::{Pictures, Task, cache_folder, cached_export, clock_at, range_of, rate_of};
+use super::ears::request::check_render_length;
+use super::ears::{
+    Export, Pictures, Task, cache_folder, cached_export, clock_at, range_of, rate_of,
+};
+use super::hearing::BarClock;
 use super::music::{self, Bar, Chord, Part};
 use super::tools::checks::MusicCheckArgs;
 use crate::controller::{Controller, Stem};
+use crate::mcp::ears::run_exports;
 use crate::project_io::ExportContent;
 
 /// The frame size of the spectral peaks: 8192 samples (5.9 Hz bins at 48 kHz).
@@ -407,89 +414,21 @@ fn answer(
     let compared = rows.iter().filter(|r| r.agree.is_some()).count();
     let differ: Vec<&BarHarmony> = rows.iter().filter(|r| r.agree == Some(false)).collect();
     let mut table = String::from("bar | MIDI chord | audio chord | compare\n");
-    for r in rows {
-        let compare = match r.agree {
-            Some(true) => "same",
-            Some(false) if r.silent => "silent",
-            Some(false) => "differs",
-            None => "-",
-        };
-        table.push_str(&format!(
-            "{} | {} | {} | {compare}\n",
-            r.bar,
-            name_of(r.midi),
-            name_of(r.audio)
-        ));
+    for row in rows {
+        table.push_str(&row.table_row());
     }
-    let difference_text = |r: &BarHarmony| {
-        if r.silent {
-            format!(
-                "bar {}: the MIDI says {}, the audio is silent",
-                r.bar,
-                name_of(r.midi)
-            )
-        } else {
-            format!(
-                "bar {}: the MIDI says {}, the audio sounds like {}",
-                r.bar,
-                name_of(r.midi),
-                name_of(r.audio)
-            )
-        }
-    };
     let mut summary = Vec::new();
     let key = music::find_key_near(total, scale);
     if let Some(key) = key {
         summary.push(format!("The audio fits {}.", key.text()));
     }
-    if compared == 0 {
-        summary.push("No bar has a chord in the notes and in the audio to compare.".to_owned());
-    } else if differ.is_empty() {
-        summary.push(format!(
-            "The audio plays the chords of the notes in all {compared} bars with a chord."
-        ));
-    } else {
-        let named: Vec<String> = differ
-            .iter()
-            .take(MAX_NAMED)
-            .map(|r| difference_text(r))
-            .collect();
-        summary.push(format!(
-            "The audio differs from the notes in {} of {compared} bars: {}{}.",
-            differ.len(),
-            named.join("; "),
-            if differ.len() > MAX_NAMED {
-                "; ..."
-            } else {
-                ""
-            }
-        ));
-    }
+    summary.push(chords_text(compared, &differ));
     let mut parts = Vec::new();
     for (name, fit) in fits {
         let Some(fit) = fit else {
             continue;
         };
-        let text = if is_shifted(fit) {
-            let text = format!(
-                "{name} sounds {} semitone{} {} than its notes: check the pitch of its sound (oscillator semi or octave, a pitch effect, the key of a sample).",
-                fit.shift.abs(),
-                if fit.shift.abs() == 1 { "" } else { "s" },
-                if fit.shift > 0 { "higher" } else { "lower" }
-            );
-            summary.push(text.clone());
-            text
-        } else if fit.as_written < 0.5 {
-            format!(
-                "{name} fits its notes only {} %: a noise sound, a formant or many overtones.",
-                percent(fit.as_written)
-            )
-        } else {
-            format!(
-                "{name} sounds as its notes ({} %).",
-                percent(fit.as_written)
-            )
-        };
+        let text = fit.text(name);
         parts.push(json!({
             "part": name,
             "fit_percent": percent(fit.as_written),
@@ -498,6 +437,9 @@ fn answer(
             "bars": fit.bars,
             "text": text,
         }));
+        if is_shifted(fit) {
+            summary.push(text);
+        }
     }
     json!({
         "summary": summary.join(" "),
@@ -508,7 +450,7 @@ fn answer(
             "bar": r.bar,
             "midi": name_of(r.midi),
             "audio": name_of(r.audio),
-            "text": difference_text(r),
+            "text": r.difference(),
         })).collect::<Vec<_>>(),
         "parts": parts,
         "bars": rows.iter().map(|r| json!({
@@ -523,6 +465,80 @@ fn answer(
                  peaks. A part fit is the mean cosine of its notes and its chroma in its bars. \
                  A part that sounds shifted plays other pitches than its notes.",
     })
+}
+
+impl BarHarmony {
+    /// Give the row of the bar in the table.
+    fn table_row(&self) -> String {
+        let compare = match self.agree {
+            Some(true) => "same",
+            Some(false) if self.silent => "silent",
+            Some(false) => "differs",
+            None => "-",
+        };
+        let (midi, audio) = (name_of(self.midi), name_of(self.audio));
+        format!("{} | {midi} | {audio} | {compare}\n", self.bar)
+    }
+
+    /// Tell how the audio of the bar differs from its notes.
+    fn difference(&self) -> String {
+        let (bar, midi) = (self.bar, name_of(self.midi));
+        if self.silent {
+            format!("bar {bar}: the MIDI says {midi}, the audio is silent")
+        } else {
+            let audio = name_of(self.audio);
+            format!("bar {bar}: the MIDI says {midi}, the audio sounds like {audio}")
+        }
+    }
+}
+
+/// Tell in how many of the `compared` bars the audio plays the chords of the notes. `differ`
+/// has the other bars.
+fn chords_text(compared: usize, differ: &[&BarHarmony]) -> String {
+    if compared == 0 {
+        return "No bar has a chord in the notes and in the audio to compare.".to_owned();
+    }
+    if differ.is_empty() {
+        return format!(
+            "The audio plays the chords of the notes in all {compared} bars with a chord."
+        );
+    }
+    let named: Vec<String> = differ
+        .iter()
+        .take(MAX_NAMED)
+        .map(|r| r.difference())
+        .collect();
+    let more = if differ.len() > MAX_NAMED {
+        "; ..."
+    } else {
+        ""
+    };
+    format!(
+        "The audio differs from the notes in {} of {compared} bars: {}{more}.",
+        differ.len(),
+        named.join("; "),
+    )
+}
+
+impl PartFit {
+    /// Tell how the part `name` fits its notes.
+    fn text(&self, name: &str) -> String {
+        let fit = percent(self.as_written);
+        if is_shifted(self) {
+            format!(
+                "{name} sounds {} semitone{} {} than its notes: check the pitch of its sound (oscillator semi or octave, a pitch effect, the key of a sample).",
+                self.shift.abs(),
+                if self.shift.abs() == 1 { "" } else { "s" },
+                if self.shift > 0 { "higher" } else { "lower" }
+            )
+        } else if self.as_written < 0.5 {
+            format!(
+                "{name} fits its notes only {fit} %: a noise sound, a formant or many overtones."
+            )
+        } else {
+            format!("{name} sounds as its notes ({fit} %).")
+        }
+    }
 }
 
 /// The fit of the notes in percent under which a part has no clear pitch.
@@ -556,26 +572,18 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
         return Ok(Box::new(move || Ok((value, Pictures::new()))));
     }
     let (range, _) = range_of(args.range.as_deref())?;
-    crate::mcp::ears::request::check_render_length(c, range, ExportContent::Mix, 0.0)?;
-    let r = music::range_of(c, args.range.as_deref())?;
-    // The note check runs again without the parts that have no clear pitch.
-    let all_parts = r.parts.clone();
-    let notices: Vec<String> = r.notices.iter().map(|(_, n)| n.clone()).collect();
-    let range_name = r.name.clone();
-    let timeline = c.tempo_timeline(f64::from(crate::project_io::EXPORT_RATE));
-    let place = move |tick: f64| {
-        let p = timeline.position(r.start + tick);
-        format!("{}.{}", p.bar, p.beat)
-    };
-    let parts: Vec<Part> = r
+    check_render_length(c, range, ExportContent::Mix, 0.0)?;
+    let notes = music::range_of(c, args.range.as_deref())?;
+    let parts: Vec<Part> = notes
         .parts
-        .into_iter()
+        .iter()
         .filter(|p| !p.drums && !p.notes.is_empty())
+        .cloned()
         .collect();
     c.store_plugin_states();
     let dir = cache_folder(c)?;
     let settings = *c.settings();
-    let mut exports = Vec::new();
+    let mut exports = Exports::new();
     for p in &parts {
         let project = c
             .stem_project(Stem::Track(p.track))
@@ -585,70 +593,65 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
             cached_export(c, &dir, project, settings, range, 0.0),
         ));
     }
-    let clock = clock_at(c, r.start);
-    let (start, bars) = (r.start, r.bars);
-    let scale = c.project().song().scale;
-    let mut rate = f64::from(rate_of(c));
-    let options = c.import_options(rate_of(c));
+    let check = AudioCheck {
+        clock: clock_at(c, notes.start),
+        timeline: c.tempo_timeline(f64::from(crate::project_io::EXPORT_RATE)),
+        scale: c.project().song().scale,
+        rate: f64::from(rate_of(c)),
+        options: c.import_options(rate_of(c)),
+        notes,
+    };
     Ok(Box::new(move || {
-        let mut value = value;
-        let mut sounds = Vec::new();
-        for (part, (_, summary)) in parts
-            .into_iter()
-            .zip(crate::mcp::ears::run_exports(exports))
-        {
+        Ok((check.run(value, parts, exports)?, Pictures::new()))
+    }))
+}
+
+/// The renders to make, with the names of their parts.
+type Exports = Vec<(String, Export)>;
+
+/// The audio part of `music_check`: the notes of the range and the clocks.
+struct AudioCheck {
+    notes: music::Range,
+    /// The clock of the renders.
+    clock: BarClock,
+    /// The clock of the places in the answer.
+    timeline: TempoTimeline,
+    scale: Option<ProjectScale>,
+    /// The sample rate without a render.
+    rate: f64,
+    options: ImportOptions,
+}
+
+/// The renders of the parts, all with the sample rate `rate`.
+struct Renders {
+    parts: Vec<PartSound>,
+    rate: f64,
+}
+
+impl AudioCheck {
+    /// Render the parts and give the check of the notes `value` with the check of the audio.
+    fn run(self, mut value: Value, parts: Vec<Part>, exports: Exports) -> Result<Value, String> {
+        let mut sounds = Renders {
+            parts: Vec::new(),
+            rate: self.rate,
+        };
+        for (part, (_, summary)) in parts.into_iter().zip(run_exports(exports)) {
             let summary = summary?;
             let file = summary.files.first().ok_or("The render gave no file.")?;
-            let buffer = analysis::read_file(file, &options)?;
-            rate = f64::from(buffer.sample_rate());
-            sounds.push(PartSound {
+            let buffer = analysis::read_file(file, &self.options)?;
+            sounds.rate = f64::from(buffer.sample_rate());
+            sounds.parts.push(PartSound {
                 part,
                 signal: mono(&buffer),
             });
         }
-        let seconds = |tick: f64| clock.seconds_at(start + tick);
-        let mut audio = if sounds.is_empty() {
-            json!({ "summary": "No pitched MIDI part plays in the range." })
-        } else {
-            audio_check(&sounds, rate, &bars, &seconds, scale)
-        };
+        let mut audio = self.audio(&sounds);
         // D124: a part without a clear pitch (speech, noise) has notes that
         // only trigger it. Its notes leave the key, chord and clash checks.
         let unpitched = unpitched_parts(&audio);
         if !unpitched.is_empty() {
-            let skipped: Vec<Value> = audio["parts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|p| unpitched.iter().any(|u| p["part"] == u.as_str()))
-                .cloned()
-                .collect();
-            sounds.retain(|s| !unpitched.contains(&s.part.name));
-            audio = if sounds.is_empty() {
-                json!({ "summary": "No pitched MIDI part plays in the range.", "parts": [] })
-            } else {
-                audio_check(&sounds, rate, &bars, &seconds, scale)
-            };
-            if let Some(list) = audio["parts"].as_array_mut() {
-                list.extend(skipped);
-            }
-            let kept: Vec<Part> = all_parts
-                .iter()
-                .filter(|p| !unpitched.contains(&p.name))
-                .cloned()
-                .collect();
-            value = music::music_check(&kept, &bars, scale, &place);
-            value["range"] = json!(range_name);
-            let mut notes = notices.clone();
-            notes.push(format!(
-                "{} {} no clear pitch in the render: {} notes are not in the key, chord and \
-                 clash checks.",
-                unpitched.join(", "),
-                if unpitched.len() == 1 { "has" } else { "have" },
-                if unpitched.len() == 1 { "its" } else { "their" },
-            ));
-            music::add_notices(&mut value, &notes);
-            value["unpitched_parts"] = json!(unpitched);
+            audio = self.audio_without(&audio, sounds, &unpitched);
+            value = self.notes_without(&unpitched);
         }
         let text = format!(
             "{} {}",
@@ -657,8 +660,72 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
         );
         value["summary"] = json!(text.trim());
         value["audio"] = audio;
-        Ok((value, Pictures::new()))
-    }))
+        Ok(value)
+    }
+
+    /// Compare the renders with their notes.
+    fn audio(&self, sounds: &Renders) -> Value {
+        if sounds.parts.is_empty() {
+            return json!({ "summary": "No pitched MIDI part plays in the range." });
+        }
+        let seconds = |tick: f64| self.clock.seconds_at(self.notes.start + tick);
+        audio_check(
+            &sounds.parts,
+            sounds.rate,
+            &self.notes.bars,
+            &seconds,
+            self.scale,
+        )
+    }
+
+    /// Compare again without the parts `unpitched`. Their fits stay in the list of the parts.
+    fn audio_without(&self, before: &Value, mut sounds: Renders, unpitched: &[String]) -> Value {
+        let skipped: Vec<Value> = before["parts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| unpitched.iter().any(|u| p["part"] == u.as_str()))
+            .cloned()
+            .collect();
+        sounds.parts.retain(|s| !unpitched.contains(&s.part.name));
+        let mut audio = self.audio(&sounds);
+        if sounds.parts.is_empty() {
+            audio["parts"] = json!([]);
+        }
+        if let Some(list) = audio["parts"].as_array_mut() {
+            list.extend(skipped);
+        }
+        audio
+    }
+
+    /// Check the notes again without the parts `unpitched`.
+    fn notes_without(&self, unpitched: &[String]) -> Value {
+        let kept: Vec<Part> = self
+            .notes
+            .parts
+            .iter()
+            .filter(|p| !unpitched.contains(&p.name))
+            .cloned()
+            .collect();
+        let place = |tick: f64| {
+            let p = self.timeline.position(self.notes.start + tick);
+            format!("{}.{}", p.bar, p.beat)
+        };
+        let mut value = music::music_check(&kept, &self.notes.bars, self.scale, &place);
+        value["range"] = json!(self.notes.name);
+        let mut notices: Vec<String> = self.notes.notices.iter().map(|(_, n)| n.clone()).collect();
+        let one = unpitched.len() == 1;
+        notices.push(format!(
+            "{} {} no clear pitch in the render: {} notes are not in the key, chord and \
+             clash checks.",
+            unpitched.join(", "),
+            if one { "has" } else { "have" },
+            if one { "its" } else { "their" },
+        ));
+        music::add_notices(&mut value, &notices);
+        value["unpitched_parts"] = json!(unpitched);
+        value
+    }
 }
 
 #[cfg(test)]

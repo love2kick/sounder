@@ -1,5 +1,6 @@
 //! The calculation: one pass over a file gives the bands, the bars and the stereo image.
 
+use crate::mcp::numbers::round;
 use sounder_core::buffer::AudioBuffer;
 use sounder_dsp::analysis::k_weighting_coefficients;
 use sounder_dsp::fft::{Fft, hann};
@@ -44,29 +45,94 @@ const BANDS: [(&str, f64, f64); 7] = [
 
 /// Listen to a buffer: compute the fine numbers and keep the picture data.
 pub fn listen(buffer: &AudioBuffer, clock: BarClock) -> Hearing {
-    let rate = f64::from(buffer.sample_rate());
-    let (left, right) = stereo(buffer);
-    let frames = left.len().min(right.len());
-    let seconds = frames as f64 / rate;
-    let bars = clock.bars(seconds);
-    let spectrum = spectrum_pass(left, right, rate, &bars);
-    let steps = loudness_steps(left, right, rate);
+    let sound = Sound::new(buffer);
+    let bars = clock.bars(sound.seconds());
+    let spectrum = spectrum_pass(&sound, &bars);
+    let steps = loudness_steps(sound.left, sound.right, sound.rate);
     let onsets = onset::transients(buffer, 0.5);
+    let bar_numbers = bars
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (bar, start))| {
+            let end = bars.get(i + 1).map_or(sound.seconds(), |(_, at)| *at);
+            let levels = sound.bar_levels((*start, end), &steps)?;
+            let (num, den) = spectrum.bar_centroids.get(i).copied().unwrap_or((0.0, 0.0));
+            Some(BarNumbers {
+                bar: *bar,
+                section: clock.section(start.max(0.0)).map(str::to_owned),
+                loudness_lufs: levels.loudness_lufs,
+                peak_dbfs: levels.peak_dbfs,
+                crest_db: levels.crest_db,
+                centroid_hz: if den > 0.0 { (num / den).round() } else { 0.0 },
+                onsets: onsets
+                    .iter()
+                    .filter(|f| levels.frames.contains(&(**f as usize)))
+                    .count(),
+            })
+        })
+        .collect();
+    let envelope = sound
+        .left
+        .chunks(HOP)
+        .zip(sound.right.chunks(HOP))
+        .map(|(l, r)| l.iter().chain(r).fold(0.0_f32, |p, x| p.max(x.abs())))
+        .collect();
+    Hearing {
+        detail: Detail {
+            third_octaves: spectrum.third_octaves,
+            bands_db: spectrum.bands_db,
+            bars: bar_numbers,
+            true_peaks: highest_peaks(&sound, &clock),
+            stereo: spectrum.stereo,
+            low_end: spectrum.low_end,
+        },
+        seconds: sound.seconds(),
+        frames: spectrum.frames,
+        steps,
+        envelope,
+        clock,
+    }
+}
 
-    // The numbers of each bar.
-    let mut bar_numbers = Vec::new();
-    for (i, (bar, start)) in bars.iter().enumerate() {
-        let end = bars.get(i + 1).map_or(seconds, |(_, at)| *at);
+/// The two channels of a buffer with the same length.
+pub(super) struct Sound<'a> {
+    left: &'a [f32],
+    right: &'a [f32],
+    rate: f64,
+}
+
+impl<'a> Sound<'a> {
+    pub(super) fn new(buffer: &'a AudioBuffer) -> Self {
+        let (left, right) = stereo(buffer);
+        let frames = left.len().min(right.len());
+        Self {
+            left: &left[..frames],
+            right: &right[..frames],
+            rate: f64::from(buffer.sample_rate()),
+        }
+    }
+
+    fn frames(&self) -> usize {
+        self.left.len()
+    }
+
+    fn seconds(&self) -> f64 {
+        self.frames() as f64 / self.rate
+    }
+
+    /// Give the levels of a bar from `start` to `end` seconds, or `None` for a bar without a
+    /// frame. `steps` has the loudness steps of the sound.
+    fn bar_levels(&self, (start, end): (f64, f64), steps: &[f64]) -> Option<BarLevels> {
         let (a, b) = (
-            ((start.max(0.0)) * rate) as usize,
-            ((end * rate) as usize).min(frames),
+            ((start.max(0.0)) * self.rate) as usize,
+            ((end * self.rate) as usize).min(self.frames()),
         );
         if b <= a {
-            continue;
+            return None;
         }
-        let (peak, square) = left[a..b]
+        let (peak, square) = self.left[a..b]
             .iter()
-            .chain(&right[a..b])
+            .chain(&self.right[a..b])
             .fold((0.0_f32, 0.0_f64), |(p, s), x| {
                 (p.max(x.abs()), s + f64::from(*x) * f64::from(*x))
             });
@@ -76,15 +142,13 @@ pub fn listen(buffer: &AudioBuffer, clock: BarClock) -> Hearing {
             .enumerate()
             .filter(|(k, _)| {
                 let mid = (*k as f64 + 0.5) * STEP_SECONDS;
-                mid >= *start && mid < end
+                mid >= start && mid < end
             })
             .map(|(_, e)| *e)
             .collect();
         let mean = energy.iter().sum::<f64>() / energy.len().max(1) as f64;
-        let (num, den) = spectrum.bar_centroids.get(i).copied().unwrap_or((0.0, 0.0));
-        bar_numbers.push(BarNumbers {
-            bar: *bar,
-            section: clock.section(start.max(0.0)).map(str::to_owned),
+        Some(BarLevels {
+            frames: a..b,
             loudness_lufs: if energy.is_empty() {
                 SILENCE_DB
             } else {
@@ -96,17 +160,23 @@ pub fn listen(buffer: &AudioBuffer, clock: BarClock) -> Hearing {
             } else {
                 0.0
             },
-            centroid_hz: if den > 0.0 { (num / den).round() } else { 0.0 },
-            onsets: onsets
-                .iter()
-                .filter(|f| (a..b).contains(&(**f as usize)))
-                .count(),
-        });
+        })
     }
+}
 
-    // The highest true peaks, at least 100 ms apart.
-    let window = ((PEAK_WINDOW_SECONDS * rate) as usize).max(1);
-    let peaks = true_peak_windows(&left[..frames], &right[..frames], window);
+/// The levels of a bar.
+struct BarLevels {
+    /// The frames of the bar.
+    frames: std::ops::Range<usize>,
+    loudness_lufs: f64,
+    peak_dbfs: f64,
+    crest_db: f64,
+}
+
+/// Give the highest true peaks, at least 100 ms apart.
+fn highest_peaks(sound: &Sound<'_>, clock: &BarClock) -> Vec<PeakAt> {
+    let window = ((PEAK_WINDOW_SECONDS * sound.rate) as usize).max(1);
+    let peaks = true_peak_windows(sound.left, sound.right, window);
     let mut order: Vec<usize> = (0..peaks.len()).collect();
     order.sort_by(|a, b| peaks[*b].total_cmp(&peaks[*a]));
     let mut chosen: Vec<usize> = Vec::new();
@@ -119,39 +189,17 @@ pub fn listen(buffer: &AudioBuffer, clock: BarClock) -> Hearing {
             chosen.push(i);
         }
     }
-    let true_peaks = chosen
+    chosen
         .into_iter()
         .map(|i| {
-            let at = i as f64 * window as f64 / rate;
+            let at = i as f64 * window as f64 / sound.rate;
             PeakAt {
                 at: clock.place(at),
                 seconds: round(at, 3),
                 dbtp: db_of(f64::from(peaks[i])),
             }
         })
-        .collect();
-
-    let envelope = left[..frames]
-        .chunks(HOP)
-        .zip(right[..frames].chunks(HOP))
-        .map(|(l, r)| l.iter().chain(r).fold(0.0_f32, |p, x| p.max(x.abs())))
-        .collect();
-
-    Hearing {
-        detail: Detail {
-            third_octaves: spectrum.third_octaves,
-            bands_db: spectrum.bands_db,
-            bars: bar_numbers,
-            true_peaks,
-            stereo: spectrum.stereo,
-            low_end: spectrum.low_end,
-        },
-        seconds,
-        frames: spectrum.frames,
-        steps,
-        envelope,
-        clock,
-    }
+        .collect()
 }
 
 /// The results of the spectrum pass.
@@ -175,168 +223,234 @@ struct StereoSums {
     right: f64,
 }
 
-/// Make one pass of spectrum frames over a stereo signal.
-pub(super) fn spectrum_pass(
-    left: &[f32],
-    right: &[f32],
-    rate: f64,
-    bars: &[(u64, f64)],
-) -> Spectrum {
-    let frames = left.len().min(right.len());
-    let fft = Fft::new(FFT_SIZE);
-    let window = hann(FFT_SIZE);
-    let bin_hz = rate / FFT_SIZE as f64;
-    let half = FFT_SIZE / 2;
-    let centers = third_octave_centers();
-    // The band of each FFT bin, or `None` outside the range.
-    let third_of: Vec<Option<usize>> = (0..half)
-        .map(|k| {
-            let f = k as f64 * bin_hz;
-            centers.iter().position(|c| {
-                let edge = 2f64.powf(1.0 / 6.0);
-                f >= c / edge && f < c * edge
-            })
-        })
-        .collect();
-    let band_of: Vec<Option<usize>> = (0..half)
-        .map(|k| {
-            let f = k as f64 * bin_hz;
-            BANDS
-                .iter()
-                .position(|(_, low, high)| f >= *low && f < *high)
-        })
-        .collect();
-    let log_rows = LogRows::new(rate, FFT_SIZE, LOG_BINS);
-    // A low third-octave band can be narrower than one FFT bin: it takes the
-    // power density between its two nearest bins, times its width.
-    let third_between: Vec<Option<(usize, f32, f64)>> = centers
-        .iter()
-        .enumerate()
-        .map(|(t, center)| {
-            (!third_of.contains(&Some(t))).then(|| {
-                let edge = 2f64.powf(1.0 / 6.0);
-                let width = (center * edge - center / edge) / bin_hz;
-                let position = center / bin_hz;
-                let k = (position.floor() as usize).clamp(1, half - 2);
-                (k, (position - k as f64).clamp(0.0, 1.0) as f32, width)
-            })
-        })
-        .collect();
-    let mut mids = vec![0.0_f32; half];
-    let stereo_of = |f: f64| STEREO_EDGES.iter().filter(|e| f >= **e).count();
+/// The bands of each FFT bin.
+struct BinMap {
+    /// The width of a bin in Hz.
+    bin_hz: f64,
+    /// The centers of the third-octave bands in Hz.
+    centers: Vec<f64>,
+    /// The third-octave band of each bin, or `None` outside the range.
+    third_of: Vec<Option<usize>>,
+    /// The band of [`BANDS`] of each bin, or `None` outside the range.
+    band_of: Vec<Option<usize>>,
+    /// For a third-octave band without a bin: the bin under its center, the weight of the
+    /// next bin and the width of the band in bins.
+    third_between: Vec<Option<(usize, f32, f64)>>,
+}
 
-    let mut third = vec![0.0_f64; centers.len()];
-    let mut band = [0.0_f64; BANDS.len()];
-    let mut stereo = [StereoSums::default(); 3];
-    let mut log_frames = Vec::new();
-    let mut bar_centroids = vec![(0.0_f64, 0.0_f64); bars.len()];
-    let mut count = 0_usize;
-    let (mut lr, mut li, mut rr, mut ri) = (
-        vec![0.0; FFT_SIZE],
-        vec![0.0; FFT_SIZE],
-        vec![0.0; FFT_SIZE],
-        vec![0.0; FFT_SIZE],
-    );
-    let mut start = 0;
-    while start < frames.max(1) {
-        for i in 0..FFT_SIZE {
-            let w = window[i];
-            lr[i] = left.get(start + i).copied().unwrap_or(0.0) * w;
-            rr[i] = right.get(start + i).copied().unwrap_or(0.0) * w;
-            li[i] = 0.0;
-            ri[i] = 0.0;
+impl BinMap {
+    fn new(rate: f64) -> Self {
+        let bin_hz = rate / FFT_SIZE as f64;
+        let half = FFT_SIZE / 2;
+        let centers = third_octave_centers();
+        let edge = 2f64.powf(1.0 / 6.0);
+        let third_of: Vec<Option<usize>> = (0..half)
+            .map(|k| {
+                let f = k as f64 * bin_hz;
+                centers.iter().position(|c| f >= c / edge && f < c * edge)
+            })
+            .collect();
+        let band_of = (0..half)
+            .map(|k| {
+                let f = k as f64 * bin_hz;
+                BANDS
+                    .iter()
+                    .position(|(_, low, high)| f >= *low && f < *high)
+            })
+            .collect();
+        // A low third-octave band can be narrower than one FFT bin: it takes the
+        // power density between its two nearest bins, times its width.
+        let third_between = centers
+            .iter()
+            .enumerate()
+            .map(|(t, center)| {
+                (!third_of.contains(&Some(t))).then(|| {
+                    let width = (center * edge - center / edge) / bin_hz;
+                    let position = center / bin_hz;
+                    let k = (position.floor() as usize).clamp(1, half - 2);
+                    (k, (position - k as f64).clamp(0.0, 1.0) as f32, width)
+                })
+            })
+            .collect();
+        Self {
+            bin_hz,
+            centers,
+            third_of,
+            band_of,
+            third_between,
         }
-        fft.forward(&mut lr, &mut li);
-        fft.forward(&mut rr, &mut ri);
-        let mut log = [0.0_f32; LOG_BINS];
+    }
+}
+
+/// The power sums of all spectrum frames.
+struct Sums {
+    third: Vec<f64>,
+    band: [f64; BANDS.len()],
+    stereo: [StereoSums; 3],
+    /// The number of frames.
+    count: usize,
+}
+
+impl Sums {
+    /// Add the spectra of one frame of the left and the right channel. `mids` gets the
+    /// power of the mid signal of each bin. Give the centroid sums of the frame.
+    fn add(&mut self, map: &BinMap, left: &Bins, right: &Bins, mids: &mut [f32]) -> (f64, f64) {
         let (mut num, mut den) = (0.0, 0.0);
-        for k in 1..half {
+        for (k, power) in mids.iter_mut().enumerate().take(FFT_SIZE / 2).skip(1) {
             let (a, b, c, d) = (
-                f64::from(lr[k]),
-                f64::from(li[k]),
-                f64::from(rr[k]),
-                f64::from(ri[k]),
+                f64::from(left.re[k]),
+                f64::from(left.im[k]),
+                f64::from(right.re[k]),
+                f64::from(right.im[k]),
             );
             let mid = ((a + c) * (a + c) + (b + d) * (b + d)) / 4.0;
             let side = ((a - c) * (a - c) + (b - d) * (b - d)) / 4.0;
-            let f = k as f64 * bin_hz;
-            if let Some(t) = third_of[k] {
-                third[t] += mid;
+            let f = k as f64 * map.bin_hz;
+            if let Some(t) = map.third_of[k] {
+                self.third[t] += mid;
             }
-            if let Some(t) = band_of[k] {
-                band[t] += mid;
+            if let Some(t) = map.band_of[k] {
+                self.band[t] += mid;
             }
-            mids[k] = mid as f32;
+            *power = mid as f32;
             num += f * mid;
             den += mid;
-            let s = &mut stereo[stereo_of(f)];
+            let s = &mut self.stereo[STEREO_EDGES.iter().filter(|e| f >= **e).count()];
             s.mid += mid;
             s.side += side;
             s.cross += a * c + b * d;
             s.left += a * a + b * b;
             s.right += c * c + d * d;
         }
-        for (t, between) in third_between.iter().enumerate() {
+        for (t, between) in map.third_between.iter().enumerate() {
             if let Some((k, w, width)) = between {
-                third[t] += f64::from(mids[*k] * (1.0 - w) + mids[k + 1] * w) * width;
+                self.third[t] += f64::from(mids[*k] * (1.0 - w) + mids[k + 1] * w) * width;
             }
         }
-        log_rows.fill(&mids, &mut log);
-        let center = (start + FFT_SIZE / 2) as f64 / rate;
-        if let Some(i) = bars.iter().rposition(|(_, at)| *at <= center)
-            && let Some(sums) = bar_centroids.get_mut(i)
-        {
-            sums.0 += num;
-            sums.1 += den;
-        }
-        log_frames.push(log);
-        count += 1;
-        start += HOP;
+        self.count += 1;
+        (num, den)
     }
 
-    // A full-scale sine of the Hann window gives a power sum of 3 N² / 32.
-    let reference = 3.0 * (FFT_SIZE * FFT_SIZE) as f64 / 32.0 * count.max(1) as f64;
-    let level = |power: f64| db_of_power(power / reference);
-    let third_octaves = centers
-        .iter()
-        .zip(&third)
-        .map(|(hz, p)| ThirdOctave {
-            hz: round(*hz, 0),
-            db: level(*p),
-        })
-        .collect();
-    let bands_db = BANDS
-        .iter()
-        .zip(band)
-        .map(|((name, ..), p)| BandLevel {
-            band: (*name).to_owned(),
-            db: level(p),
-        })
-        .collect();
-    let names = ["low under 150 Hz", "mid 150 Hz-2 kHz", "high over 2 kHz"];
-    let stereo_bands: Vec<StereoBand> = names
-        .iter()
-        .zip(stereo)
-        .map(|(name, s)| StereoBand {
-            band: (*name).to_owned(),
-            width_percent: if s.mid + s.side > 0.0 {
-                round(100.0 * s.side / (s.mid + s.side), 1)
-            } else {
-                0.0
-            },
-            correlation: correlation(s),
-        })
-        .collect();
-    let low = stereo[0];
-    let low_correlation = correlation(low);
+    /// Give the mean levels of the third octaves (with their centers) and of the bands.
+    fn levels(&self, centers: &[f64]) -> (Vec<ThirdOctave>, Vec<BandLevel>) {
+        // A full-scale sine of the Hann window gives a power sum of 3 N² / 32.
+        let reference = 3.0 * (FFT_SIZE * FFT_SIZE) as f64 / 32.0 * self.count.max(1) as f64;
+        let level = |power: f64| db_of_power(power / reference);
+        let third_octaves = centers
+            .iter()
+            .zip(&self.third)
+            .map(|(hz, p)| ThirdOctave {
+                hz: round(*hz, 0),
+                db: level(*p),
+            })
+            .collect();
+        let bands_db = BANDS
+            .iter()
+            .zip(self.band)
+            .map(|((name, ..), p)| BandLevel {
+                band: (*name).to_owned(),
+                db: level(p),
+            })
+            .collect();
+        (third_octaves, bands_db)
+    }
+
+    /// Give the width and the correlation of the three stereo bands.
+    fn stereo_bands(&self) -> Vec<StereoBand> {
+        ["low under 150 Hz", "mid 150 Hz-2 kHz", "high over 2 kHz"]
+            .iter()
+            .zip(self.stereo)
+            .map(|(name, s)| StereoBand {
+                band: (*name).to_owned(),
+                width_percent: if s.mid + s.side > 0.0 {
+                    round(100.0 * s.side / (s.mid + s.side), 1)
+                } else {
+                    0.0
+                },
+                correlation: correlation(s),
+            })
+            .collect()
+    }
+}
+
+/// The spectrum of one frame of a channel.
+struct Bins {
+    re: Vec<f32>,
+    im: Vec<f32>,
+}
+
+impl Bins {
+    fn new() -> Self {
+        Self {
+            re: vec![0.0; FFT_SIZE],
+            im: vec![0.0; FFT_SIZE],
+        }
+    }
+
+    /// Transform the frame of `samples` at `start` with the window. The end of the samples
+    /// is silent.
+    fn transform(&mut self, fft: &Fft, window: &[f32], samples: &[f32], start: usize) {
+        for (i, w) in window.iter().enumerate() {
+            self.re[i] = samples.get(start + i).copied().unwrap_or(0.0) * w;
+        }
+        self.im.fill(0.0);
+        fft.forward(&mut self.re, &mut self.im);
+    }
+}
+
+/// Make one pass of spectrum frames over a stereo signal.
+pub(super) fn spectrum_pass(sound: &Sound<'_>, bars: &[(u64, f64)]) -> Spectrum {
+    let fft = Fft::new(FFT_SIZE);
+    let window = hann(FFT_SIZE);
+    let map = BinMap::new(sound.rate);
+    let log_rows = LogRows::new(sound.rate, FFT_SIZE, LOG_BINS);
+    let mut sums = Sums {
+        third: vec![0.0; map.centers.len()],
+        band: [0.0; BANDS.len()],
+        stereo: [StereoSums::default(); 3],
+        count: 0,
+    };
+    let mut mids = vec![0.0_f32; FFT_SIZE / 2];
+    let (mut left, mut right) = (Bins::new(), Bins::new());
+    let mut frames = Vec::new();
+    let mut bar_centroids = vec![(0.0_f64, 0.0_f64); bars.len()];
+    for start in (0..sound.frames().max(1)).step_by(HOP) {
+        left.transform(&fft, &window, sound.left, start);
+        right.transform(&fft, &window, sound.right, start);
+        let (num, den) = sums.add(&map, &left, &right, &mut mids);
+        let mut log = [0.0_f32; LOG_BINS];
+        log_rows.fill(&mids, &mut log);
+        frames.push(log);
+        let center = (start + FFT_SIZE / 2) as f64 / sound.rate;
+        if let Some(i) = bars.iter().rposition(|(_, at)| *at <= center)
+            && let Some(centroid) = bar_centroids.get_mut(i)
+        {
+            centroid.0 += num;
+            centroid.1 += den;
+        }
+    }
+    let (third_octaves, bands_db) = sums.levels(&map.centers);
+    Spectrum {
+        third_octaves,
+        bands_db,
+        stereo: sums.stereo_bands(),
+        low_end: low_end(sums.stereo[0]),
+        frames,
+        bar_centroids,
+    }
+}
+
+/// Tell if the low end is safe on a mono speaker, from the sums of the lowest stereo band.
+fn low_end(low: StereoSums) -> LowEnd {
+    let correlation = correlation(low);
     let side_db = if low.mid > 0.0 {
         round(10.0 * (low.side.max(1e-30) / low.mid).log10(), 1)
     } else {
         SILENCE_DB
     };
-    let mono_safe = low_correlation >= 0.8 && side_db <= -12.0;
-    let low_end = LowEnd {
-        correlation: low_correlation,
+    let mono_safe = correlation >= 0.8 && side_db <= -12.0;
+    LowEnd {
+        correlation,
         side_db,
         mono_safe,
         text: if low.mid + low.side <= 0.0 {
@@ -348,14 +462,6 @@ pub(super) fn spectrum_pass(
              system. Make the bass and the kick mono under 150 Hz."
                 .to_owned()
         },
-    };
-    Spectrum {
-        third_octaves,
-        bands_db,
-        stereo: stereo_bands,
-        low_end,
-        frames: log_frames,
-        bar_centroids,
     }
 }
 
@@ -431,10 +537,4 @@ fn db_of_power(power: f64) -> f64 {
     } else {
         round((10.0 * power.log10()).max(SILENCE_DB), 1)
     }
-}
-
-/// Round a value to `places` decimals.
-fn round(value: f64, places: i32) -> f64 {
-    let scale = 10f64.powi(places);
-    (value * scale).round() / scale
 }

@@ -1,6 +1,7 @@
 //! Devices, presets and parameters.
 
 use super::*;
+use crate::browser;
 use crate::browser::Category;
 use crate::controller::Place;
 use crate::mcp::args::param_index;

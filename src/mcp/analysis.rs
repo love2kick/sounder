@@ -5,6 +5,7 @@
 //! pitch of the file. The functions allocate: never call them from the audio
 //! thread.
 
+use crate::mcp::numbers::round;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -278,12 +279,6 @@ fn db(gain: f32) -> f64 {
     } else {
         SILENCE_DB
     }
-}
-
-/// Round a value to `places` decimals.
-fn round(value: f64, places: i32) -> f64 {
-    let scale = 10f64.powi(places);
-    (value * scale).round() / scale
 }
 
 /// Give the mean of the channels.

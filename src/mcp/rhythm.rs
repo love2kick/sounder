@@ -11,6 +11,7 @@
 //! side-chain depth is the level of a ducked track between two kicks
 //! against its level at the kick.
 
+use crate::mcp::numbers::r1;
 use serde_json::{Value, json};
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::TICKS_PER_QUARTER;
@@ -294,11 +295,6 @@ pub(super) fn punch_by_bar(
     sums.into_iter()
         .map(|(sum, n)| (n > 0).then(|| r1(sum / n as f64)))
         .collect()
-}
-
-/// Give a value rounded to one decimal place, without a negative zero.
-fn r1(value: f64) -> f64 {
-    (value * 10.0).round() / 10.0 + 0.0
 }
 
 /// Tell if the level jumps at the hit at `at` seconds: the last 10 ms
@@ -731,113 +727,14 @@ fn answer(
     let mut table = String::from(
         "part | hits | off grid | mean ms | spread ms | swing % | timing | punch dB | crest dB | attack ms | punch\n",
     );
-    let parts: Vec<Value> = checks
-        .iter()
-        .map(|p| {
-            let t = &p.timing;
-            let mut worst: Vec<(f64, f64)> = p
-                .hits
-                .iter()
-                .zip(&t.offsets_ms)
-                .filter_map(|(at, offset)| offset.map(|o| (*at, o)))
-                .collect();
-            worst.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
-            let punch = p.punch;
-            table.push_str(&format!(
-                "{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}\n",
-                p.name,
-                p.hits.len(),
-                t.off_grid(),
-                t.mean_ms,
-                t.spread_ms,
-                t.swing.map_or("-".to_owned(), |s| s.to_string()),
-                p.timing_mark(),
-                punch.map_or("-".to_owned(), |x| x.head_db.to_string()),
-                punch.map_or("-".to_owned(), |x| x.crest_db.to_string()),
-                punch.map_or("-".to_owned(), |x| x.attack_ms.to_string()),
-                p.punch_mark().unwrap_or("-"),
-            ));
-            json!({
-                "part": p.name,
-                "hits": p.hits.len(),
-                "fx_hits": p.fx_hits.len(),
-                "off_grid_hits": t.off_grid(),
-                "mean_ms": t.mean_ms,
-                "spread_ms": t.spread_ms,
-                "swing_percent": t.swing,
-                "timing": p.timing_mark(),
-                "punch_db": punch.map(|x| x.head_db),
-                "crest_db": punch.map(|x| x.crest_db),
-                "attack_ms": punch.map(|x| x.attack_ms),
-                "punch": p.punch_mark(),
-                "worst_hits": worst
-                    .iter()
-                    .take(WORST_HITS)
-                    .map(|(at, ms)| json!({ "at": clock.place(*at), "offset_ms": ms }))
-                    .collect::<Vec<_>>(),
-                "text": p.text(),
-            })
-        })
-        .collect();
+    for check in checks {
+        table.push_str(&check.table_row());
+    }
+    let parts: Vec<Value> = checks.iter().map(|check| check.json(clock)).collect();
     let flams = flams_answer(checks, notes, clock);
-    // The beat: the mean of all hits of all parts.
-    let all: Vec<f64> = checks
-        .iter()
-        .flat_map(|p| p.timing.offsets_ms.iter().flatten().copied())
-        .collect();
-    let (mean, spread) = mean_spread(all.iter().copied());
-    let farthest = checks
-        .iter()
-        .filter(|p| !p.hits.is_empty())
-        .max_by(|a, b| a.timing.mean_ms.abs().total_cmp(&b.timing.mean_ms.abs()));
-    let mut beat = if all.is_empty() {
-        "The drum parts have no hits in the range.".to_owned()
-    } else if mean >= OFF_GRID_MS {
-        format!("The beat drags: the drum hits are {mean} ms late on average.")
-    } else if mean <= -OFF_GRID_MS {
-        format!(
-            "The beat rushes: the drum hits are {} ms early on average.",
-            -mean
-        )
-    } else {
-        format!("The beat is on the grid ({mean:+} ms on average, spread {spread} ms).")
-    };
-    if let Some(p) = farthest.filter(|p| p.timing.mean_ms.abs() >= OFF_GRID_MS) {
-        let way = if p.timing.mean_ms > 0.0 {
-            "late"
-        } else {
-            "early"
-        };
-        beat.push_str(&format!(
-            " {} is {} ms {way}.",
-            p.name,
-            p.timing.mean_ms.abs()
-        ));
-    }
-    let mut summary = vec![beat.clone()];
-    summary.extend(
-        checks
-            .iter()
-            .filter(|p| p.punch_mark() == Some("no punch"))
-            .map(|p| {
-                format!(
-                    "{} has no punch ({} dB).",
-                    p.name,
-                    p.punch.map_or(0.0, |x| x.head_db)
-                )
-            }),
-    );
-    if let Some(swung) = checks.iter().find(|p| {
-        p.timing
-            .swing
-            .is_some_and(|s| (s - 50.0).abs() >= SWING_MIN)
-    }) {
-        summary.push(format!(
-            "{} swings at {} %.",
-            swung.name,
-            swung.timing.swing.unwrap_or(50.0)
-        ));
-    }
+    let beat = Beat::of(checks);
+    let mut summary = vec![beat.text.clone()];
+    summary.extend(punch_and_swing(checks));
     match flams.len() {
         0 => {}
         1 => summary.push("1 flam.".to_owned()),
@@ -849,30 +746,153 @@ fn answer(
     json!({
         "range": range,
         "summary": summary.join(" "),
-        "beat": { "mean_ms": mean, "spread_ms": spread, "text": beat },
+        "beat": { "mean_ms": beat.mean_ms, "spread_ms": beat.spread_ms, "text": beat.text },
         "parts": parts,
         "flams": flams,
         "sidechain": sidechain,
         "table": table,
-        "note": "Each part renders alone. A hit is a transient of the render. The offset is the \
-                 time of the hit minus the nearest 1/16 step of the tempo map (positive: late), \
-                 after the swing. The swing is the place of the hits on the odd 1/16 steps in \
-                 their 1/8 step: 50 % is straight, 67 % is a triplet feel. `punch_db` is the RMS \
-                 level of the first 30 ms of a hit against its body (30 ms to 150 ms or the next \
-                 hit), the median of the hits: under 1.5 dB is \"no punch\", under 4 dB is \
-                 \"soft\". The crest is the peak against the RMS level of the hit, the attack the \
-                 time from 10 % to 90 % of the peak. A flam is two notes of a part, or two hits \
-                 of two parts 3 ms to 15 ms apart whose notes do not start together (a layer is \
-                 no flam). A hit more than a quarter of a 1/16 step from the median offset of \
-                 its part is off the grid, unless a note of the part starts there (a written \
-                 1/32 note, triplet or roll counts from its note). A hit off the grid does not \
-                 count in the mean. An FX hit (`fx_hits`) ends a build (the level rises 6 dB \
-                 into it with no jump at the hit: a reverse cymbal or a riser), swells 80 ms or \
-                 more to its peak, or has no note start of its MIDI part in 40 ms (a part of a \
-                 longer sound): it is not in the timing and makes no flam. The side-chain depth \
-                 is the level of a ducked track between two kicks against its level in the 60 \
-                 ms after a kick.",
+        "note": NOTE,
     })
+}
+
+/// The meaning of the numbers for the agent.
+const NOTE: &str = "Each part renders alone. A hit is a transient of the render. The offset is the \
+    time of the hit minus the nearest 1/16 step of the tempo map (positive: late), \
+    after the swing. The swing is the place of the hits on the odd 1/16 steps in \
+    their 1/8 step: 50 % is straight, 67 % is a triplet feel. `punch_db` is the RMS \
+    level of the first 30 ms of a hit against its body (30 ms to 150 ms or the next \
+    hit), the median of the hits: under 1.5 dB is \"no punch\", under 4 dB is \
+    \"soft\". The crest is the peak against the RMS level of the hit, the attack the \
+    time from 10 % to 90 % of the peak. A flam is two notes of a part, or two hits \
+    of two parts 3 ms to 15 ms apart whose notes do not start together (a layer is \
+    no flam). A hit more than a quarter of a 1/16 step from the median offset of \
+    its part is off the grid, unless a note of the part starts there (a written \
+    1/32 note, triplet or roll counts from its note). A hit off the grid does not \
+    count in the mean. An FX hit (`fx_hits`) ends a build (the level rises 6 dB \
+    into it with no jump at the hit: a reverse cymbal or a riser), swells 80 ms or \
+    more to its peak, or has no note start of its MIDI part in 40 ms (a part of a \
+    longer sound): it is not in the timing and makes no flam. The side-chain depth \
+    is the level of a ducked track between two kicks against its level in the 60 \
+    ms after a kick.";
+
+impl PartCheck {
+    /// Give the row of the part in the table.
+    fn table_row(&self) -> String {
+        let (t, punch) = (&self.timing, self.punch);
+        let text = |v: Option<f64>| v.map_or("-".to_owned(), |v| v.to_string());
+        format!(
+            "{} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {}\n",
+            self.name,
+            self.hits.len(),
+            t.off_grid(),
+            t.mean_ms,
+            t.spread_ms,
+            text(t.swing),
+            self.timing_mark(),
+            text(punch.map(|x| x.head_db)),
+            text(punch.map(|x| x.crest_db)),
+            text(punch.map(|x| x.attack_ms)),
+            self.punch_mark().unwrap_or("-"),
+        )
+    }
+
+    /// Give the numbers of the part and its hits with the largest offsets.
+    fn json(&self, clock: &BarClock) -> Value {
+        let (t, punch) = (&self.timing, self.punch);
+        let mut worst: Vec<(f64, f64)> = self
+            .hits
+            .iter()
+            .zip(&t.offsets_ms)
+            .filter_map(|(at, offset)| offset.map(|o| (*at, o)))
+            .collect();
+        worst.sort_by(|a, b| b.1.abs().total_cmp(&a.1.abs()));
+        json!({
+            "part": self.name,
+            "hits": self.hits.len(),
+            "fx_hits": self.fx_hits.len(),
+            "off_grid_hits": t.off_grid(),
+            "mean_ms": t.mean_ms,
+            "spread_ms": t.spread_ms,
+            "swing_percent": t.swing,
+            "timing": self.timing_mark(),
+            "punch_db": punch.map(|x| x.head_db),
+            "crest_db": punch.map(|x| x.crest_db),
+            "attack_ms": punch.map(|x| x.attack_ms),
+            "punch": self.punch_mark(),
+            "worst_hits": worst
+                .iter()
+                .take(WORST_HITS)
+                .map(|(at, ms)| json!({ "at": clock.place(*at), "offset_ms": ms }))
+                .collect::<Vec<_>>(),
+            "text": self.text(),
+        })
+    }
+}
+
+/// The timing of all hits of all parts.
+struct Beat {
+    mean_ms: f64,
+    spread_ms: f64,
+    /// The timing in words, with the part that is the farthest from the grid.
+    text: String,
+}
+
+impl Beat {
+    fn of(checks: &[PartCheck]) -> Self {
+        let all: Vec<f64> = checks
+            .iter()
+            .flat_map(|p| p.timing.offsets_ms.iter().flatten().copied())
+            .collect();
+        let (mean, spread) = mean_spread(all.iter().copied());
+        let mut text = if all.is_empty() {
+            "The drum parts have no hits in the range.".to_owned()
+        } else if mean >= OFF_GRID_MS {
+            format!("The beat drags: the drum hits are {mean} ms late on average.")
+        } else if mean <= -OFF_GRID_MS {
+            format!(
+                "The beat rushes: the drum hits are {} ms early on average.",
+                -mean
+            )
+        } else {
+            format!("The beat is on the grid ({mean:+} ms on average, spread {spread} ms).")
+        };
+        let farthest = checks
+            .iter()
+            .filter(|p| !p.hits.is_empty())
+            .max_by(|a, b| a.timing.mean_ms.abs().total_cmp(&b.timing.mean_ms.abs()));
+        if let Some(p) = farthest.filter(|p| p.timing.mean_ms.abs() >= OFF_GRID_MS) {
+            let way = if p.timing.mean_ms > 0.0 {
+                "late"
+            } else {
+                "early"
+            };
+            let ms = p.timing.mean_ms.abs();
+            text.push_str(&format!(" {} is {ms} ms {way}.", p.name));
+        }
+        Self {
+            mean_ms: mean,
+            spread_ms: spread,
+            text,
+        }
+    }
+}
+
+/// Tell which parts have no punch, and the first part that swings.
+fn punch_and_swing(checks: &[PartCheck]) -> Vec<String> {
+    let mut texts: Vec<String> = checks
+        .iter()
+        .filter(|p| p.punch_mark() == Some("no punch"))
+        .map(|p| {
+            let db = p.punch.map_or(0.0, |x| x.head_db);
+            format!("{} has no punch ({db} dB).", p.name)
+        })
+        .collect();
+    let swing = checks.iter().find_map(|p| {
+        let swing = p.timing.swing.filter(|s| (s - 50.0).abs() >= SWING_MIN)?;
+        Some(format!("{} swings at {swing} %.", p.name))
+    });
+    texts.extend(swing);
+    texts
 }
 
 /// Give the flams of the notes of each part and of the hits of each pair of parts.

@@ -7,6 +7,40 @@ use sounder_model::{ClipId, GrooveAmounts, TimelineContent};
 
 use crate::controller::{ClipRef, Controller};
 use crate::mcp::args::{beats, clip_ref, in_range};
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "clip_groove",
+            about: "Play a MIDI clip with a groove of the groove pool, or remove its groove. The notes do not change.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ClipGrooveArgs| clip_groove(c, args)),
+        },
+        Tool {
+            name: "clip_warp",
+            about: "Let an audio clip (a timeline clip or a session slot) follow the project tempo: turn warp on or off, set the original tempo of the audio or the length in bars, and the warp mode. `quantize` puts the hits of a timeline clip on a grid with warp markers. `project_info` gives the warp of each audio clip.",
+            answer: "`warp_bpm`, `quantized_hits`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ClipWarpArgs| clip_warp(c, args)),
+        },
+        Tool {
+            name: "clip_stretch",
+            about: "Stretch a timeline clip with its content: the notes, the clip envelopes and the loop of a MIDI clip, or the warp of an audio clip. An audio clip without warp gets warp. The start stays.",
+            answer: "`clip`, `start_beat`, `end_beat`, `warp_bpm`, `warp_turned_on`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ClipStretchArgs| clip_stretch(c, args)),
+        },
+    ]
+}
 
 /// The input of `clip_groove`.
 #[derive(Debug, Deserialize, JsonSchema)]

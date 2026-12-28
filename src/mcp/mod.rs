@@ -28,6 +28,7 @@ pub mod ears;
 pub mod harmony;
 pub mod hearing;
 pub mod music;
+mod numbers;
 pub mod paths;
 pub mod pictures;
 pub mod profile;

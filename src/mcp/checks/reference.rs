@@ -3,17 +3,19 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use serde_json::json;
+use serde_json::{Value, json};
 use sounder_core::buffer::AudioBuffer;
 
 use super::masking::r1;
 use super::mono;
 use crate::controller::Controller;
 use crate::mcp::analysis::{self, Analysis};
+use crate::mcp::ears::files::{RENDER_FOLDER, remove_old_files};
+use crate::mcp::ears::request::check_render_length;
 use crate::mcp::ears::{
-    Export, Pictures, Task, clock_at, folder, next_call, rate_of, request, size_of,
+    Export, Pictures, Task, clock_at, folder, next_call, range_of, rate_of, request, size_of,
 };
-use crate::mcp::hearing::{self, Hearing};
+use crate::mcp::hearing::{self, BarClock, Hearing};
 use crate::mcp::pictures::{Canvas, GRID, Rgb, TEXT};
 use crate::mcp::tools::references::ReferenceArgs;
 use crate::mcp::{harmony, music};
@@ -135,8 +137,7 @@ pub(in crate::mcp) fn curves_picture(
     canvas
 }
 
-/// Prepare `reference_compare`: analyze a reference file and a render of the
-/// project, and give the differences.
+/// Prepare `reference_compare`: compare the mix with a reference track.
 ///
 /// # Errors
 ///
@@ -146,11 +147,11 @@ pub fn reference_compare(
     path: PathBuf,
     args: &ReferenceArgs,
 ) -> Result<Task, String> {
-    let (range, range_name) = crate::mcp::ears::range_of(args.range.as_deref())?;
-    crate::mcp::ears::request::check_render_length(c, range, ExportContent::Mix, 0.0)?;
+    let (range, range_name) = range_of(args.range.as_deref())?;
+    check_render_length(c, range, ExportContent::Mix, 0.0)?;
     c.store_plugin_states();
-    let renders = folder(c, crate::mcp::ears::files::RENDER_FOLDER)?;
-    crate::mcp::ears::files::remove_old_files(&renders, "compare-", ".wav", 2);
+    let renders = folder(c, RENDER_FOLDER)?;
+    remove_old_files(&renders, "compare-", ".wav", 2);
     let export: Export = Box::new(c.export_task_of(
         c.project().clone(),
         *c.settings(),
@@ -168,57 +169,80 @@ pub fn reference_compare(
     let (width, height) = size_of(args.image_width, args.image_height);
     let image = args.image.unwrap_or(true);
     Ok(Box::new(move || {
-        let listen = |buffer: &AudioBuffer, clock| {
-            (analysis::analyze(buffer), hearing::listen(buffer, clock))
-        };
-        let reference = analysis::read_file(&path, &options)?;
-        let (a_ref, h_ref) = listen(&reference, clock_reference);
+        let sample = analysis::read_file(&path, &options)?;
+        let reference = Side::new(&sample, clock_reference);
         let summary = export()?;
         let file = summary.files.first().ok_or("The render gave no file.")?;
-        let project = analysis::read_file(file, &options)?;
-        let (a_pro, h_pro) = listen(&project, clock_project);
-        let (t_ref, t_pro) = (tilt(&h_ref), tilt(&h_pro));
-        let diff: Vec<(f64, f64)> = t_pro
+        let render = analysis::read_file(file, &options)?;
+        let project = Side::new(&render, clock_project);
+        let mut pictures = Pictures::new();
+        if image {
+            let picture = curves_picture(
+                "Tone balance - reference (grey) and project (orange)",
+                &reference.tone,
+                &project.tone,
+                &[],
+                width,
+                height,
+            );
+            pictures.push(("tone".to_owned(), picture.png()?));
+        }
+        Ok((project.compare(&reference, &range_name), pictures))
+    }))
+}
+
+/// The numbers of one side of the comparison: the project or the reference.
+struct Side {
+    analysis: Analysis,
+    hearing: Hearing,
+    /// The key and its correlation, or `None`.
+    key: Option<(String, f64)>,
+    /// The tone curve (see [`tilt`]).
+    tone: Vec<(f64, f64)>,
+}
+
+impl Side {
+    fn new(buffer: &AudioBuffer, clock: BarClock) -> Self {
+        let hearing = hearing::listen(buffer, clock);
+        Self {
+            analysis: analysis::analyze(buffer),
+            key: audio_key(&mono(buffer), f64::from(buffer.sample_rate())),
+            tone: tilt(&hearing),
+            hearing,
+        }
+    }
+
+    fn json(&self) -> Value {
+        let stereo: Vec<Value> = self
+            .hearing
+            .detail
+            .stereo
             .iter()
-            .zip(&t_ref)
+            .map(|s| json!({ "band": s.band, "width_percent": s.width_percent }))
+            .collect();
+        json!({
+            "loudness_lufs": self.analysis.loudness_lufs,
+            "loudness_range_lu": self.analysis.loudness_range_lu,
+            "true_peak_dbtp": self.analysis.true_peak_dbtp,
+            "tempo_bpm": self.analysis.tempo_bpm,
+            "key": self.key.as_ref().map(|(k, r)| json!({ "name": k, "correlation": r })),
+            "stereo": stereo,
+        })
+    }
+
+    /// Give the answer: this side (the project) against the `reference`.
+    fn compare(&self, reference: &Self, range: &str) -> Value {
+        let diff: Vec<(f64, f64)> = self
+            .tone
+            .iter()
+            .zip(&reference.tone)
             .filter(|(p, r)| p.1 > -100.0 && r.1 > -100.0)
             .map(|(p, r)| (p.0, r1(p.1 - r.1)))
             .collect();
         let bands = broad_bands(&diff);
-        let mut tone: Vec<String> = bands
-            .iter()
-            .filter(|(_, d)| d.abs() >= 2.0)
-            .map(|(b, d)| {
-                format!(
-                    "{} dB {} at {b}",
-                    r1(d.abs()),
-                    if *d > 0.0 { "more" } else { "less" }
-                )
-            })
-            .collect();
-        if tone.is_empty() {
-            tone.push("The tone balance is within 2 dB of the reference in all bands.".into());
-        }
-        let width_of = |h: &Hearing| {
-            h.detail
-                .stereo
-                .iter()
-                .map(|s| json!({ "band": s.band, "width_percent": s.width_percent }))
-                .collect::<Vec<_>>()
-        };
-        let key = |b: &AudioBuffer| audio_key(&mono(b), f64::from(b.sample_rate()));
-        let numbers = |a: &Analysis, h: &Hearing, b: &AudioBuffer| {
-            json!({
-                "loudness_lufs": a.loudness_lufs,
-                "loudness_range_lu": a.loudness_range_lu,
-                "true_peak_dbtp": a.true_peak_dbtp,
-                "tempo_bpm": a.tempo_bpm,
-                "key": key(b).map(|(k, r)| json!({ "name": k, "correlation": r })),
-                "stereo": width_of(h),
-            })
-        };
-        let loud = r1(a_pro.loudness_lufs - a_ref.loudness_lufs);
-        let lra = r1(a_pro.loudness_range_lu - a_ref.loudness_range_lu);
+        let (own, other) = (&self.analysis, &reference.analysis);
+        let loud = r1(own.loudness_lufs - other.loudness_lufs);
+        let lra = r1(own.loudness_range_lu - other.loudness_range_lu);
         let summary = format!(
             "The project is {} LU {} and has {} LU {} loudness range than the reference. Tone (the \
              project against the reference, without the loudness): {}.",
@@ -226,39 +250,38 @@ pub fn reference_compare(
             if loud >= 0.0 { "louder" } else { "quieter" },
             lra.abs(),
             if lra >= 0.0 { "more" } else { "less" },
-            tone.join(", ")
+            tone_text(&bands)
         );
-        let mut pictures = Pictures::new();
-        if image {
-            pictures.push((
-                "tone".to_owned(),
-                curves_picture(
-                    "Tone balance - reference (grey) and project (orange)",
-                    &t_ref,
-                    &t_pro,
-                    &[],
-                    width,
-                    height,
-                )
-                .png()?,
-            ));
-        }
-        Ok((
-            json!({
-                "range": range_name,
-                "summary": summary,
-                "reference": numbers(&a_ref, &h_ref, &reference),
-                "project": numbers(&a_pro, &h_pro, &project),
-                "difference": {
-                    "loudness_lu": loud,
-                    "loudness_range_lu": lra,
-                    "bands_db": bands.iter().map(|(b, d)| json!({ "band": b, "db": d })).collect::<Vec<_>>(),
-                    "third_octaves_db": diff.iter().map(|(hz, d)| json!({ "hz": hz, "db": d })).collect::<Vec<_>>(),
-                },
-                "note": "The tone curves have their mean from 250 Hz to 4 kHz at 0 dB, so they \
-                         compare the balance, not the loudness. Positive dB: the project has more.",
-            }),
-            pictures,
-        ))
-    }))
+        json!({
+            "range": range,
+            "summary": summary,
+            "reference": reference.json(),
+            "project": self.json(),
+            "difference": {
+                "loudness_lu": loud,
+                "loudness_range_lu": lra,
+                "bands_db": bands.iter().map(|(b, d)| json!({ "band": b, "db": d })).collect::<Vec<_>>(),
+                "third_octaves_db": diff.iter().map(|(hz, d)| json!({ "hz": hz, "db": d })).collect::<Vec<_>>(),
+            },
+            "note": "The tone curves have their mean from 250 Hz to 4 kHz at 0 dB, so they \
+                     compare the balance, not the loudness. Positive dB: the project has more.",
+        })
+    }
+}
+
+/// Tell the bands that differ by 2 dB or more.
+fn tone_text(bands: &[(String, f64)]) -> String {
+    let tone: Vec<String> = bands
+        .iter()
+        .filter(|(_, d)| d.abs() >= 2.0)
+        .map(|(b, d)| {
+            let way = if *d > 0.0 { "more" } else { "less" };
+            format!("{} dB {way} at {b}", r1(d.abs()))
+        })
+        .collect();
+    if tone.is_empty() {
+        "The tone balance is within 2 dB of the reference in all bands.".to_owned()
+    } else {
+        tone.join(", ")
+    }
 }

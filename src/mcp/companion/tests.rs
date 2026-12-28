@@ -123,6 +123,25 @@ fn task_next_waits_until_the_person_asks() {
 }
 
 #[test]
+fn a_report_shows_only_pictures_of_the_agent_folder() {
+    let mut c = two_tracks();
+    let mut agent = Agent::new(Roots::default());
+    let id = take(&mut agent, &mut c, Level::ReadOnly);
+    let outside = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let pictures = json!([outside, "../a.png", "/outside/a.png"]);
+    let answer = call(
+        &mut agent,
+        &mut c,
+        "task_done",
+        json!({ "task": id, "report": "Done.", "pictures": pictures }),
+    );
+    assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+    let task = agent.companion().tasks().iter().find(|t| t.id == id);
+    let report = task.and_then(|t| t.report.as_ref()).expect("a report");
+    assert!(report.pictures.is_empty(), "{:?}", report.pictures);
+}
+
+#[test]
 fn a_read_only_task_refuses_and_undoes_an_edit() {
     let mut c = two_tracks();
     let mut agent = Agent::new(Roots::default());

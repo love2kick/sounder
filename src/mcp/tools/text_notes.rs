@@ -7,6 +7,20 @@ use sounder_engine::TrackId;
 use sounder_model::MAX_BARS;
 
 use crate::controller::{Controller, NotePlace};
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![Tool {
+        name: "notes",
+        about: "Show or change the text notes of the project: at most 200 ideas and open points of the person and of agents (not MIDI notes: see `notes_read`). Read them at the start of the work on a song. Use `add` to leave a finding that you do not fix now, for example \"the bass covers the kick\", with its `bar` and `track`. A note makes no undo step, and an undo changes no note. `done` sets a note to done. You cannot remove an open note of the person. `last_edits` has the names of the last edits before the last save.",
+        answer: "`items` (list of `note`, `text`, `done`, `bar`, `track`, `by_agent`), `added`, `last_edits`",
+        transport: Transport::Never,
+        paths: NO_PATHS,
+        effect: Effect::Beside,
+        body: Body::now(|_, c, args: NotesArgs| text_notes(c, &args)),
+    }]
+}
 
 /// What `notes` does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

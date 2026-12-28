@@ -7,6 +7,33 @@ use sounder_engine::idle_param;
 
 use crate::controller::Controller;
 use crate::mcp::args::{ParamOwner, param_index, param_owner, param_value, params_of};
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "params_read",
+            about: "Give the parameters of a device or of the instrument of a track: number, name, value, text with unit, range and steps. `idle` tells why a parameter does nothing now (a band of a Distortion or a point of an EQ that is not there).",
+            answer: "`items` (list of `param`, `name`, `value`, `text`, `idle`)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Reads,
+            body: Body::now(|_, c, args: ParamsArgs| {
+                params_read(c, param_owner(args.device, args.track)?)
+            }),
+        },
+        Tool {
+            name: "param_set",
+            about: "Set a parameter of a device or of the instrument of a track, by name or number, with a number or a text with the unit.",
+            answer: "`param`, `name`, `value`, `text`, `idle`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ParamSetArgs| param_set(c, args)),
+        },
+    ]
+}
 
 /// The owner of parameters: a device, or the instrument of a track.
 #[derive(Debug, Deserialize, JsonSchema)]

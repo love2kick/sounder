@@ -5,17 +5,100 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sounder_model::MAX_BARS;
 
+use super::project_info::project_info;
 use crate::console;
 use crate::controller::Controller;
-use crate::mcp::agent::Agent;
-use crate::mcp::paths::{agent_dir, unix_seconds};
+use crate::mcp::agent::Files;
+use crate::mcp::args::NoArgs;
+use crate::mcp::paths::{AgentPath, agent_dir, unix_seconds};
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "project_info",
+            about: "Give the project as JSON: the `source` that plays (`arrangement` or `session`), tempo, time signature, loop, scale, tracks with their devices, slots and timeline clips, scenes, return tracks, the open control surfaces, the file and the undo history. Call it first.",
+            answer: "`source`, `tempo`, `time_signature`, `loop`, `scale`, `tracks` (list with `kind` midi, audio or group, `devices`, `slots`, `clips`), `sections` (list of `section`, `name`, `start_beat`, `end_beat`), `scenes`, `returns`, `rendering`, `undo`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Reads,
+            body: Body::now_with_any_input::<NoArgs>(|_, c| Ok(project_info(c))),
+        },
+        Tool {
+            name: "project_new",
+            about: "Start a new empty project. The old project closes without a save.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, _: NoArgs| {
+                c.new_project();
+                Ok(json!("A new empty project is open."))
+            }),
+        },
+        Tool {
+            name: "project_open",
+            about: "Open a project file (`.sounder`).",
+            answer: "the fields of `project_info`",
+            transport: Transport::Never,
+            paths: &["path"],
+            effect: Effect::Edits,
+            body: Body::now(|agent, c, args: PathArgs| {
+                let path = agent.files.path(c, &args.path)?;
+                c.open_project(&path)?;
+                Ok(project_info(c))
+            }),
+        },
+        Tool {
+            name: "project_save",
+            about: "Save the project. A new project without a path goes into the agent folder of Sounder.",
+            answer: "`saved` (the path)",
+            transport: Transport::Never,
+            paths: &["path"],
+            effect: Effect::Edits,
+            body: Body::now(|agent, c, args: SaveArgs| save(&agent.files, c, args)),
+        },
+        Tool {
+            name: "undo",
+            about: "Undo the last change. A tool call is one undo step.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, _: NoArgs| {
+                c.undo().map(|label| json!(format!("Undo: {label}")))
+            }),
+        },
+        Tool {
+            name: "redo",
+            about: "Do the last undone change again.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, _: NoArgs| {
+                c.redo().map(|label| json!(format!("Redo: {label}")))
+            }),
+        },
+        Tool {
+            name: "transport",
+            about: "Play or stop, and set the tempo, the time signature, the position, the loop and the metronome.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::With(&["action", "bar"]),
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: TransportArgs| transport(c, args)),
+        },
+    ]
+}
 
 /// A file path.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PathArgs {
     /// The path. A relative path is in the project folder (or the agent folder of a new project).
-    pub path: String,
+    pub path: AgentPath,
 }
 
 /// The input of `project_save`.
@@ -23,7 +106,7 @@ pub struct PathArgs {
 #[serde(deny_unknown_fields)]
 pub struct SaveArgs {
     /// The new path of the project file (`.sounder`). Leave it out to save to the current file.
-    pub path: Option<String>,
+    pub path: Option<AgentPath>,
 }
 
 /// Play or stop.
@@ -58,21 +141,20 @@ pub struct TransportArgs {
     pub metronome: Option<bool>,
 }
 
-impl Agent {
-    pub(in crate::mcp) fn save(&self, c: &mut Controller, args: SaveArgs) -> Result<Value, String> {
-        let path = match args.path {
-            Some(path) => Some(self.path(c, &path)?),
-            None if c.project_path().is_none() => {
-                let dir = agent_dir();
-                std::fs::create_dir_all(&dir)
-                    .map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
-                Some(dir.join(format!("Agent project {}.sounder", unix_seconds())))
-            }
-            None => None,
-        };
-        let path = c.save_project(path)?;
-        Ok(json!({ "saved": path }))
-    }
+/// Save the project. A new project without a path goes into the agent folder.
+fn save(files: &Files, c: &mut Controller, args: SaveArgs) -> Result<Value, String> {
+    let path = match args.path {
+        Some(path) => Some(files.path(c, &path)?),
+        None if c.project_path().is_none() => {
+            let dir = agent_dir();
+            std::fs::create_dir_all(&dir)
+                .map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
+            Some(dir.join(format!("Agent project {}.sounder", unix_seconds())))
+        }
+        None => None,
+    };
+    let path = c.save_project(path)?;
+    Ok(json!({ "saved": path }))
 }
 
 pub(in crate::mcp) fn transport(c: &mut Controller, args: TransportArgs) -> Result<Value, String> {

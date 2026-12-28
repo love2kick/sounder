@@ -2479,7 +2479,15 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/text.rs`     | The label fonts and the width of a button     |
 | `src/console.rs`, `console/` | Console commands. `console.rs`: the trait `Subject`, `Access`, the list of the subjects, `parse`. One file for each subject: its help, commands, `parse`, `run`, `access`. `args.rs`: the arguments. `help.rs`: the help text from the parts. `patch_run.rs`: what the `patch` commands do |
 | `src/console_app.rs` | Console mode: the command loop, the notices, a line of the command palette |
-| `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), companion mode (`companion.rs`), synth tools (`synth.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
+| `src/mcp/` | MCP server for AI agents: protocol handler and transports (`server.rs`), `--mcp` mode (`stdio.rs`), companion mode (`companion.rs`), allowed folders (`paths.rs`), common parts of the tools (`args.rs`), rounding (`numbers.rs`) |
+| `src/mcp/agent.rs`, `agent/` | The tools on the controller thread: `handle` with the checks and the undo step. `files.rs`: the folders and the catalog. `log.rs`: the calls. `worker.rs`: the renders in worker threads. `console.rs`: the tool `console` |
+| `src/mcp/tools.rs`, `tools/`, `tools.snapshot.json` | The table of the tools. One file for each subject: the entries, the input types, the code. `table.rs`: the form of an entry. The snapshot has the schemas |
+| `src/mcp/ears.rs`, `ears/` | Renders for the tools: request, stems, render cache, `render`, `render_diff`, `arrangement_map` |
+| `src/mcp/hearing.rs`, `hearing/` | The numbers over time (`bands.rs`, `clock.rs`) and their pictures (`plot.rs`, `spectrogram.rs`, `map.rs`) |
+| `src/mcp/checks.rs`, `checks/` | `masking`, `sound_check` (`heard.rs`: the pitch of a note, `notes.rs`: the comparison with the written notes), `reference_compare`, `describe_sound`, the preview of a preset |
+| `src/mcp/synth.rs`, `synth/` | `synth_patch_read` (`read.rs`), `synth_patch_write` (`plan*.rs` read the input, `write.rs` applies it), `mod_route`, `wavetable_make`, the moves of `timbre_compare` |
+| `src/mcp/profile.rs`, `profile/` | Style profiles: measure, store, compare, picture |
+| `src/mcp/*.rs` (others) | One check for each file: `analysis.rs`, `audit.rs`, `describe.rs`, `harmony.rs`, `music.rs` (`music/check.rs`: `music_check`), `repetition.rs`, `rhythm.rs`, `timbre.rs`, `variants.rs`. `pictures.rs`: the canvas and PNG |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
 | `src/gui/window_tests.rs`, `src/gui/window_tests/` | Window tests with `egui_kittest`: the real window, clicks, drags and keys. One file for each subject, the shared helpers are in `support.rs` and `synth_support.rs` |

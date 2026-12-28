@@ -1,11 +1,12 @@
 //! The tool `profile_compare`: the song against a profile.
 
+use crate::mcp::numbers::r1;
 use serde_json::{Value, json};
 
+use super::Kind;
 use super::measure::{Measured, measure};
 use super::picture::picture;
 use super::store::{Profile, Stat, load, profile_folder};
-use super::{Kind, r1};
 use crate::controller::Controller;
 use crate::mcp::analysis;
 use crate::mcp::ears::request::check_render_length;
@@ -42,27 +43,24 @@ struct Measure {
 }
 
 impl Measure {
-    /// Make a measure.
-    #[expect(clippy::too_many_arguments, reason = "one line of a table")]
+    /// Make a measure. `units` has the unit of the value and of a difference. `words` tells a
+    /// song that has more and one that has less than the references, `hints` what to do then.
     fn new(
         name: &str,
-        unit: &'static str,
-        diff_unit: &'static str,
+        units: (&'static str, &'static str),
         floor: f64,
-        more: &str,
-        less: &str,
-        hint_more: &str,
-        hint_less: &str,
+        words: (&str, &str),
+        hints: (&str, &str),
     ) -> Self {
         Self {
             name: name.to_owned(),
-            unit,
-            diff_unit,
+            unit: units.0,
+            diff_unit: units.1,
             floor,
-            more: more.to_owned(),
-            less: less.to_owned(),
-            hint_more: hint_more.to_owned(),
-            hint_less: hint_less.to_owned(),
+            more: words.0.to_owned(),
+            less: words.1.to_owned(),
+            hint_more: hints.0.to_owned(),
+            hint_less: hints.1.to_owned(),
             quiet_below: None,
         }
     }
@@ -70,91 +68,85 @@ impl Measure {
     fn loudness() -> Self {
         Self::new(
             "loudness",
-            "LUFS",
-            "LU",
+            ("LUFS", "LU"),
             1.0,
-            "louder",
-            "quieter",
-            "lower the level (the master limiter gain for the whole song, the track volumes for one section)",
-            "raise the level (the master limiter gain for the whole song, the track volumes for one section)",
+            ("louder", "quieter"),
+            (
+                "lower the level (the master limiter gain for the whole song, the track volumes for one section)",
+                "raise the level (the master limiter gain for the whole song, the track volumes for one section)",
+            ),
         )
     }
 
     fn range() -> Self {
         Self::new(
             "loudness range",
-            "LU",
-            "LU",
+            ("LU", "LU"),
             1.0,
-            "more loudness range",
-            "less loudness range",
-            "compress more, or make the quiet and the loud bars closer",
-            "compress and limit less, or give the bars more contrast",
+            ("more loudness range", "less loudness range"),
+            (
+                "compress more, or make the quiet and the loud bars closer",
+                "compress and limit less, or give the bars more contrast",
+            ),
         )
     }
 
     fn true_peak() -> Self {
         Self::new(
             "true peak",
-            "dBTP",
-            "dB",
+            ("dBTP", "dB"),
             2.0,
-            "a higher true peak",
-            "a lower true peak",
-            "lower the ceiling of the master limiter",
-            "the master limiter can let more peak through",
+            ("a higher true peak", "a lower true peak"),
+            (
+                "lower the ceiling of the master limiter",
+                "the master limiter can let more peak through",
+            ),
         )
     }
 
     fn tempo() -> Self {
         Self::new(
             "tempo",
-            "BPM",
-            "BPM",
+            ("BPM", "BPM"),
             3.0,
-            "faster",
-            "slower",
-            "a slower tempo",
-            "a faster tempo",
+            ("faster", "slower"),
+            ("a slower tempo", "a faster tempo"),
         )
     }
 
     fn share() -> Self {
         Self::new(
             "share of the length",
-            "%",
-            "points",
+            ("%", "points"),
             10.0,
-            "longer",
-            "shorter",
-            "make this section shorter",
-            "make this section longer",
+            ("longer", "shorter"),
+            ("make this section shorter", "make this section longer"),
         )
     }
 
     fn punch() -> Self {
         Self::new(
             "punch",
-            "dB",
-            "dB",
+            ("dB", "dB"),
             1.0,
-            "more punch",
-            "less punch",
-            "softer drum attacks, or more compression of the drums",
-            "a slower compressor attack or a transient shaper on the drums, less limiting of the mix",
+            ("more punch", "less punch"),
+            (
+                "softer drum attacks, or more compression of the drums",
+                "a slower compressor attack or a transient shaper on the drums, less limiting of the mix",
+            ),
         )
     }
 
     fn events() -> Self {
         Self::new(
             "events per second",
-            "/s",
-            "/s",
+            ("/s", "/s"),
             0.5,
-            "busier",
-            "sparser",
-            "fewer hits and notes (hats, percussion, fast patterns)",
-            "more hits and notes (hats, percussion, a faster pattern)",
+            ("busier", "sparser"),
+            (
+                "fewer hits and notes (hats, percussion, fast patterns)",
+                "more hits and notes (hats, percussion, a faster pattern)",
+            ),
         )
     }
 
@@ -168,13 +160,15 @@ impl Measure {
             hint_more: narrow,
             ..Self::new(
                 &format!("width {band}"),
-                "%",
-                "points",
+                ("%", "points"),
                 3.0,
-                &format!("wider at {band}"),
-                &format!("narrower at {band}"),
-                "",
-                &format!("more stereo spread at {band} (unison spread, chorus, width, panning)"),
+                (&format!("wider at {band}"), &format!("narrower at {band}")),
+                (
+                    "",
+                    &format!(
+                        "more stereo spread at {band} (unison spread, chorus, width, panning)"
+                    ),
+                ),
             )
         }
     }
@@ -185,13 +179,13 @@ impl Measure {
             quiet_below: Some(-30.0),
             ..Self::new(
                 &format!("tone {band}"),
-                "dB",
-                "dB",
+                ("dB", "dB"),
                 1.5,
-                &format!("more {band}"),
-                &format!("less {band}"),
-                &format!("cut {band} with an EQ, or a darker or thinner sound there"),
-                &format!("boost {band} with an EQ, or a sound with more energy there"),
+                (&format!("more {band}"), &format!("less {band}")),
+                (
+                    &format!("cut {band} with an EQ, or a darker or thinner sound there"),
+                    &format!("boost {band} with an EQ, or a sound with more energy there"),
+                ),
             )
         }
     }

@@ -222,6 +222,7 @@ fn sound_check_masking_and_presets_answer_without_a_change() {
     assert!(masking["summary"].is_string(), "{masking}");
     // A factory preset of the built-in synth: facts, a description and a preview.
     let key = agent
+        .files
         .catalog(&c)
         .entries
         .iter()
@@ -254,6 +255,7 @@ fn sound_check_masking_and_presets_answer_without_a_change() {
     assert!(sound["attack_ms"].as_f64().unwrap() <= 15.0, "{preview}");
     assert!(sound["sustain_db"].as_f64().unwrap() < -24.0, "{preview}");
     let effect = agent
+        .files
         .catalog(&c)
         .entries
         .iter()
@@ -366,6 +368,7 @@ fn timbre_compare_measures_a_track_and_a_preset_against_a_sample() {
     );
     // A kick preset against the chord of the synth: another sound.
     let key = agent
+        .files
         .catalog(&c)
         .entries
         .iter()

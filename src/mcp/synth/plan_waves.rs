@@ -3,8 +3,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 use sounder_core::wave::{FRAME_SIZE, MAX_REMAP_POINTS, TableData, WavePatch};
+use sounder_fm6::algorithms::OPERATORS;
+use sounder_fm6::index;
 
 use super::Synth;
 use super::plan::{Errors, from_json};
@@ -20,6 +22,16 @@ pub(super) struct WavePlace<'a> {
     pub(super) table_params: &'a dyn Fn(usize) -> Vec<(usize, f32)>,
 }
 
+/// The keys of `fm_routing`. A read gives the first and the last one, a write uses the others.
+const ROUTING_KEYS: [&str; 6] = [
+    "routing",
+    "algorithm",
+    "links",
+    "outputs",
+    "copy_algorithm",
+    "help",
+];
+
 /// Read `fm_routing` of an FM6 into `params`: `links` and `outputs` (the
 /// full matrix, the routing "Matrix"), `algorithm` (1 to 32, the routing
 /// "Algorithm") or `copy_algorithm`.
@@ -29,9 +41,6 @@ pub(super) fn plan_fm_routing(
     params: &mut BTreeMap<usize, f32>,
     errors: &mut Errors,
 ) {
-    use sounder_fm6::algorithms::OPERATORS;
-    use sounder_fm6::index;
-
     let Value::Object(map) = value else {
         errors.add(
             "fm_routing",
@@ -39,42 +48,14 @@ pub(super) fn plan_fm_routing(
         );
         return;
     };
-    let operator = |path: &str, item: &Value, key: &str, errors: &mut Errors| match item
-        .get(key)
-        .and_then(Value::as_u64)
-    {
-        Some(op @ 1..=8) => Some(op as usize),
-        _ => {
-            errors.add(
-                &format!("{path}.{key}"),
-                format!("give an operator 1 to {OPERATORS}."),
-            );
-            None
-        }
-    };
-    let level = |path: &str, item: &Value, errors: &mut Errors| match item
-        .get("level")
-        .and_then(Value::as_f64)
-    {
-        Some(level) if (0.0..=1.0).contains(&level) => Some(level as f32),
-        _ => {
-            errors.add(&format!("{path}.level"), "give a level from 0 to 1.");
-            None
-        }
-    };
     for key in map.keys() {
-        let known = [
-            "routing",
-            "algorithm",
-            "links",
-            "outputs",
-            "copy_algorithm",
-            "help",
-        ];
-        if !known.contains(&key.as_str()) {
+        if !ROUTING_KEYS.contains(&key.as_str()) {
             errors.add(
                 &format!("fm_routing.{key}"),
-                format!("not a part of the routing. Use {}.", known[1..5].join(", ")),
+                format!(
+                    "not a part of the routing. Use {}.",
+                    ROUTING_KEYS[1..5].join(", ")
+                ),
             );
         }
     }
@@ -94,37 +75,82 @@ pub(super) fn plan_fm_routing(
             _ => errors.add("fm_routing.algorithm", "give an algorithm 1 to 32."),
         }
     }
-    if !map.contains_key("links") && !map.contains_key("outputs") {
-        return;
+    if map.contains_key("links") || map.contains_key("outputs") {
+        FmMatrix::read(map, errors).write(params);
     }
-    let mut cells = [[0.0_f32; OPERATORS]; OPERATORS];
-    let mut outs = [0.0_f32; OPERATORS];
-    for (key, list) in [("links", map.get("links")), ("outputs", map.get("outputs"))] {
-        let Some(list) = list else { continue };
-        let Some(items) = list.as_array() else {
-            errors.add(&format!("fm_routing.{key}"), "give a list.");
-            continue;
-        };
-        for (i, item) in items.iter().enumerate() {
-            let path = format!("fm_routing.{key}[{i}]");
-            let level = level(&path, item, errors);
-            if key == "links" {
-                let from = operator(&path, item, "from", errors);
-                let to = operator(&path, item, "to", errors);
-                if let (Some(from), Some(to), Some(level)) = (from, to, level) {
-                    cells[to - 1][from - 1] = level;
+}
+
+/// The matrix of the FM6: the levels between the operators and of the outputs.
+#[derive(Default)]
+struct FmMatrix {
+    /// `cells[to][from]`.
+    cells: [[f32; OPERATORS]; OPERATORS],
+    outs: [f32; OPERATORS],
+}
+
+impl FmMatrix {
+    /// Read `links` and `outputs`. A part that is not given is silent.
+    fn read(map: &Map<String, Value>, errors: &mut Errors) -> Self {
+        let mut matrix = Self::default();
+        for (key, list) in [("links", map.get("links")), ("outputs", map.get("outputs"))] {
+            let Some(list) = list else { continue };
+            let Some(items) = list.as_array() else {
+                errors.add(&format!("fm_routing.{key}"), "give a list.");
+                continue;
+            };
+            for (i, item) in items.iter().enumerate() {
+                let path = format!("fm_routing.{key}[{i}]");
+                let level = level_of(&path, item, errors);
+                if key == "links" {
+                    let from = operator_of(&path, item, "from", errors);
+                    let to = operator_of(&path, item, "to", errors);
+                    if let (Some(from), Some(to), Some(level)) = (from, to, level) {
+                        matrix.cells[to - 1][from - 1] = level;
+                    }
+                } else if let (Some(op), Some(level)) =
+                    (operator_of(&path, item, "op", errors), level)
+                {
+                    matrix.outs[op - 1] = level;
                 }
-            } else if let (Some(op), Some(level)) = (operator(&path, item, "op", errors), level) {
-                outs[op - 1] = level;
             }
         }
+        matrix
     }
-    params.insert(index::ROUTING, 1.0);
-    for (to, (row, out)) in cells.iter().zip(outs).enumerate() {
-        for (from, level) in row.iter().enumerate() {
-            params.insert(index::fm(from + 1, to + 1), *level);
+
+    /// Give the matrix as parameter values.
+    fn write(&self, params: &mut BTreeMap<usize, f32>) {
+        params.insert(index::ROUTING, 1.0);
+        for (to, (row, out)) in self.cells.iter().zip(self.outs).enumerate() {
+            for (from, level) in row.iter().enumerate() {
+                params.insert(index::fm(from + 1, to + 1), *level);
+            }
+            params.insert(index::OUT1 + to, out);
         }
-        params.insert(index::OUT1 + to, out);
+    }
+}
+
+/// Read an operator number from the field `key` of `item`.
+fn operator_of(path: &str, item: &Value, key: &str, errors: &mut Errors) -> Option<usize> {
+    match item.get(key).and_then(Value::as_u64) {
+        Some(op @ 1..=8) => Some(op as usize),
+        _ => {
+            errors.add(
+                &format!("{path}.{key}"),
+                format!("give an operator 1 to {OPERATORS}."),
+            );
+            None
+        }
+    }
+}
+
+/// Read the `level` of `item`.
+fn level_of(path: &str, item: &Value, errors: &mut Errors) -> Option<f32> {
+    match item.get("level").and_then(Value::as_f64) {
+        Some(level) if (0.0..=1.0).contains(&level) => Some(level as f32),
+        _ => {
+            errors.add(&format!("{path}.level"), "give a level from 0 to 1.");
+            None
+        }
     }
 }
 

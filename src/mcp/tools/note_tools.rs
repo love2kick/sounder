@@ -14,6 +14,40 @@ use sounder_model::transform::ArpOrder;
 use crate::console;
 use crate::controller::{Controller, Generator, NoteTool};
 use crate::mcp::args::{beats, clip_ref, in_range, ticks};
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "notes_transform",
+            about: "Change the notes of a MIDI clip, all or the given indices: transpose in the scale, invert, reverse, stretch, humanize, strum, arpeggiate, chop, join, velocity ramp or spread, length, mute, chance, velocity range, drum_offset (pitch, pan, decay of drum hits). Gives the changed notes.",
+            answer: "`tool`, `changed` (list of notes)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: NotesTransformArgs| notes_transform(c, args)),
+        },
+        Tool {
+            name: "notes_generate",
+            about: "Fill a MIDI clip, or a range of it, with new notes: a Euclidean rhythm, chords or a melody in the project scale, or a bass line from the chords of another clip. Gives the new notes.",
+            answer: "`generator`, `new_notes` (list of notes)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: NotesGenerateArgs| notes_generate(c, args)),
+        },
+        Tool {
+            name: "scale_set",
+            about: "Set the project scale (root and scale) or remove it. The scale tools and generators use it.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ScaleArgs| scale_set(c, args)),
+        },
+    ]
+}
 
 /// The order of an arpeggio.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]

@@ -1,6 +1,7 @@
 //! Tracks, groups, drum pads and the lists of the project.
 
 use super::*;
+use crate::mcp::tools::project_info::project_info;
 use std::path::Path;
 
 #[test]

@@ -10,9 +10,8 @@ use sounder_patch::{Graph, Module, ModuleId, Patch};
 use super::plan_mods::plan_mods;
 use super::plan_route::plan_route;
 use super::plan_waves::{WavePlace, plan_fm_routing, plan_waves};
-use super::plugin_parts;
 use super::read::{INFO_KEYS, to_json};
-use super::{Synth, synth_of};
+use super::{Synth, plugin_parts, synth_of};
 use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
 use crate::controller::synth_edit::{SynthEdit, SynthOwner};
@@ -42,6 +41,20 @@ pub(super) struct Plan {
     pub(super) changes: Vec<String>,
 }
 
+/// The parts of a patch that a write knows.
+const PARTS: [&str; 10] = [
+    "params",
+    "fx_chain",
+    "mods",
+    "waves",
+    "fm_routing",
+    "route",
+    "patch",
+    "patch_params",
+    "sequencer",
+    "zones",
+];
+
 /// Read a write of `patch` for the synth of `owner` and check it all.
 ///
 /// # Errors
@@ -52,201 +65,226 @@ pub(super) fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<P
     let Value::Object(parts) = patch else {
         return Err(vec!["patch: give an object with the parts of the synth, for example {\"params\": {\"Filter 1 cutoff\": \"800 Hz\"}}.".into()]);
     };
-    let mut errors = Errors::default();
-    let mut params: BTreeMap<usize, f32> = BTreeMap::new();
-    let mut edit = SynthEdit::default();
-    let mut changes = Vec::new();
+    let mut draft = Draft {
+        synth: &synth,
+        params: BTreeMap::new(),
+        edit: SynthEdit::default(),
+        changes: Vec::new(),
+        errors: Errors::default(),
+    };
+    draft.check_names(parts);
     // The parts in a fixed order: a wavetable sets the oscillator wave, and
     // `params` can set it again after.
-    for key in parts.keys() {
-        let known = [
-            "params",
-            "fx_chain",
-            "mods",
-            "waves",
-            "fm_routing",
-            "route",
-            "patch",
-            "patch_params",
-            "sequencer",
-            "zones",
-        ];
-        if !known.contains(&key.as_str()) && !INFO_KEYS.contains(&key.as_str()) {
-            errors.add(
-                key,
-                format!("not a part of a synth patch. Use {}.", known.join(", ")),
-            );
-        }
-    }
     if let Some(value) = parts.get("waves") {
-        match (&synth.waves, owner) {
-            (Some((old, oscillators)), SynthOwner::Track(track)) => {
-                let table_params = |osc| {
-                    c.user_table_changes(ModOwner::Track(track), osc)
-                        .unwrap_or_default()
-                };
-                let place = WavePlace {
-                    old,
-                    oscillators: *oscillators,
-                    table_params: &table_params,
-                };
-                if let Some((waves, table_params)) =
-                    plan_waves(&place, value, &mut errors, &mut changes)
-                {
-                    params.extend(table_params);
-                    if waves != *old {
-                        edit.waves = Some(waves);
-                    }
-                }
-            }
-            _ => errors.add(
-                "waves",
-                format!(
-                    "{} has no user wavetables. Synth v2 and Supernova have them.",
-                    synth.name
-                ),
-            ),
-        }
+        draft.waves(c, owner, value);
     }
     if let Some(value) = parts.get("fm_routing") {
-        if synth.is_fm6() {
-            plan_fm_routing(&synth, value, &mut params, &mut errors);
-        } else {
-            errors.add(
-                "fm_routing",
-                format!("{} has no operator routing. FM6 has one.", synth.name),
-            );
-        }
+        draft.fm_routing(value);
     }
     if let Some(value) = parts.get("params") {
-        plan_params(&synth, value, &mut params, &mut errors);
+        plan_params(&synth, value, &mut draft.params, &mut draft.errors);
     }
     if let Some(value) = parts.get("fx_chain") {
-        if synth.is_synth2() {
-            plan_fx(&synth, value, &mut params, &mut errors);
-        } else {
-            errors.add(
-                "fx_chain",
-                format!("{} has no effect chain. Synth v2 has one.", synth.name),
-            );
-        }
+        draft.fx_chain(value);
     }
     if let Some(value) = parts.get("mods") {
-        match &synth.kit {
-            Some((kit, mods)) => {
-                if let Some(new) = plan_mods(kit, synth.infos, mods, value, &mut errors)
-                    && new != *mods
-                {
-                    changes.push(format!(
-                        "Mod kit: {} routes, {} kit LFOs, {} kit envelopes, {} lanes",
-                        new.routes.len(),
-                        new.lfos.len(),
-                        new.envelopes.len(),
-                        new.lanes.len()
-                    ));
-                    edit.mods = Some(new);
-                }
-            }
-            None => errors.add(
-                "mods",
-                format!(
-                    "{} has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation have it.",
-                    synth.name
-                ),
-            ),
-        }
+        draft.mods(value);
     }
     if let Some(value) = parts.get("sequencer") {
-        match synth.kit.as_ref().filter(|_| synth.is_mono()) {
-            Some((_, mods)) => {
-                let base = edit.mods.clone().unwrap_or_else(|| mods.clone());
-                let mut switches = Vec::new();
-                if let Some(new) =
-                    plugin_parts::plan_sequencer(&base, value, &mut switches, &mut errors)
-                    && new != *mods
-                {
-                    changes.push("Sequencer: the note lane".to_owned());
-                    edit.mods = Some(new);
-                }
-                params.extend(switches);
-            }
-            None => errors.add(
-                "sequencer",
-                format!("{} has no note sequencer. Mono has one.", synth.name),
-            ),
-        }
+        draft.sequencer(value);
     }
     if let Some(value) = parts.get("zones") {
-        match &synth.zones {
-            Some(old) => {
-                if let Some(map) = plugin_parts::plan_zones(old, value, &mut errors)
-                    && map != *old
-                {
-                    changes.push(format!("Sample zones: {} zones", map.zones.len()));
-                    edit.zones = Some(map);
-                }
-            }
-            None => errors.add(
-                "zones",
-                format!("{} has no sample zones. Workstation has them.", synth.name),
-            ),
-        }
+        draft.zones(value);
     }
     if let Some(value) = parts.get("route") {
-        match synth.instrument.filter(|_| synth.is_synth2()) {
-            Some(instrument) => {
-                if let Some(route) = plan_route(&instrument.route, value, &mut errors)
-                    && route != instrument.route
-                {
-                    changes.push(if route.links.is_empty() {
-                        "Voice route: the fixed flow".to_owned()
-                    } else {
-                        format!("Voice route: {} links", route.links.len())
-                    });
-                    edit.route = Some(route);
-                }
-            }
-            None => errors.add(
-                "route",
-                format!("{} has no voice route. Synth v2 has one.", synth.name),
-            ),
-        }
+        draft.route(value);
     }
     if parts.contains_key("patch") || parts.contains_key("patch_params") {
-        match &synth.patch {
-            Some(old) => {
-                if let Some(new) = plan_patch(old, parts, &mut errors)
-                    && new != *old
-                {
-                    changes.push(format!(
-                        "Patch '{}': {} modules, {} cables",
-                        new.name,
-                        new.graph.module_count(),
-                        new.graph.cables.len()
-                    ));
-                    edit.patch = Some(new);
-                }
+        draft.patch(parts);
+    }
+    draft.finish()
+}
+
+/// A write while its parts are read.
+struct Draft<'a> {
+    synth: &'a Synth<'a>,
+    /// The new values of the parameters by their index.
+    params: BTreeMap<usize, f32>,
+    edit: SynthEdit,
+    changes: Vec<String>,
+    errors: Errors,
+}
+
+impl Draft<'_> {
+    /// Add an error for each name that is not a part of a patch.
+    fn check_names(&mut self, parts: &Map<String, Value>) {
+        for key in parts.keys() {
+            if !PARTS.contains(&key.as_str()) && !INFO_KEYS.contains(&key.as_str()) {
+                self.errors.add(
+                    key,
+                    format!("not a part of a synth patch. Use {}.", PARTS.join(", ")),
+                );
             }
-            None => errors.add("patch", format!("{} is not a Sounder Patch.", synth.name)),
         }
     }
-    if !errors.0.is_empty() {
-        return Err(errors.0);
+
+    /// Add the error that the synth does not have `part`: `what` tells what it does not have.
+    fn missing(&mut self, part: &str, what: &str) {
+        self.errors.add(part, format!("{} {what}", self.synth.name));
     }
-    for (index, value) in params {
-        let info = &synth.infos[index];
-        let old = synth.value(index);
-        if (value - old).abs() > 1e-6 * (info.max - info.min).abs().max(1.0) {
-            changes.push(format!(
-                "{} {} → {}",
-                info.name,
-                info.format(old),
-                info.format(value)
+
+    fn waves(&mut self, c: &Controller, owner: SynthOwner, value: &Value) {
+        let (Some((old, oscillators)), SynthOwner::Track(track)) = (&self.synth.waves, owner)
+        else {
+            return self.missing(
+                "waves",
+                "has no user wavetables. Synth v2 and Supernova have them.",
+            );
+        };
+        let table_params = |osc| {
+            c.user_table_changes(ModOwner::Track(track), osc)
+                .unwrap_or_default()
+        };
+        let place = WavePlace {
+            old,
+            oscillators: *oscillators,
+            table_params: &table_params,
+        };
+        if let Some((waves, table_params)) =
+            plan_waves(&place, value, &mut self.errors, &mut self.changes)
+        {
+            self.params.extend(table_params);
+            if waves != *old {
+                self.edit.waves = Some(waves);
+            }
+        }
+    }
+
+    fn fm_routing(&mut self, value: &Value) {
+        if self.synth.is_fm6() {
+            plan_fm_routing(self.synth, value, &mut self.params, &mut self.errors);
+        } else {
+            self.missing("fm_routing", "has no operator routing. FM6 has one.");
+        }
+    }
+
+    fn fx_chain(&mut self, value: &Value) {
+        if self.synth.is_synth2() {
+            plan_fx(self.synth, value, &mut self.params, &mut self.errors);
+        } else {
+            self.missing("fx_chain", "has no effect chain. Synth v2 has one.");
+        }
+    }
+
+    fn mods(&mut self, value: &Value) {
+        let Some((kit, mods)) = &self.synth.kit else {
+            return self.missing(
+                "mods",
+                "has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation have it.",
+            );
+        };
+        if let Some(new) = plan_mods(kit, self.synth.infos, mods, value, &mut self.errors)
+            && new != *mods
+        {
+            self.changes.push(format!(
+                "Mod kit: {} routes, {} kit LFOs, {} kit envelopes, {} lanes",
+                new.routes.len(),
+                new.lfos.len(),
+                new.envelopes.len(),
+                new.lanes.len()
             ));
-            edit.params.push((index, value));
+            self.edit.mods = Some(new);
         }
     }
-    Ok(Plan { edit, changes })
+
+    fn sequencer(&mut self, value: &Value) {
+        let synth = self.synth;
+        let Some((_, mods)) = synth.kit.as_ref().filter(|_| synth.is_mono()) else {
+            return self.missing("sequencer", "has no note sequencer. Mono has one.");
+        };
+        let base = self.edit.mods.clone().unwrap_or_else(|| mods.clone());
+        let mut switches = Vec::new();
+        if let Some(new) =
+            plugin_parts::plan_sequencer(&base, value, &mut switches, &mut self.errors)
+            && new != *mods
+        {
+            self.changes.push("Sequencer: the note lane".to_owned());
+            self.edit.mods = Some(new);
+        }
+        self.params.extend(switches);
+    }
+
+    fn zones(&mut self, value: &Value) {
+        let Some(old) = &self.synth.zones else {
+            return self.missing("zones", "has no sample zones. Workstation has them.");
+        };
+        if let Some(map) = plugin_parts::plan_zones(old, value, &mut self.errors)
+            && map != *old
+        {
+            self.changes
+                .push(format!("Sample zones: {} zones", map.zones.len()));
+            self.edit.zones = Some(map);
+        }
+    }
+
+    fn route(&mut self, value: &Value) {
+        let synth = self.synth;
+        let Some(instrument) = synth.instrument.filter(|_| synth.is_synth2()) else {
+            return self.missing("route", "has no voice route. Synth v2 has one.");
+        };
+        if let Some(route) = plan_route(&instrument.route, value, &mut self.errors)
+            && route != instrument.route
+        {
+            self.changes.push(if route.links.is_empty() {
+                "Voice route: the fixed flow".to_owned()
+            } else {
+                format!("Voice route: {} links", route.links.len())
+            });
+            self.edit.route = Some(route);
+        }
+    }
+
+    /// Read `patch` and `patch_params` of a Sounder Patch.
+    fn patch(&mut self, parts: &Map<String, Value>) {
+        let Some(old) = &self.synth.patch else {
+            return self.missing("patch", "is not a Sounder Patch.");
+        };
+        if let Some(new) = plan_patch(old, parts, &mut self.errors)
+            && new != *old
+        {
+            self.changes.push(format!(
+                "Patch '{}': {} modules, {} cables",
+                new.name,
+                new.graph.module_count(),
+                new.graph.cables.len()
+            ));
+            self.edit.patch = Some(new);
+        }
+    }
+
+    /// Give the plan with the parameters that change, or all errors.
+    fn finish(mut self) -> Result<Plan, Vec<String>> {
+        if !self.errors.0.is_empty() {
+            return Err(self.errors.0);
+        }
+        for (index, value) in self.params {
+            let info = &self.synth.infos[index];
+            let old = self.synth.value(index);
+            if (value - old).abs() > 1e-6 * (info.max - info.min).abs().max(1.0) {
+                self.changes.push(format!(
+                    "{} {} → {}",
+                    info.name,
+                    info.format(old),
+                    info.format(value)
+                ));
+                self.edit.params.push((index, value));
+            }
+        }
+        Ok(Plan {
+            edit: self.edit,
+            changes: self.changes,
+        })
+    }
 }
 
 /// Read one parameter change at `path` into `params`.

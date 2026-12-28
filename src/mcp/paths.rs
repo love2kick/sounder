@@ -10,8 +10,12 @@
 //! folder by name. Links are followed: the real path of the nearest folder
 //! that exists must be inside an allowed folder.
 
+use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use schemars::{JsonSchema, Schema, SchemaGenerator};
+use serde::{Deserialize, Serialize};
 
 /// Give the seconds since 1970 for file names.
 pub(super) fn unix_seconds() -> u64 {
@@ -22,6 +26,33 @@ pub(super) fn unix_seconds() -> u64 {
 
 /// The folder in the data folder for the projects and renders of agents.
 pub const AGENT_FOLDER: &str = "agent";
+
+/// A path in the input of a tool. Only [`Roots::check`] reads its text, so a tool cannot use
+/// a file without the check of its folder. An answer can give the path back to the agent.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct AgentPath(String);
+
+impl From<&str> for AgentPath {
+    fn from(path: &str) -> Self {
+        Self(path.to_owned())
+    }
+}
+
+/// Agents see a text.
+impl JsonSchema for AgentPath {
+    fn inline_schema() -> bool {
+        String::inline_schema()
+    }
+
+    fn schema_name() -> Cow<'static, str> {
+        String::schema_name()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        String::json_schema(generator)
+    }
+}
 
 /// The folders that an agent can use.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -50,8 +81,8 @@ impl Roots {
     /// # Errors
     ///
     /// Gives a message if the path has `..` or is outside the allowed folders.
-    pub fn check(&self, path: &str, project: Option<&Path>) -> Result<PathBuf, String> {
-        let path = Path::new(path.trim());
+    pub fn check(&self, path: &AgentPath, project: Option<&Path>) -> Result<PathBuf, String> {
+        let path = Path::new(path.0.trim());
         if path.as_os_str().is_empty() {
             return Err("The path is empty.".into());
         }
@@ -132,17 +163,20 @@ mod tests {
         let roots = Roots::default();
         let inside = dir.join("renders").join("mix.wav");
         assert_eq!(
-            roots.check(inside.to_str().unwrap(), Some(&project)),
+            roots.check(&inside.to_str().unwrap().into(), Some(&project)),
             Ok(inside)
         );
         assert_eq!(
-            roots.check("loop.wav", Some(&project)),
+            roots.check(&"loop.wav".into(), Some(&project)),
             Ok(dir.join("loop.wav"))
         );
         let other = temp("pass-other");
         assert!(
             roots
-                .check(other.join("a.wav").to_str().unwrap(), Some(&project))
+                .check(
+                    &other.join("a.wav").to_str().unwrap().into(),
+                    Some(&project)
+                )
                 .is_err()
         );
         let roots = Roots {
@@ -150,7 +184,10 @@ mod tests {
         };
         assert!(
             roots
-                .check(other.join("a.wav").to_str().unwrap(), Some(&project))
+                .check(
+                    &other.join("a.wav").to_str().unwrap().into(),
+                    Some(&project)
+                )
                 .is_ok()
         );
     }
@@ -161,9 +198,14 @@ mod tests {
         let project = dir.join("song.sounder");
         let roots = Roots::default();
         let up = format!("{}/../x.wav", dir.display());
-        assert!(roots.check(&up, Some(&project)).unwrap_err().contains(".."));
-        assert!(roots.check("/etc/passwd", Some(&project)).is_err());
-        assert!(roots.check("", Some(&project)).is_err());
+        assert!(
+            roots
+                .check(&up.as_str().into(), Some(&project))
+                .unwrap_err()
+                .contains("..")
+        );
+        assert!(roots.check(&"/etc/passwd".into(), Some(&project)).is_err());
+        assert!(roots.check(&"".into(), Some(&project)).is_err());
     }
 
     #[cfg(unix)]
@@ -175,7 +217,10 @@ mod tests {
         let roots = Roots::default();
         assert!(
             roots
-                .check(dir.join("etc/passwd").to_str().unwrap(), Some(&project))
+                .check(
+                    &dir.join("etc/passwd").to_str().unwrap().into(),
+                    Some(&project)
+                )
                 .is_err()
         );
     }
@@ -186,7 +231,7 @@ mod tests {
         // starts with "", so the check must not use that folder as it is.
         let roots = Roots::default();
         let project = Path::new("song.sounder");
-        assert!(roots.check("/etc/passwd", Some(project)).is_err());
+        assert!(roots.check(&"/etc/passwd".into(), Some(project)).is_err());
     }
 
     #[test]
@@ -196,6 +241,6 @@ mod tests {
         };
         let dir = temp("empty-allow");
         let project = dir.join("song.sounder");
-        assert!(roots.check("/etc/passwd", Some(&project)).is_err());
+        assert!(roots.check(&"/etc/passwd".into(), Some(&project)).is_err());
     }
 }

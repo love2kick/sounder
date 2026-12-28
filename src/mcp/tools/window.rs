@@ -3,6 +3,59 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "screenshot",
+            about: "Give a PNG picture of the Sounder window. Only when Sounder runs with its window.",
+            answer: "empty: the picture follows the text",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Window,
+            body: Body::window::<ScreenshotArgs>(),
+        },
+        Tool {
+            name: "ui_find",
+            about: "Find widgets of the Sounder window by their label: gives the label, the kind, the place (x, y, width, height in points) and if the widget is enabled. Only when Sounder runs with its window.",
+            answer: "`count`, `widgets` (list of `label`, `role`, `x`, `y`, `width`, `height`, `enabled`)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Window,
+            body: Body::window::<UiFindArgs>(),
+        },
+        Tool {
+            name: "ui_click",
+            about: "Click a widget of the window (by its label) or a point, like a person with the mouse. Use `screenshot` or `project_info` to see the result. Only when Sounder runs with its window.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Window,
+            body: Body::window::<UiClickArgs>(),
+        },
+        Tool {
+            name: "ui_drag",
+            about: "Drag with the mouse from one widget or point of the window to another, for example a browser item to a track. Only when Sounder runs with its window.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Window,
+            body: Body::window::<UiDragArgs>(),
+        },
+        Tool {
+            name: "ui_key",
+            about: "Press a key with its modifiers in the window, or type a text into the focused field. Only when Sounder runs with its window.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Window,
+            body: Body::window::<UiKeyArgs>(),
+        },
+    ]
+}
+
 /// The input of `screenshot`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

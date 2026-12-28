@@ -6,10 +6,9 @@ use sounder_core::wave::{FRAME_SIZE, OSCILLATORS, WavePatch};
 use sounder_dsp::param::{ParamInfo, Unit};
 use sounder_dsp::synth2 as s2;
 use sounder_modkit::{MAX_ROUTES, ModPatch, Route, Target};
-use sounder_patch::Graph;
+use sounder_patch::{Graph, Patch};
 
-use super::plugin_parts;
-use super::{Synth, owner_of, synth_of};
+use super::{Synth, owner_of, plugin_parts, synth_of};
 use crate::controller::Controller;
 use crate::controller::mods::{ModOwner, SynthKit, describe_route};
 use crate::controller::synth_edit::SynthOwner;
@@ -63,125 +62,167 @@ fn unit_text(info: &ParamInfo) -> &'static str {
 pub fn read(c: &Controller, args: &SynthReadArgs) -> Result<Value, String> {
     let owner = owner_of(args.track, args.device)?;
     let synth = synth_of(c, owner)?;
-    let only_changed = args.only_changed.unwrap_or(false);
-    let changed: Vec<bool> = synth
-        .infos
-        .iter()
-        .enumerate()
-        .map(|(i, info)| info.format(synth.value(i)) != info.format(info.default))
-        .collect();
-    let params: Vec<Value> = synth
-        .infos
-        .iter()
-        .enumerate()
-        .filter(|(i, _)| !only_changed || changed[*i])
-        .map(|(i, info)| {
-            json!({
-                "param": i + 1,
-                "name": info.name,
-                "section": info.group,
-                "value": synth.value(i),
-                "text": info.format(synth.value(i)),
-                "unit": unit_text(info),
-            })
-        })
-        .collect();
-    let changed = changed.iter().filter(|c| **c).count();
-    let mut answer = Map::new();
-    answer.insert("synth".into(), json!(synth.name));
+    let mut parts = StateParts::default();
+    parts.add("synth", json!(synth.name));
     match owner {
-        SynthOwner::Track(track) => answer.insert("track".into(), json!(track.0)),
-        SynthOwner::Device(id) => answer.insert("device".into(), json!(id.0)),
-    };
-    answer.insert("params".into(), json!(params));
-    let mut parts = vec![format!(
-        "{} parameters ({changed} not at the default)",
-        synth.infos.len()
-    )];
-    if synth.is_synth2() {
-        answer.insert("fx_chain".into(), fx_chain_json(&synth));
+        SynthOwner::Track(track) => parts.add("track", json!(track.0)),
+        SynthOwner::Device(id) => parts.add("device", json!(id.0)),
     }
-    if let Some((kit, mods)) = &synth.kit {
-        answer.insert("mods".into(), mods_json(kit, synth.infos, mods));
-        answer.insert("kit".into(), kit_json(kit));
-        parts.push(format!("{} modulation routes", mods.routes.len()));
-    }
-    if let Some((waves, oscillators)) = &synth.waves {
-        let samples = args.samples.unwrap_or(false);
-        answer.insert("waves".into(), waves_json(waves, *oscillators, samples));
-        let tables = waves.tables.iter().flatten().count();
-        parts.push(format!("{tables} user wavetables"));
-    }
-    if let Some((_, mods)) = synth.kit.as_ref().filter(|_| synth.is_mono()) {
-        let sequencer = plugin_parts::sequencer_json(&synth.values, mods);
-        if let Some(steps) = sequencer["steps"].as_array() {
-            parts.push(format!("a sequence of {} steps", steps.len()));
-        }
-        answer.insert("sequencer".into(), sequencer);
-    }
-    if let Some(zones) = &synth.zones {
-        parts.push(format!("{} sample zones", zones.zones.len()));
-        answer.insert("zones".into(), plugin_parts::zones_json(zones));
-    }
-    if synth.is_fm6() {
-        let routing = fm_routing_json(&synth);
-        parts.push(format!(
-            "the routing {}",
-            routing["routing"].as_str().unwrap_or_default()
-        ));
-        answer.insert("fm_routing".into(), routing);
-    }
-    if let Some(instrument) = synth.instrument.filter(|_| synth.is_synth2()) {
-        answer.insert("route".into(), route_json(c, owner, &instrument.route)?);
-        if !instrument.route.links.is_empty() {
-            parts.push(format!(
-                "a drawn route with {} links",
-                instrument.route.links.len()
-            ));
-        }
-    }
+    parts.params(&synth, args.only_changed.unwrap_or(false));
+    parts.modulation_and_waves(&synth, args.samples.unwrap_or(false));
+    parts.own_parts(c, owner, &synth)?;
     if let Some(patch) = &synth.patch {
-        answer.insert(
-            "patch".into(),
-            serde_json::to_value(patch).map_err(|e| format!("Cannot give the patch: {e}."))?,
+        parts.patch(c, owner, patch)?;
+    }
+    Ok(parts.answer(&synth, owner))
+}
+
+/// The parts of the state of a synth.
+#[derive(Default)]
+struct StateParts {
+    answer: Map<String, Value>,
+    /// The parts of the summary.
+    words: Vec<String>,
+}
+
+impl StateParts {
+    fn add(&mut self, key: &str, value: Value) {
+        self.answer.insert(key.into(), value);
+    }
+
+    /// Add the parameters: all, or only those that are not at the default.
+    fn params(&mut self, synth: &Synth<'_>, only_changed: bool) {
+        let changed: Vec<bool> = synth
+            .infos
+            .iter()
+            .enumerate()
+            .map(|(i, info)| info.format(synth.value(i)) != info.format(info.default))
+            .collect();
+        let params: Vec<Value> = synth
+            .infos
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !only_changed || changed[*i])
+            .map(|(i, info)| {
+                json!({
+                    "param": i + 1,
+                    "name": info.name,
+                    "section": info.group,
+                    "value": synth.value(i),
+                    "text": info.format(synth.value(i)),
+                    "unit": unit_text(info),
+                })
+            })
+            .collect();
+        let changed = changed.iter().filter(|c| **c).count();
+        self.add("params", json!(params));
+        self.words.push(format!(
+            "{} parameters ({changed} not at the default)",
+            synth.infos.len()
+        ));
+    }
+
+    /// Add the effects, the Mod kit and the user wavetables.
+    fn modulation_and_waves(&mut self, synth: &Synth<'_>, samples: bool) {
+        if synth.is_synth2() {
+            self.add("fx_chain", fx_chain_json(synth));
+        }
+        if let Some((kit, mods)) = &synth.kit {
+            self.add("mods", mods_json(kit, synth.infos, mods));
+            self.add("kit", kit_json(kit));
+            self.words
+                .push(format!("{} modulation routes", mods.routes.len()));
+        }
+        if let Some((waves, oscillators)) = &synth.waves {
+            self.add("waves", waves_json(waves, *oscillators, samples));
+            let tables = waves.tables.iter().flatten().count();
+            self.words.push(format!("{tables} user wavetables"));
+        }
+    }
+
+    /// Add the parts that only one synth has: the sequencer, the zones, the FM routing and
+    /// the voice route.
+    fn own_parts(
+        &mut self,
+        c: &Controller,
+        owner: SynthOwner,
+        synth: &Synth<'_>,
+    ) -> Result<(), String> {
+        if let Some((_, mods)) = synth.kit.as_ref().filter(|_| synth.is_mono()) {
+            let sequencer = plugin_parts::sequencer_json(&synth.values, mods);
+            if let Some(steps) = sequencer["steps"].as_array() {
+                self.words
+                    .push(format!("a sequence of {} steps", steps.len()));
+            }
+            self.add("sequencer", sequencer);
+        }
+        if let Some(zones) = &synth.zones {
+            self.words
+                .push(format!("{} sample zones", zones.zones.len()));
+            self.add("zones", plugin_parts::zones_json(zones));
+        }
+        if synth.is_fm6() {
+            let routing = fm_routing_json(synth);
+            self.words.push(format!(
+                "the routing {}",
+                routing["routing"].as_str().unwrap_or_default()
+            ));
+            self.add("fm_routing", routing);
+        }
+        if let Some(instrument) = synth.instrument.filter(|_| synth.is_synth2()) {
+            let links = instrument.route.links.len();
+            self.add("route", route_json(c, owner, &instrument.route)?);
+            if links > 0 {
+                self.words.push(format!("a drawn route with {links} links"));
+            }
+        }
+        Ok(())
+    }
+
+    /// Add the patch of Sounder Patch with its errors and warnings.
+    fn patch(&mut self, c: &Controller, owner: SynthOwner, patch: &Patch) -> Result<(), String> {
+        let value = serde_json::to_value(patch);
+        self.add(
+            "patch",
+            value.map_err(|e| format!("Cannot give the patch: {e}."))?,
         );
-        answer.insert("patch_params".into(), patch_params_json(&patch.graph, ""));
+        self.add("patch_params", patch_params_json(&patch.graph, ""));
         let errors = sounder_patch::compile(patch)
             .err()
             .map(|e| e.lines)
             .unwrap_or_default();
-        parts.push(format!(
+        self.words.push(format!(
             "{} modules, {} errors",
             patch.graph.module_count(),
             errors.len()
         ));
-        answer.insert("patch_errors".into(), json!(errors));
+        self.add("patch_errors", json!(errors));
         if let SynthOwner::Track(track) = owner {
             let warnings = c.grain_warnings(track);
             if !warnings.is_empty() {
-                parts.push(format!("{} warnings", warnings.len()));
-                answer.insert("patch_warnings".into(), json!(warnings));
+                self.words.push(format!("{} warnings", warnings.len()));
+                self.add("patch_warnings", json!(warnings));
             }
         }
+        Ok(())
     }
-    answer.insert(
-        "summary".into(),
-        json!(format!(
-            "{} on {}: {}.",
-            synth.name,
-            owner,
-            parts.join(", ")
-        )),
-    );
-    answer.insert(
-        "note".into(),
-        json!(
-            "Give any part of this shape to synth_patch_write: a write changes only the parts and \
-             the parameters that it names. `params` there can be an object {\"<name>\": value}. \
-             A value is a number in the unit of the parameter or a text such as \"800 Hz\" or a step name."
-        ),
-    );
-    Ok(Value::Object(answer))
+
+    fn answer(mut self, synth: &Synth<'_>, owner: SynthOwner) -> Value {
+        let words = self.words.join(", ");
+        self.add(
+            "summary",
+            json!(format!("{} on {}: {words}.", synth.name, owner)),
+        );
+        self.add(
+            "note",
+            json!(
+                "Give any part of this shape to synth_patch_write: a write changes only the parts and \
+                 the parameters that it names. `params` there can be an object {\"<name>\": value}. \
+                 A value is a number in the unit of the parameter or a text such as \"800 Hz\" or a step name."
+            ),
+        );
+        Value::Object(self.answer)
+    }
 }
 
 /// Give the effect chain of a Synth v2: the effects in their order.

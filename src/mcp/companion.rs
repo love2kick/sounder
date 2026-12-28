@@ -20,6 +20,7 @@
 //! See the section "Companion mode" in the plan and "Ask the agent" in
 //! `docs/user-guide.md`.
 
+use super::tools::{self, Effect};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -237,9 +238,6 @@ pub const TEMPLATES: [Template; 11] = [
     },
 ];
 
-/// The tools that change a synth: a proposal lists their changes.
-const SYNTH_TOOLS: [&str; 3] = ["synth_patch_write", "mod_route", "wavetable_make"];
-
 /// A tool call that waits in `task_next` for a task.
 struct Waiter {
     reply: oneshot::Sender<Answer>,
@@ -249,7 +247,17 @@ struct Waiter {
 /// The checks of one agent call, from [`Companion::before_call`] to
 /// [`Companion::after_call`].
 pub struct CallGuard {
+    /// The depth of the undo history before the call.
     depth: usize,
+    /// What the tool can change.
+    effect: Effect,
+}
+
+impl CallGuard {
+    /// The depth of the undo history before the call.
+    pub(super) fn depth(&self) -> usize {
+        self.depth
+    }
 }
 
 /// The companion state on the controller thread.
@@ -265,31 +273,6 @@ pub struct Companion {
     /// `task_next` again.
     stopped: Option<u32>,
 }
-
-/// The tools of the companion mode, always allowed (also after a stop).
-pub const TOOLS: [&str; 8] = [
-    "task_next",
-    "task_progress",
-    "task_done",
-    "context_read",
-    "proposal_begin",
-    "proposal_commit",
-    "proposal_drop",
-    "task_list",
-];
-
-/// The tools that never edit the music and make no undo step: no level or scope check.
-const READ_TOOLS: [&str; 9] = [
-    "project_info",
-    "synth_patch_read",
-    "notes_read",
-    "params_read",
-    "automation_read",
-    "browser_search",
-    "candidates",
-    "notes",
-    "preset_info",
-];
 
 impl Companion {
     /// The tasks, the oldest first.
@@ -416,8 +399,10 @@ impl Companion {
     /// listens to the original side of a proposal.
     pub fn before_call(&mut self, c: &Controller, tool: &str) -> Result<CallGuard, String> {
         let depth = c.history_depth();
-        if TOOLS.contains(&tool) {
-            return Ok(CallGuard { depth });
+        let effect = tools::effect_of(tool);
+        let guard = CallGuard { depth, effect };
+        if effect == Effect::Companion {
+            return Ok(guard);
         }
         if let Some(id) = self.stopped {
             return Err(format!(
@@ -431,7 +416,7 @@ impl Companion {
         {
             task.mixed = true;
         }
-        if !READ_TOOLS.contains(&tool)
+        if !effect.only_reads()
             && self
                 .proposal
                 .as_ref()
@@ -439,7 +424,7 @@ impl Companion {
         {
             return Err("The person listens to the original (A) of your proposal now. Wait, then try again.".into());
         }
-        Ok(CallGuard { depth })
+        Ok(guard)
     }
 
     /// Check an agent call after it ran: undo and refuse an edit that the
@@ -456,7 +441,7 @@ impl Companion {
         before: &Fingerprints,
         tool: &str,
     ) -> Result<(), String> {
-        if TOOLS.contains(&tool) {
+        if guard.effect == Effect::Companion {
             return Ok(());
         }
         let Some(id) = self.active else {
@@ -519,11 +504,11 @@ impl Companion {
         Ok(())
     }
 
-    /// Add the synth changes of the answer `answer` of tool `tool` to the
+    /// Add the synth changes of the answer `answer` of a call to the
     /// open proposal of the active task, so that the person sees them next
     /// to A and B. A dry run changes nothing.
-    pub fn note_synth_change(&mut self, tool: &str, answer: &Value) {
-        if !SYNTH_TOOLS.contains(&tool) || answer["dry_run"] == json!(true) {
+    pub(super) fn note_synth_change(&mut self, guard: &CallGuard, answer: &Value) {
+        if guard.effect != Effect::EditsSynth || answer["dry_run"] == json!(true) {
             return;
         }
         let active = self.active;
@@ -819,7 +804,7 @@ fn no_task() -> Answer {
 /// Give the context of a task at the ask: the target (the project), the scope
 /// and the tracks of the scope as `project_info` gives them.
 fn context_of(c: &Controller, scope: &Scope) -> Value {
-    let info = crate::mcp::tools::project_info::project_info_json(c);
+    let info = crate::mcp::tools::project_info::project_info(c);
     let tracks: Vec<Value> = info["tracks"]
         .as_array()
         .map(|all| {
@@ -845,7 +830,7 @@ fn context_of(c: &Controller, scope: &Scope) -> Value {
 
 /// The values that can change at any time: tempo, key, loudness.
 fn live_context(c: &Controller) -> Value {
-    let info = crate::mcp::tools::project_info::project_info_json(c);
+    let info = crate::mcp::tools::project_info::project_info(c);
     let loudness = c.meters().master_loudness.map(|l| {
         json!({
             "integrated_lufs": l.integrated,

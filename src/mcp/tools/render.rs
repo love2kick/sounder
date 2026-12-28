@@ -3,6 +3,83 @@
 use schemars::JsonSchema;
 use serde::Deserialize;
 
+use crate::controller::Controller;
+use crate::mcp::agent::Files;
+use crate::mcp::paths::AgentPath;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+use crate::mcp::{ears, variants};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "render",
+            about: "Render the project to WAV files in the agent folder of the project and analyze them. You cannot hear: the analysis gives the peak, RMS, loudness (LUFS), true peak (dBTP), loudness range, frequency bands, transients, tempo (`tempo_bpm`, and `tempo_candidates`: the detected tempo and its half or double; with a project tempo that fits a candidate, `tempo_bpm` is that candidate) and main pitch. `detail` adds numbers over time (each bar, third octaves, true-peak places, stereo bands), `images` adds a spectrogram and a loudness picture, `views` picks the pictures (`spectrogram`, `loudness`, `low_end`: 20-300 Hz with note names to tell the kick from the bass, `stem_panel`: one small spectrogram per track on one time axis, to see which track sits where in time and frequency), `stems` adds one analysis for each track and return track, `track` renders one track alone. The spectrograms have a dB color scale (0 dB is a full-scale sine). The project does not change. At most 10 minutes. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+            answer: "`seconds`, `files` (list of `file`, `analysis`), `stems` (list of `name`, `kind`, `group`, `file`, `loudness_lufs`, `rms_dbfs`, `peak_dbfs`, `share_percent`, `under_100hz_percent`, `note`, `bands`), `stems_table`, `stems_note`, `detail`, `pictures` (list of `name`, `file`)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Listens,
+            body: Body::worker(|_, c, args: RenderArgs, progress| ears::render(c, args, progress)),
+        },
+        Tool {
+            name: "analyze_file",
+            about: "Analyze an audio file like `render` does, with the same `detail`, `images` and `views` options (no `stem_panel`). The integrated loudness needs 0.4 s of sound: for a one-shot (a drum hit) use `momentary_max_lufs` (the loudest 400 ms) and the peak, and `loudness_note` tells it.",
+            answer: "`file`, `analysis` (`peak_dbfs`, `rms_dbfs`, `loudness_lufs`, `momentary_max_lufs`, `loudness_note`, `true_peak_dbtp`, `bands`, `under_100hz_percent`, `tempo_bpm`, `tempo_candidates`, `pitch_note`), `detail`, `pictures`",
+            transport: Transport::Never,
+            paths: &["path"],
+            effect: Effect::Listens,
+            body: Body::worker(|agent, c, args: AnalyzeArgs, _| {
+                let path = agent.files.path(c, &args.path)?;
+                ears::analyze(c, path, &args)
+            }),
+        },
+        Tool {
+            name: "render_diff",
+            about: "Render a range now and in a second state, and give the difference: loudness, true peak, peak, RMS, the 7 bands and the 31 third-octave bands in dB (now minus the other state), with a PNG picture of the difference spectrogram (orange: louder now, blue: quieter now, with a dB scale). The other state is the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). Use it to see what an edit did to the sound. The project does not change.",
+            answer: "`range`, `compared`, `now`, `other`, `difference`, `pictures`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Listens,
+            body: Body::worker(|_, c, args: RenderDiffArgs, _| ears::render_diff(c, args)),
+        },
+        Tool {
+            name: "render_variants",
+            about: "Compare 2 to 6 tries of one change in one call, without a change of the project: a parameter value (`change: \"param\"`, for example 3 cutoff values), a preset, a device on or bypassed, a track volume (a fader level such as `-6 dB`, or a change such as `-3 dB change`), or a synth patch (`change: \"patch\"`, `values` are patches of `synth_patch_write`, for example the `patch` of each move of `timbre_compare`). Each variant renders on a copy of the project. Gives for each variant the loudness, true peak, the 7 bands, how much of the changed track is heard in the mix, and the difference to the current state, with one PNG picture of a spectrogram of each variant on one dB color scale. Only the tracks that the change reaches render for each variant: the rest renders one time and stays in a cache. A volume change on a track with volume automation moves the automation points by the same difference. The `note` tells when a change has no effect (a drum pad Decay with a sustain of 100 %, no audible difference in any variant). With `reference` (a sample in an allowed folder) each variant also gets the timbre distance of the changed track alone to the sample (`reference_distance`), and `closest` names the closest variant.",
+            answer: "`range`, `change`, `now`, `variants` (list of `variant`, `label`, `loudness_lufs`, `true_peak_dbtp`, `peak_dbfs`, `bands_db`, `track_audible_percent`, `track_mark`, `track_drowns_in`, `vs_now`, `reference_distance`), `closest`, `table`, `note`, `pictures`",
+            transport: Transport::Never,
+            paths: &["reference", "values[].zones[].file"],
+            effect: Effect::Listens,
+            body: Body::worker(|agent, c, args: VariantsArgs, _| {
+                render_variants(&mut agent.files, c, args)
+            }),
+        },
+    ]
+}
+
+/// Prepare `render_variants`: check the files and the presets of the values and the reference.
+fn render_variants(
+    files: &mut Files,
+    c: &mut Controller,
+    mut args: VariantsArgs,
+) -> Result<ears::Task, String> {
+    for value in &mut args.values {
+        files.check_zones(c, value)?;
+    }
+    let presets = match args.change {
+        VariantChange::Preset => args
+            .values
+            .iter()
+            .map(|key| {
+                let key = key.as_str().ok_or("Give the preset keys as texts.")?;
+                files.preset_path(c, key)
+            })
+            .collect::<Result<Vec<_>, String>>()?,
+        _ => Vec::new(),
+    };
+    let reference = files.optional_path(c, args.reference.as_ref())?;
+    variants::render_variants(c, args, presets, reference)
+}
+
 /// What a render plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -121,7 +198,7 @@ pub struct RenderArgs {
 #[serde(deny_unknown_fields)]
 pub struct AnalyzeArgs {
     /// The path. A relative path is in the project folder (or the agent folder of a new project).
-    pub path: String,
+    pub path: AgentPath,
     /// The bar of the project where the file starts, for the bar numbers (default 1).
     pub start_bar: Option<u64>,
     /// Also give the fine numbers over time (see `render`).
@@ -210,7 +287,7 @@ pub struct VariantsArgs {
     /// A reference sample (an audio file in an allowed folder): each variant
     /// also gets the timbre distance of the changed track alone to it
     /// (`reference_distance`, see `timbre_compare`).
-    pub reference: Option<String>,
+    pub reference: Option<AgentPath>,
     /// Also give one PNG picture with a spectrogram of each variant on one
     /// color scale (default true).
     pub images: Option<bool>,

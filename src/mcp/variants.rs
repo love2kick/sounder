@@ -99,7 +99,7 @@ pub fn render_variants(
     }
     // The plugins of the copies start from the current plugin states.
     c.store_plugin_states();
-    let (variants, track, what) = variants_of(c, &args, presets)?;
+    let (variants, track, what) = variants_of(c, &args, &presets)?;
     let mut notes = vec![
         "Each variant is a copy of the project: the project did not change. `vs_now` is the \
          variant minus the current state. `track_audible_percent` is the loudness of the \
@@ -180,13 +180,15 @@ pub fn render_variants(
     }))
 }
 
-/// Give the variants of the change, the changed track (`None` for a change
-/// on a return track or the master) and the change for people.
+/// The variants of a change, the track that it changes (or `None`) and the change in words.
+type Changed = (Variants, Option<TrackId>, String);
+
+/// Make the project copies of the variants.
 fn variants_of(
     c: &mut Controller,
     args: &VariantsArgs,
-    presets: Vec<PathBuf>,
-) -> Result<(Variants, Option<TrackId>, String), String> {
+    presets: &[PathBuf],
+) -> Result<Changed, String> {
     let count = match args.change {
         VariantChange::Bypass => 2,
         VariantChange::Preset => presets.len(),
@@ -196,110 +198,118 @@ fn variants_of(
         return Err("Give 2 to 6 `values`: one for each variant.".into());
     }
     match args.change {
-        VariantChange::Param => {
-            let owner = param_owner(args.device, args.track)?;
-            let param = args
-                .param
-                .as_deref()
-                .ok_or("Give `param`: the parameter name or number.")?;
-            let (infos, _) = params_of(c, owner)?;
-            let index = param_index(infos, param)?;
-            let info = infos[index];
-            let list = args
-                .values
-                .iter()
-                .map(|value| {
-                    let value = param_value(&info, value)?;
-                    let (project, set) = match owner {
-                        ParamOwner::Device(id) => c.project_with_device_param(id, index, value)?,
-                        ParamOwner::Instrument(t) => {
-                            c.project_with_instrument_param(t, index, value)?
-                        }
-                    };
-                    Ok((format!("{} {}", info.name, info.format(set)), project))
-                })
-                .collect::<Result<Variants, String>>()?;
-            let what = format!("{} of {}", info.name, owner_text(owner));
-            Ok((list, track_of(c, owner), what))
-        }
-        VariantChange::Preset => {
-            let owner = param_owner(args.device, args.track)?;
-            let plugin_owner = match owner {
-                ParamOwner::Device(id) => Owner::Device(id),
-                ParamOwner::Instrument(t) => Owner::Instrument(t),
-            };
-            let list = presets
-                .iter()
-                .map(|path| {
-                    let (project, name) = c.project_with_preset(plugin_owner, path)?;
-                    Ok((format!("preset {name}"), project))
-                })
-                .collect::<Result<Variants, String>>()?;
-            let what = format!("the preset of {}", owner_text(owner));
-            Ok((list, track_of(c, owner), what))
-        }
-        VariantChange::Patch => {
-            let owner = synth::owner_of(args.track, args.device)?;
-            let list = synth::variant_edits(c, owner, &args.values)?
-                .into_iter()
-                .map(|(label, edit)| Ok((label, c.project_with_synth_edit(owner, &edit)?)))
-                .collect::<Result<Variants, String>>()?;
-            let (what, track) = match owner {
-                SynthOwner::Track(t) => (format!("the synth of track {t}"), Some(t)),
-                SynthOwner::Device(id) => (
-                    format!("the patch of device {}", id.0),
-                    track_of(c, ParamOwner::Device(id)),
-                ),
-            };
-            Ok((list, track, what))
-        }
-        VariantChange::Bypass => {
-            let id = DeviceId(args.device.ok_or("Give the `device` of a bypass change.")?);
-            if !args.values.is_empty() {
-                return Err(
-                    "A bypass change has no `values`: the variants are on and bypassed.".into(),
-                );
-            }
-            let list = [("on", false), ("bypassed", true)]
-                .into_iter()
-                .map(|(label, bypass)| {
-                    let mut project = c.project().clone();
-                    let device = project
-                        .device_mut(id)
-                        .ok_or_else(|| format!("Device {id} does not exist."))?;
-                    device.bypass = bypass;
-                    Ok((format!("device {} {label}", id.0), project))
-                })
-                .collect::<Result<Variants, String>>()?;
-            let owner = ParamOwner::Device(id);
-            Ok((
-                list,
-                track_of(c, owner),
-                format!("the bypass of {}", owner_text(owner)),
-            ))
-        }
-        VariantChange::Volume => {
-            let id = TrackId(args.track.ok_or("Give the `track` of a volume change.")?);
-            let current = gain_to_db(
-                c.project()
-                    .track(id)
-                    .ok_or_else(|| format!("Track {id} does not exist."))?
-                    .channel
-                    .volume,
-            );
-            let list = args
-                .values
-                .iter()
-                .map(|value| {
-                    let (db, label) = volume_db(value, current)?;
-                    let mut project = c.project().clone();
-                    set_volume(&mut project, id, db);
-                    Ok((label, project))
-                })
-                .collect::<Result<Variants, String>>()?;
-            Ok((list, Some(id), format!("the volume of track {id}")))
-        }
+        VariantChange::Param => param_variants(c, args),
+        VariantChange::Preset => preset_variants(c, args, presets),
+        VariantChange::Patch => patch_variants(c, args),
+        VariantChange::Bypass => bypass_variants(c, args),
+        VariantChange::Volume => volume_variants(c, args),
     }
+}
+
+/// Make a variant for each value of a parameter.
+fn param_variants(c: &mut Controller, args: &VariantsArgs) -> Result<Changed, String> {
+    let owner = param_owner(args.device, args.track)?;
+    let param = args
+        .param
+        .as_deref()
+        .ok_or("Give `param`: the parameter name or number.")?;
+    let (infos, _) = params_of(c, owner)?;
+    let index = param_index(infos, param)?;
+    let info = infos[index];
+    let list = args
+        .values
+        .iter()
+        .map(|value| {
+            let value = param_value(&info, value)?;
+            let (project, set) = match owner {
+                ParamOwner::Device(id) => c.project_with_device_param(id, index, value)?,
+                ParamOwner::Instrument(t) => c.project_with_instrument_param(t, index, value)?,
+            };
+            Ok((format!("{} {}", info.name, info.format(set)), project))
+        })
+        .collect::<Result<Variants, String>>()?;
+    let what = format!("{} of {}", info.name, owner_text(owner));
+    Ok((list, track_of(c, owner), what))
+}
+
+/// Make a variant for each preset of a device or an instrument.
+fn preset_variants(
+    c: &mut Controller,
+    args: &VariantsArgs,
+    presets: &[PathBuf],
+) -> Result<Changed, String> {
+    let owner = param_owner(args.device, args.track)?;
+    let plugin_owner = match owner {
+        ParamOwner::Device(id) => Owner::Device(id),
+        ParamOwner::Instrument(t) => Owner::Instrument(t),
+    };
+    let list = presets
+        .iter()
+        .map(|path| {
+            let (project, name) = c.project_with_preset(plugin_owner, path)?;
+            Ok((format!("preset {name}"), project))
+        })
+        .collect::<Result<Variants, String>>()?;
+    let what = format!("the preset of {}", owner_text(owner));
+    Ok((list, track_of(c, owner), what))
+}
+
+/// Make a variant for each patch of a synth.
+fn patch_variants(c: &mut Controller, args: &VariantsArgs) -> Result<Changed, String> {
+    let owner = synth::owner_of(args.track, args.device)?;
+    let list = synth::variant_edits(c, owner, &args.values)?
+        .into_iter()
+        .map(|(label, edit)| Ok((label, c.project_with_synth_edit(owner, &edit)?)))
+        .collect::<Result<Variants, String>>()?;
+    let (what, track) = match owner {
+        SynthOwner::Track(t) => (format!("the synth of track {t}"), Some(t)),
+        SynthOwner::Device(id) => (
+            format!("the patch of device {}", id.0),
+            track_of(c, ParamOwner::Device(id)),
+        ),
+    };
+    Ok((list, track, what))
+}
+
+/// Make the two variants of a device: on and bypassed.
+fn bypass_variants(c: &Controller, args: &VariantsArgs) -> Result<Changed, String> {
+    let id = DeviceId(args.device.ok_or("Give the `device` of a bypass change.")?);
+    if !args.values.is_empty() {
+        return Err("A bypass change has no `values`: the variants are on and bypassed.".into());
+    }
+    let list = [("on", false), ("bypassed", true)]
+        .into_iter()
+        .map(|(label, bypass)| {
+            let mut project = c.project().clone();
+            let device = project
+                .device_mut(id)
+                .ok_or_else(|| format!("Device {id} does not exist."))?;
+            device.bypass = bypass;
+            Ok((format!("device {} {label}", id.0), project))
+        })
+        .collect::<Result<Variants, String>>()?;
+    let owner = ParamOwner::Device(id);
+    let what = format!("the bypass of {}", owner_text(owner));
+    Ok((list, track_of(c, owner), what))
+}
+
+/// Make a variant for each volume of a track.
+fn volume_variants(c: &Controller, args: &VariantsArgs) -> Result<Changed, String> {
+    let id = TrackId(args.track.ok_or("Give the `track` of a volume change.")?);
+    let track = c.project().track(id);
+    let track = track.ok_or_else(|| format!("Track {id} does not exist."))?;
+    let current = gain_to_db(track.channel.volume);
+    let list = args
+        .values
+        .iter()
+        .map(|value| {
+            let (db, label) = volume_db(value, current)?;
+            let mut project = c.project().clone();
+            set_volume(&mut project, id, db);
+            Ok((label, project))
+        })
+        .collect::<Result<Variants, String>>()?;
+    Ok((list, Some(id), format!("the volume of track {id}")))
 }
 
 /// Set the volume of track `id` in `project` to `db`. A volume automation

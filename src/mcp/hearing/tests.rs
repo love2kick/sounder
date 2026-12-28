@@ -1,13 +1,12 @@
 use std::f32::consts::PI;
 
 use sounder_core::time::TimeSignature;
-use sounder_model::SongModel;
+use sounder_dsp::spectrogram::{full_scale_db, place_of};
+use sounder_model::{Locator, SongModel};
 
 use super::plot::{Axis, LEGEND_WIDTH, STRIP_GAP, panel_columns, plot_frame};
 use super::*;
 use crate::mcp::pictures::{self, Canvas};
-use sounder_dsp::spectrogram::{full_scale_db, place_of};
-use sounder_model::Locator;
 
 const RATE: u32 = 48_000;
 

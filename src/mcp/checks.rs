@@ -8,6 +8,7 @@
 pub(super) mod describe_sound;
 pub(super) mod heard;
 pub(super) mod masking;
+pub(super) mod notes;
 pub(super) mod preview;
 pub(super) mod reference;
 pub(super) mod sound_check;

@@ -2,8 +2,12 @@
 
 use super::*;
 use crate::console::Access;
+use crate::mcp::ears::request::check_render_length;
 use crate::mcp::paths::agent_dir;
 use crate::mcp::tools;
+use crate::mcp::tools::Transport;
+use crate::project_io::{ExportContent, ExportRange};
+use std::collections::BTreeSet;
 
 #[test]
 fn console_paths_are_the_checked_paths() {
@@ -52,56 +56,142 @@ fn console_paths_outside_the_folders_are_refused() {
     }
 }
 
-/// Each argument of a tool with a file or a folder: the path goes through the check.
-#[test]
-fn tool_paths_outside_the_folders_are_refused() {
-    const PATH: &str = "/outside/a.file";
-    let mut c = crate::controller::offline_controller();
-    let mut agent = Agent::new(Roots::default());
-    call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
-    let track = c.project().tracks()[0].id.0;
-    let zones = json!({ "zones": [{ "zone": 1, "file": PATH }] });
-    for (tool, args) in [
-        ("project_open", json!({ "path": PATH })),
-        ("project_save", json!({ "path": PATH })),
-        ("candidates", json!({ "action": "add", "paths": [PATH] })),
-        ("candidates", json!({ "action": "remove", "paths": [PATH] })),
+/// A path outside the folders of the agent.
+const OUTSIDE: &str = "/outside/a.file";
+
+/// One call with a path outside the folders for each entry of `Tool::paths`: the tool, the
+/// argument with the path and the input.
+fn path_cases(track: u32) -> Vec<(&'static str, &'static str, Value)> {
+    let zones = json!({ "zones": [{ "zone": 1, "file": OUTSIDE }] });
+    let item = format!("sample:{OUTSIDE}");
+    vec![
+        ("project_open", "path", json!({ "path": OUTSIDE })),
+        ("project_save", "path", json!({ "path": OUTSIDE })),
         (
             "candidates",
-            json!({ "action": "add", "keys": [format!("sample:{PATH}")] }),
+            "paths[]",
+            json!({ "action": "add", "paths": [OUTSIDE] }),
+        ),
+        (
+            "candidates",
+            "paths[]",
+            json!({ "action": "remove", "paths": [OUTSIDE] }),
+        ),
+        (
+            "candidates",
+            "keys[]",
+            json!({ "action": "add", "keys": [item] }),
         ),
         (
             "synth_patch_write",
+            "patch.zones[].file",
             json!({ "track": track, "patch": zones }),
         ),
         (
             "wavetable_make",
-            json!({ "track": track, "osc": 1, "path": PATH }),
+            "path",
+            json!({ "track": track, "osc": 1, "path": OUTSIDE }),
         ),
-        ("analyze_file", json!({ "path": PATH })),
+        ("analyze_file", "path", json!({ "path": OUTSIDE })),
         (
             "render_variants",
-            json!({ "change": "volume", "track": track, "values": [0, 1], "reference": PATH }),
+            "reference",
+            json!({ "change": "volume", "track": track, "values": [0, 1], "reference": OUTSIDE }),
         ),
         (
             "render_variants",
+            "values[].zones[].file",
             json!({ "change": "patch", "track": track, "values": [{}, zones] }),
         ),
-        ("reference_compare", json!({ "path": PATH })),
-        ("timbre_compare", json!({ "path": PATH, "track": track })),
+        ("reference_compare", "path", json!({ "path": OUTSIDE })),
+        (
+            "timbre_compare",
+            "path",
+            json!({ "path": OUTSIDE, "track": track }),
+        ),
         (
             "profile_build",
-            json!({ "name": "a", "paths": [PATH, PATH, PATH] }),
+            "paths[]",
+            json!({ "name": "a", "paths": [OUTSIDE, OUTSIDE, OUTSIDE] }),
         ),
-        ("profile_build", json!({ "name": "a", "folder": PATH })),
-        ("console", json!({ "line": format!("load {PATH}") })),
-        ("console", json!({ "line": format!("export {PATH}") })),
-    ] {
+        (
+            "profile_build",
+            "folder",
+            json!({ "name": "a", "folder": OUTSIDE }),
+        ),
+        (
+            "console",
+            "line",
+            json!({ "line": format!("load {OUTSIDE}") }),
+        ),
+        (
+            "console",
+            "line",
+            json!({ "line": format!("export {OUTSIDE}") }),
+        ),
+    ]
+}
+
+/// Each argument of a tool with a file or a folder: the path goes through the check.
+#[test]
+fn tool_paths_outside_the_folders_are_refused() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+    let track = c.project().tracks()[0].id.0;
+    for (tool, _, args) in path_cases(track) {
         let answer = call(&mut agent, &mut c, tool, args.clone());
         assert!(
             matches!(&answer, Answer::Error(e) if e.contains("does not let agents use")),
             "{tool} {args}: {answer:?}"
         );
+    }
+}
+
+/// The table names each path, and each path of the table has a case in [`path_cases`].
+#[test]
+fn each_path_argument_of_the_table_has_a_case() {
+    // `task_done` leaves out a picture of another folder and gives no error: see
+    // `a_report_shows_only_pictures_of_the_agent_folder`.
+    let mut cases = BTreeSet::from([("task_done", "pictures[]")]);
+    cases.extend(path_cases(1).iter().map(|(tool, path, _)| (*tool, *path)));
+    let mut declared = BTreeSet::new();
+    for tool in tools::all() {
+        declared.extend(tool.paths.iter().map(|path| (tool.name, *path)));
+        let schema = (tool.body.schema)();
+        let names = schema.get("properties").and_then(Value::as_object);
+        for name in names.into_iter().flat_map(serde_json::Map::keys) {
+            let words = ["path", "file", "folder", "picture", "reference"];
+            // The stem must name the argument: `folder` of `clip_folder` counts too.
+            let is_path = name
+                .split('_')
+                .any(|w| words.contains(&w.trim_end_matches('s')));
+            let known = tool.paths.iter().any(|p| p.trim_end_matches("[]") == name);
+            assert!(
+                !is_path || known,
+                "{}: name the path `{name}` in `paths`",
+                tool.name
+            );
+        }
+    }
+    assert_eq!(declared, cases);
+}
+
+/// Each tool that takes the transport with an argument has this argument in its input.
+#[test]
+fn transport_arguments_are_in_the_input() {
+    for tool in tools::all() {
+        let Transport::With(fields) = tool.transport else {
+            continue;
+        };
+        let schema = (tool.body.schema)();
+        for field in fields {
+            assert!(
+                schema["properties"].get(*field).is_some(),
+                "{}: {field}",
+                tool.name
+            );
+        }
     }
 }
 
@@ -241,7 +331,7 @@ fn an_agent_does_not_take_the_transport_while_the_person_plays() {
 #[test]
 fn an_agent_render_thread_has_a_low_priority() {
     let nice = std::thread::spawn(|| {
-        lower_this_thread();
+        crate::mcp::agent::worker::lower_this_thread();
         // SAFETY: `getpriority` reads the nice value of the calling thread.
         unsafe { libc::getpriority(libc::PRIO_PROCESS, libc::gettid() as libc::id_t) }
     })

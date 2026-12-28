@@ -4,7 +4,7 @@ use sounder_core::buffer::AudioBuffer;
 use sounder_dsp::fft::{Fft, hann};
 use sounder_dsp::spectrogram::full_scale_db;
 
-use super::bands::{HOP, STEP_SECONDS, lufs, spectrum_pass};
+use super::bands::{HOP, STEP_SECONDS, Sound, lufs, spectrum_pass};
 use super::plot::{
     Axis, Frame, LEGEND_WIDTH, Legend, STRIP_GAP, note_names, panel_columns, plot_frame,
 };
@@ -105,8 +105,7 @@ impl Strip {
     /// its track): the columns follow the frames of the mix, not of the
     /// stem, so the stem does not stretch over the panel (D100).
     pub fn new(buffer: &AudioBuffer, width: usize, mix: &Hearing) -> Self {
-        let (left, right) = stereo(buffer);
-        let frames = spectrum_pass(left, right, f64::from(buffer.sample_rate()), &[]).frames;
+        let frames = spectrum_pass(&Sound::new(buffer), &[]).frames;
         let columns = panel_columns(width).1.max(1) as usize;
         let total = mix.frames.len().max(1);
         let count = frames.len();

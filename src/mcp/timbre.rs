@@ -25,6 +25,7 @@ use super::ears::{
     Export, Pictures, Task, cache_folder, cached_export, clock_at, range_of, rate_of, size_of,
 };
 use super::hearing::{self, BarClock};
+use super::paths::AgentPath;
 use super::synth::{self, MoveBase};
 use super::tools::references::TimbreArgs;
 use crate::controller::{Controller, Stem};
@@ -637,7 +638,7 @@ fn add_moves(
     value: &mut Value,
     base: &MoveBase,
     needs: &[(Need, f64)],
-    reference: &str,
+    reference: &AgentPath,
     range: Option<&str>,
 ) {
     let moves = moves(base, needs);

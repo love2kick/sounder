@@ -7,6 +7,47 @@ use sounder_engine::TrackId;
 
 use crate::console;
 use crate::controller::Controller;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools that start and stop the clips of the Session view.
+pub(super) fn launch_tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "launch",
+            about: "Launch a scene, or the slot of one track in a scene, in the Session view, or play the scenes in order. Only the clips of the grid play then, in a loop: the arrangement is silent on all tracks until `transport` with `action: play`, or the console command `arrangement`.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Always,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: LaunchArgs| launch(c, args)),
+        },
+        Tool {
+            name: "stop_clips",
+            about: "Stop the session clips of one track or of all tracks. The tracks are silent then: they do not go back to the arrangement.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Always,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: StopArgs| {
+                c.stop_clips(args.track.map(TrackId));
+                Ok(json!("The clips stop at the next grid step."))
+            }),
+        },
+    ]
+}
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![Tool {
+        name: "scene_set",
+        about: "Change a scene: its name, its length in bars, its repeats, and the tempo and the time signature that its launch sets.",
+        answer: "`scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`",
+        transport: Transport::Never,
+        paths: NO_PATHS,
+        effect: Effect::Edits,
+        body: Body::now(|_, c, args: SceneSetArgs| scene_set(c, args)),
+    }]
+}
 
 /// The input of `launch`.
 #[derive(Debug, Deserialize, JsonSchema)]

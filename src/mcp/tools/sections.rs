@@ -8,6 +8,58 @@ use sounder_engine::TrackId;
 use super::scenes::scene_json;
 use crate::controller::{ArrangePlace, Controller, GridPart};
 use crate::mcp::args::beats;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "section_move",
+            about: "Move a section of the song before another section. A section goes from its locator to the next locator, the last one to the end of the song. Its clips, take lanes, automation, tempo points, time signatures and locators on all tracks move with it.",
+            answer: "`sections` (list of `section`, `name`, `start_beat`, `end_beat`)",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: SectionPlaceArgs| section_move(c, args)),
+        },
+        Tool {
+            name: "section_duplicate",
+            about: "Put a copy of a section of the song after it, or before another section. The later sections move later.",
+            answer: "`sections`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: SectionPlaceArgs| section_duplicate(c, args)),
+        },
+        Tool {
+            name: "section_delete",
+            about: "Delete a section of the song with its time on all tracks. The later sections move earlier.",
+            answer: "`sections`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: SectionArgs| section_delete(c, args)),
+        },
+        Tool {
+            name: "scenes_to_arrangement",
+            about: "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step.",
+            answer: "`text`, `copy` (the project file from before a `replace`), `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: ScenesToArrangementArgs| scenes_to_arrangement(c, args)),
+        },
+        Tool {
+            name: "section_to_scene",
+            about: "Make a new scene from a section of the song, with one clip for each track. The arrangement does not change.",
+            answer: "`text`, `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: SectionArgs| section_to_scene(c, &args)),
+        },
+    ]
+}
 
 /// The input of `section_move` and `section_duplicate`.
 #[derive(Debug, Deserialize, JsonSchema)]

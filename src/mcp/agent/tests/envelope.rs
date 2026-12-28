@@ -110,6 +110,7 @@ fn each_tool_answers_in_one_envelope() {
         c.add_locator(bar * 3_840.0, "Part");
     }
     let preset = agent
+        .files
         .catalog(&c)
         .entries
         .iter()

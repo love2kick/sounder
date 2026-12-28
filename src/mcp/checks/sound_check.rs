@@ -5,8 +5,8 @@ use std::sync::Arc;
 use serde_json::json;
 use sounder_engine::TrackId;
 
-use super::heard::compare_notes;
 use super::mono;
+use super::notes::compare_notes;
 use crate::controller::{Controller, Stem};
 use crate::mcp::ears::{Export, Pictures, Task, folder, next_call, rate_of, request};
 use crate::mcp::tools::checks::SoundCheckArgs;

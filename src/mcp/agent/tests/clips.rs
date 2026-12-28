@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::controller::ClipRef;
+use crate::mcp::args::clip_ref;
 use crate::mcp::tools::clips::{NoteArgs, note};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_model::{ClipId, SlotClip};

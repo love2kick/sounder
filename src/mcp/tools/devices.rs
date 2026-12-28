@@ -11,8 +11,48 @@ use sounder_plugin::Owner;
 
 use crate::browser;
 use crate::controller::{Controller, Place};
-use crate::mcp::agent::Agent;
+use crate::mcp::agent::Files;
 use crate::mcp::args::{ParamOwner, params_of};
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "device_add",
+            about: "Add a browser item: an instrument, an effect, a preset, a kit or a sample, to a track, a return track, the master, a slot or a drum pad. Gives the new devices. A preset that goes into a device that exists (the instrument of `track`, or `replace_device`) gives `preset`: the device, the preset name and the changed parameters with the old and the new value (at most 20). A preset for another instrument goes to a new track: `preset` names the new track and the changes from the start values, and `note` tells it.",
+            answer: "`new_devices` (list of `device`, `name`), `new_tracks`, `preset`, `note`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|agent, c, args: DeviceAddArgs| device_add(&mut agent.files, c, &args)),
+        },
+        Tool {
+            name: "device_remove",
+            about: "Remove a device.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: DeviceArgs| {
+                c.remove_device(DeviceId(args.device))?;
+                Ok(json!("The device is removed."))
+            }),
+        },
+        Tool {
+            name: "device_bypass",
+            about: "Turn the bypass of a device on or off.",
+            answer: SUMMARY_ONLY,
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Edits,
+            body: Body::now(|_, c, args: DeviceArgs| {
+                c.set_device_bypass(DeviceId(args.device), args.bypass.unwrap_or(true))?;
+                Ok(json!("Done."))
+            }),
+        },
+    ]
+}
 
 /// The input of `device_add`.
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -45,80 +85,79 @@ pub struct DeviceArgs {
     pub bypass: Option<bool>,
 }
 
-impl Agent {
-    pub(in crate::mcp) fn device_add(
-        &mut self,
-        c: &mut Controller,
-        args: DeviceAddArgs,
-    ) -> Result<Value, String> {
-        let item = self
-            .catalog(c)
-            .find(&args.key)
-            .map(|e| e.item.clone())
-            .ok_or_else(|| {
-                format!(
-                    "No browser entry has the key `{}`. Use browser_search.",
-                    args.key
-                )
-            })?;
-        let place = device_place(&args)?;
-        let before = all_devices(c);
-        let tracks_before: Vec<TrackId> = c.project().tracks().iter().map(|t| t.id).collect();
-        // A preset changes the values of a device that exists: keep them to
-        // tell the agent what changed.
-        let preset_owner = match (&item, args.replace_device, args.track) {
-            (browser::BrowserItem::Preset { .. }, Some(device), _) => {
-                Some(ParamOwner::Device(DeviceId(device)))
-            }
-            (browser::BrowserItem::Preset { .. }, None, Some(track))
-                if args.scene.is_none() && args.pad.is_none() =>
-            {
-                Some(ParamOwner::Instrument(TrackId(track)))
-            }
-            _ => None,
-        };
-        let values_before = preset_owner.and_then(|owner| params_of(c, owner).ok());
-        c.use_item(&item, place)?;
-        let devices: Vec<Value> = all_devices(c)
-            .into_iter()
-            .filter(|d| !before.contains(d))
-            .map(|(id, channel, name)| json!({ "device": id.0, "channel": channel, "name": name }))
-            .collect();
-        let new_tracks: Vec<u32> = c
-            .project()
-            .tracks()
-            .iter()
-            .map(|t| t.id)
-            .filter(|id| !tracks_before.contains(id))
-            .map(|id| id.0)
-            .collect();
-        let mut answer = json!({ "new_devices": devices, "new_tracks": new_tracks });
-        let browser::BrowserItem::Preset { path, .. } = &item else {
-            return Ok(answer);
-        };
-        match (preset_owner, new_tracks.first()) {
-            // The preset is for another instrument: Sounder put it on a new
-            // track. Compare the new instrument with its start values.
-            (Some(ParamOwner::Instrument(_)), Some(&track)) => {
-                let owner = ParamOwner::Instrument(TrackId(track));
-                if let Ok((infos, new)) = params_of(c, owner) {
-                    let old: Vec<f32> = infos.iter().map(|i| i.default).collect();
-                    answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
-                    answer["note"] = json!(format!(
-                        "Track {} has another instrument. The preset is on the new track {track}.",
-                        args.track.unwrap_or_default()
-                    ));
-                }
-            }
-            (Some(owner), _) if devices.is_empty() => {
-                if let (Some((infos, old)), Ok((_, new))) = (values_before, params_of(c, owner)) {
-                    answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
-                }
-            }
-            _ => {}
+/// Add a browser item.
+fn device_add(
+    files: &mut Files,
+    c: &mut Controller,
+    args: &DeviceAddArgs,
+) -> Result<Value, String> {
+    let item = files
+        .catalog(c)
+        .find(&args.key)
+        .map(|e| e.item.clone())
+        .ok_or_else(|| {
+            format!(
+                "No browser entry has the key `{}`. Use browser_search.",
+                args.key
+            )
+        })?;
+    let place = device_place(args)?;
+    let before = all_devices(c);
+    let tracks_before: Vec<TrackId> = c.project().tracks().iter().map(|t| t.id).collect();
+    // A preset changes the values of a device that exists: keep them to
+    // tell the agent what changed.
+    let preset_owner = match (&item, args.replace_device, args.track) {
+        (browser::BrowserItem::Preset { .. }, Some(device), _) => {
+            Some(ParamOwner::Device(DeviceId(device)))
         }
-        Ok(answer)
+        (browser::BrowserItem::Preset { .. }, None, Some(track))
+            if args.scene.is_none() && args.pad.is_none() =>
+        {
+            Some(ParamOwner::Instrument(TrackId(track)))
+        }
+        _ => None,
+    };
+    let values_before = preset_owner.and_then(|owner| params_of(c, owner).ok());
+    c.use_item(&item, place)?;
+    let devices: Vec<Value> = all_devices(c)
+        .into_iter()
+        .filter(|d| !before.contains(d))
+        .map(|(id, channel, name)| json!({ "device": id.0, "channel": channel, "name": name }))
+        .collect();
+    let new_tracks: Vec<u32> = c
+        .project()
+        .tracks()
+        .iter()
+        .map(|t| t.id)
+        .filter(|id| !tracks_before.contains(id))
+        .map(|id| id.0)
+        .collect();
+    let mut answer = json!({ "new_devices": devices, "new_tracks": new_tracks });
+    let browser::BrowserItem::Preset { path, .. } = &item else {
+        return Ok(answer);
+    };
+    match (preset_owner, new_tracks.first()) {
+        // The preset is for another instrument: Sounder put it on a new
+        // track. Compare the new instrument with its start values.
+        (Some(ParamOwner::Instrument(_)), Some(&track)) => {
+            let owner = ParamOwner::Instrument(TrackId(track));
+            if let Ok((infos, new)) = params_of(c, owner) {
+                let old: Vec<f32> = infos.iter().map(|i| i.default).collect();
+                answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
+                answer["note"] = json!(format!(
+                    "Track {} has another instrument. The preset is on the new track {track}.",
+                    args.track.unwrap_or_default()
+                ));
+            }
+        }
+        (Some(owner), _) if devices.is_empty() => {
+            if let (Some((infos, old)), Ok((_, new))) = (values_before, params_of(c, owner)) {
+                answer["preset"] = preset_answer(c, owner, path, infos, &old, &new);
+            }
+        }
+        _ => {}
     }
+    Ok(answer)
 }
 
 /// Give the place of `device_add`.

@@ -1,12 +1,13 @@
 //! The sections of a song and their numbers.
 
+use crate::mcp::numbers::r1;
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::time::TimeSignature;
 use sounder_dsp::analysis::integrated_loudness;
 use sounder_dsp::loudness::LoudnessMeter;
 use sounder_model::SongModel;
 
-use super::{Kind, r1};
+use super::Kind;
 use crate::mcp::checks::{broad_bands, mono, tilt};
 use crate::mcp::hearing::{self, BarClock};
 use crate::mcp::rhythm;

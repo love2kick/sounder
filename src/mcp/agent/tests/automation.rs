@@ -1,6 +1,7 @@
 //! Automation and modulation.
 
 use super::*;
+use crate::mcp::tools::project_info::project_info;
 use sounder_engine::ChannelTarget;
 
 #[test]

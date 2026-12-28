@@ -74,10 +74,5 @@ impl Kind {
     }
 }
 
-/// Give a value rounded to one decimal place, without a negative zero.
-fn r1(value: f64) -> f64 {
-    (value * 10.0).round() / 10.0 + 0.0
-}
-
 #[cfg(test)]
 mod tests;

@@ -7,6 +7,38 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sounder_dsp::param::ParamInfo;
 
+use crate::mcp::checks;
+use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+
+/// Give the tools of this module.
+pub(super) fn tools() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "preset_info",
+            about: "Give the facts of a preset without a render: the device, the tags, a description of the sound or the effect, and for built-in devices the parameters that differ from the defaults.",
+            answer: "`name`, `device`, `factory`, `description`, `tags`, `changed` (list), `changed_count`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Reads,
+            body: Body::now(|agent, c, args: PresetArgs| {
+                preset_info(&agent.files.preset_path(c, &args.preset)?)
+            }),
+        },
+        Tool {
+            name: "preset_preview",
+            about: "Render one note (or a chord) of an instrument preset in a project of its own and describe the sound in numbers and words: loudness, brightness (spectral centroid), tonal or noisy (flatness), attack, sustain, length of the tail, the pitch that sounds, pitch movement and stereo width. Use it to compare presets before `device_add`. The project does not change.",
+            answer: "`preset`, `device`, `description`, `tags`, `file`, `played`, `silent`, `sound`",
+            transport: Transport::Never,
+            paths: NO_PATHS,
+            effect: Effect::Listens,
+            body: Body::worker(|agent, c, args: PreviewArgs, _| {
+                let path = agent.files.preset_path(c, &args.preset)?;
+                checks::preset_preview(c, path, &args)
+            }),
+        },
+    ]
+}
+
 /// The input of `preset_info`.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

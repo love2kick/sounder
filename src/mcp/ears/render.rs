@@ -6,6 +6,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::TrackId;
+use sounder_io::import::ImportOptions;
 
 use super::files::{MAX_RENDER_FILES, RENDER_FOLDER, folder, next_call, remove_old_files};
 use super::request::{
@@ -15,12 +16,12 @@ use super::stems::{stem_exports, stem_groups, stems_answer};
 use super::{Export, Pictures, Task};
 use crate::controller::{Controller, Stem};
 use crate::mcp::analysis;
-use crate::mcp::hearing::{self, Hearing};
+use crate::mcp::hearing::{self, BarClock, Hearing};
 use crate::mcp::paths::unix_seconds;
 use crate::mcp::tools::render::{
     AnalyzeArgs, DEFAULT_VIEWS, RenderArgs, RenderContent, StemsArg, StemsMode, View,
 };
-use crate::project_io::{ExportContent, ExportProgress, range_ticks};
+use crate::project_io::{ExportContent, ExportProgress, ExportSummary, range_ticks};
 
 /// Give the pictures of the input `images` and `views`: the views if given,
 /// else the default views with `images`.
@@ -97,67 +98,106 @@ pub fn render(
     } else {
         (Vec::new(), Vec::new())
     };
-    let options = c.import_options(rate_of(c));
-    let clock = clock_at(c, range_ticks(c.project(), c.settings(), range).0);
-    let (width, height) = size_of(args.image_width, args.image_height);
-    let panel_height = panel_height(args.image_height, stems.len());
-    let detail = args.detail;
+    let report = RenderReport {
+        options: c.import_options(rate_of(c)),
+        clock: clock_at(c, range_ticks(c.project(), c.settings(), range).0),
+        tempo: settings.tempo,
+        what,
+        range_name,
+        detail: args.detail,
+        views,
+        size: size_of(args.image_width, args.image_height),
+        panel_height: panel_height(args.image_height, stems.len()),
+    };
     Ok(Box::new(move || {
         let summary = main()?;
-        let files: Vec<Value> = summary
-            .files
-            .iter()
-            .map(|file| match analysis::analyze_file(file, &options) {
-                Ok(mut a) => {
-                    a.fit_tempo(settings.tempo);
-                    json!({ "file": file, "analysis": a })
-                }
-                Err(e) => json!({ "file": file, "error": e }),
-            })
-            .collect();
-        let line = match files.first().map(|f| &f["analysis"]) {
-            Some(a) if a.is_object() => format!(
-                "The render of the {what} ({range_name}, {} s): {} LUFS, peak {} dBFS, RMS {} dBFS.",
-                summary.seconds, a["loudness_lufs"], a["peak_dbfs"], a["rms_dbfs"]
-            ),
-            _ => format!(
-                "The render of the {what} ({range_name}) has {} files.",
-                files.len()
-            ),
-        };
-        let mut value = json!({ "summary": line, "seconds": summary.seconds, "files": files });
-        let mut pictures = Pictures::new();
-        let mut mix = None;
-        if (detail || !views.is_empty())
-            && let Some(file) = summary.files.first()
-        {
-            let buffer = analysis::read_file(file, &options)?;
-            let hearing = hearing::listen(&buffer, clock);
-            if detail {
-                value["detail"] = json!(hearing.detail);
-            }
-            let size = (width, height);
-            pictures.extend(pictures_of(
-                &hearing,
-                &buffer,
-                &views,
-                size,
-                &what,
-                &range_name,
-            )?);
-            mix = Some(hearing);
-        }
+        let mut value = report.answer(&summary);
+        let (hearing, mut pictures) = report.listen(&summary, &mut value)?;
         if !stems.is_empty() {
-            let strip_axis = mix.as_ref().filter(|_| panel).map(|mix| (width, mix));
-            let strips = stems_answer(stems, &stem_groups, &options, strip_axis, &mut value)?;
-            if let Some(mix) = mix.as_ref().filter(|_| panel) {
-                let title = format!("Stem panel - {range_name}");
-                let picture = mix.stem_panel(&strips, width, panel_height, &title);
+            let mix = hearing.as_ref().filter(|_| panel);
+            let strip_axis = mix.map(|mix| (report.size.0, mix));
+            let options = &report.options;
+            let strips = stems_answer(stems, &stem_groups, options, strip_axis, &mut value)?;
+            if let Some(mix) = mix {
+                let title = format!("Stem panel - {}", report.range_name);
+                let picture = mix.stem_panel(&strips, report.size.0, report.panel_height, &title);
                 pictures.push(("stem_panel".to_owned(), picture.png()?));
             }
         }
         Ok((value, pictures))
     }))
+}
+
+/// What the answer of `render` tells about the file of the render.
+struct RenderReport {
+    options: ImportOptions,
+    clock: BarClock,
+    /// The tempo of the project in BPM.
+    tempo: f64,
+    /// The mix or the track, for people.
+    what: String,
+    range_name: String,
+    /// Tells if the answer has the numbers over time.
+    detail: bool,
+    views: Vec<View>,
+    /// The width and the height of a picture.
+    size: (usize, usize),
+    panel_height: usize,
+}
+
+impl RenderReport {
+    /// Give the analysis of each file and the summary.
+    fn answer(&self, summary: &ExportSummary) -> Value {
+        let files: Vec<Value> = summary
+            .files
+            .iter()
+            .map(|file| match analysis::analyze_file(file, &self.options) {
+                Ok(mut a) => {
+                    a.fit_tempo(self.tempo);
+                    json!({ "file": file, "analysis": a })
+                }
+                Err(e) => json!({ "file": file, "error": e }),
+            })
+            .collect();
+        let (what, range) = (&self.what, &self.range_name);
+        let line = match files.first().map(|f| &f["analysis"]) {
+            Some(a) if a.is_object() => format!(
+                "The render of the {what} ({range}, {} s): {} LUFS, peak {} dBFS, RMS {} dBFS.",
+                summary.seconds, a["loudness_lufs"], a["peak_dbfs"], a["rms_dbfs"]
+            ),
+            _ => format!(
+                "The render of the {what} ({range}) has {} files.",
+                files.len()
+            ),
+        };
+        json!({ "summary": line, "seconds": summary.seconds, "files": files })
+    }
+
+    /// Listen to the first file if the input asks for numbers over time or pictures.
+    fn listen(
+        &self,
+        summary: &ExportSummary,
+        value: &mut Value,
+    ) -> Result<(Option<Hearing>, Pictures), String> {
+        let wanted = self.detail || !self.views.is_empty();
+        let Some(file) = summary.files.first().filter(|_| wanted) else {
+            return Ok((None, Pictures::new()));
+        };
+        let buffer = analysis::read_file(file, &self.options)?;
+        let hearing = hearing::listen(&buffer, self.clock.clone());
+        if self.detail {
+            value["detail"] = json!(hearing.detail);
+        }
+        let pictures = pictures_of(
+            &hearing,
+            &buffer,
+            &self.views,
+            self.size,
+            &self.what,
+            &self.range_name,
+        )?;
+        Ok((Some(hearing), pictures))
+    }
 }
 
 /// Give the pictures of `views` of a hearing and its `buffer`, without the
