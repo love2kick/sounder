@@ -1,6 +1,8 @@
 //! The answers and the log of the calls.
 
 use super::*;
+use crate::mcp::agent::log::LOG_LINES;
+use crate::mcp::tools;
 
 #[test]
 fn log_keeps_the_undo_depth_and_pause_blocks_calls() {

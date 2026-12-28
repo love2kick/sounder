@@ -206,8 +206,8 @@ fn check_factory_synth_presets() {
         let preset = presets::read(&file).unwrap();
         let tags = presets::all_tags(&file, preset.tags.clone());
         let category = presets::category(&tags).unwrap_or("-");
-        let note = checks::preview_note(&preset.name, &tags, false);
-        let (notes, length) = checks::preview_notes(note, false, CHECK_BEATS);
+        let note = checks::preview::preview_note(&preset.name, &tags, false);
+        let (notes, length) = checks::preview::preview_notes(note, false, CHECK_BEATS);
         let sound =
             c.preset_project(&file, notes, length)
                 .ok()
@@ -226,7 +226,11 @@ fn check_factory_synth_presets() {
                     let summary =
                         c.export_task_of(project, settings, request, Arc::default())().ok()?;
                     let buffer = analysis::read_file(summary.files.first()?, &options).ok()?;
-                    checks::describe(&buffer, note, CHECK_BEATS * 60.0 / PREVIEW_TEMPO)
+                    checks::describe_sound::describe(
+                        &buffer,
+                        note,
+                        CHECK_BEATS * 60.0 / PREVIEW_TEMPO,
+                    )
                 });
         let (line, problem) = match &sound {
             None => (
@@ -290,8 +294,8 @@ fn write_preset_descriptions() {
         let key = presets::description_key(&file).unwrap();
         let preset = presets::read(&file).unwrap();
         let device = device_name(&preset.plugin_id);
-        let note = checks::preview_note(&preset.name, &preset.tags, false);
-        let (notes, length) = checks::preview_notes(note, false, 1.0);
+        let note = checks::preview::preview_note(&preset.name, &preset.tags, false);
+        let (notes, length) = checks::preview::preview_notes(note, false, 1.0);
         let sound =
             c.preset_project(&file, notes, length)
                 .ok()
@@ -299,7 +303,7 @@ fn write_preset_descriptions() {
                     if facts.silent.is_some() {
                         return None;
                     }
-                    let note = checks::preview_note(&facts.name, &facts.tags, facts.drums);
+                    let note = checks::preview::preview_note(&facts.name, &facts.tags, facts.drums);
                     let request = ExportRequest {
                         path: out.join(format!("{i}.wav")),
                         file_type: FileType::Wav,
@@ -314,7 +318,7 @@ fn write_preset_descriptions() {
                     let summary =
                         c.export_task_of(project, settings, request, Arc::default())().ok()?;
                     let buffer = analysis::read_file(summary.files.first()?, &options).ok()?;
-                    checks::describe(&buffer, note, 60.0 / PREVIEW_TEMPO)
+                    checks::describe_sound::describe(&buffer, note, 60.0 / PREVIEW_TEMPO)
                 });
         let patch = preset
             .state

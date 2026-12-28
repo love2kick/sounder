@@ -1,6 +1,12 @@
 //! Devices, presets and parameters.
 
 use super::*;
+use crate::browser::Category;
+use crate::controller::Place;
+use crate::mcp::args::param_index;
+use crate::mcp::tools::browser::in_category;
+use crate::mcp::tools::devices::{DeviceAddArgs, device_place};
+use sounder_engine::{ChannelTarget, ReturnId};
 
 #[test]
 fn a_preset_on_an_instrument_names_the_device_and_the_changes() {

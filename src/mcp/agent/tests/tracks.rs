@@ -1,6 +1,7 @@
 //! Tracks, groups, drum pads and the lists of the project.
 
 use super::*;
+use std::path::Path;
 
 #[test]
 fn project_info_names_a_group_track_a_group() {

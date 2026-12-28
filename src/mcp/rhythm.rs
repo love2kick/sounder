@@ -23,7 +23,7 @@ use super::checks::{level_at, mono};
 use super::ears::{Pictures, Task, cache_folder, cached_export, clock_at, range_of, rate_of};
 use super::hearing::BarClock;
 use super::music::is_drum_track;
-use super::tools::RhythmArgs;
+use super::tools::checks::RhythmArgs;
 use crate::audio_edit::merge_midi;
 use crate::controller::{Controller, Stem};
 use crate::project_io::{ExportContent, range_ticks};
@@ -586,7 +586,7 @@ fn drum_parts(c: &Controller, tracks: Option<&[u32]>) -> Result<Vec<TrackId>, St
 /// Gives a message for an incorrect input or a render that is too long.
 pub fn rhythm_check(c: &mut Controller, args: RhythmArgs) -> Result<Task, String> {
     let (range, range_name) = range_of(args.range.as_deref())?;
-    super::agent::check_render_length(c, range, ExportContent::Mix, 0.0)?;
+    crate::mcp::ears::request::check_render_length(c, range, ExportContent::Mix, 0.0)?;
     let parts = drum_parts(c, args.tracks.as_deref())?;
     let ducked = ducked_tracks(c);
     let (start, end) = range_ticks(c.project(), c.settings(), range);
@@ -640,7 +640,7 @@ pub fn rhythm_check(c: &mut Controller, args: RhythmArgs) -> Result<Task, String
     let options = c.import_options(rate_of(c));
     Ok(Box::new(move || {
         let mut buffers = Vec::new();
-        for (name, summary) in super::ears::run_exports(exports) {
+        for (name, summary) in crate::mcp::ears::run_exports(exports) {
             let summary = summary?;
             let file = summary.files.first().ok_or("The render gave no file.")?;
             buffers.push((name, analysis::read_file(file, &options)?));

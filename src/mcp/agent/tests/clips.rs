@@ -1,6 +1,10 @@
 //! Clips, notes, scenes and warp.
 
 use super::*;
+use crate::controller::ClipRef;
+use crate::mcp::tools::clips::{NoteArgs, note};
+use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_model::{ClipId, SlotClip};
 
 #[test]
 fn a_launch_tells_the_source_and_an_empty_scene_does_not_start() {

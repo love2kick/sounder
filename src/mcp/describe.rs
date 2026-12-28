@@ -13,7 +13,7 @@ use std::path::Path;
 
 use sounder_dsp::param::ParamInfo;
 
-use super::checks::Descriptors;
+use super::checks::describe_sound::Descriptors;
 use crate::presets::Described;
 
 /// The most changed parameters in an effect description.

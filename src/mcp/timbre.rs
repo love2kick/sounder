@@ -26,7 +26,7 @@ use super::ears::{
 };
 use super::hearing::{self, BarClock};
 use super::synth::{self, MoveBase};
-use super::tools::TimbreArgs;
+use super::tools::references::TimbreArgs;
 use crate::controller::{Controller, Stem};
 use crate::project_io::{ExportContent, range_ticks};
 
@@ -756,7 +756,7 @@ pub fn timbre_compare(
         match (args.track, preset) {
             (Some(track), None) => {
                 let (range, _) = range_of(args.range.as_deref())?;
-                super::agent::check_render_length(c, range, ExportContent::Mix, 0.0)?;
+                crate::mcp::ears::request::check_render_length(c, range, ExportContent::Mix, 0.0)?;
                 let id = TrackId(track);
                 let name = c
                     .project()

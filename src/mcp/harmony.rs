@@ -17,7 +17,7 @@ use super::analysis;
 use super::checks::{level_at, mono};
 use super::ears::{Pictures, Task, cache_folder, cached_export, clock_at, range_of, rate_of};
 use super::music::{self, Bar, Chord, Part};
-use super::tools::MusicCheckArgs;
+use super::tools::checks::MusicCheckArgs;
 use crate::controller::{Controller, Stem};
 use crate::project_io::ExportContent;
 
@@ -556,7 +556,7 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
         return Ok(Box::new(move || Ok((value, Pictures::new()))));
     }
     let (range, _) = range_of(args.range.as_deref())?;
-    super::agent::check_render_length(c, range, ExportContent::Mix, 0.0)?;
+    crate::mcp::ears::request::check_render_length(c, range, ExportContent::Mix, 0.0)?;
     let r = music::range_of(c, args.range.as_deref())?;
     // The note check runs again without the parts that have no clear pitch.
     let all_parts = r.parts.clone();
@@ -593,7 +593,10 @@ pub fn music_check(c: &mut Controller, args: MusicCheckArgs) -> Result<Task, Str
     Ok(Box::new(move || {
         let mut value = value;
         let mut sounds = Vec::new();
-        for (part, (_, summary)) in parts.into_iter().zip(super::ears::run_exports(exports)) {
+        for (part, (_, summary)) in parts
+            .into_iter()
+            .zip(crate::mcp::ears::run_exports(exports))
+        {
             let summary = summary?;
             let file = summary.files.first().ok_or("The render gave no file.")?;
             let buffer = analysis::read_file(file, &options)?;

@@ -1,6 +1,9 @@
 //! The limits of the numbers and the paths, and the rights of the person.
 
 use super::*;
+use crate::console::Access;
+use crate::mcp::paths::agent_dir;
+use crate::mcp::tools;
 
 #[test]
 fn console_paths_are_the_checked_paths() {
@@ -46,6 +49,59 @@ fn console_paths_outside_the_folders_are_refused() {
         let answer = agent.console_command(&c, &line);
         let error = answer.expect_err(&line);
         assert!(error.contains("does not let agents use"), "{line}: {error}");
+    }
+}
+
+/// Each argument of a tool with a file or a folder: the path goes through the check.
+#[test]
+fn tool_paths_outside_the_folders_are_refused() {
+    const PATH: &str = "/outside/a.file";
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
+    let track = c.project().tracks()[0].id.0;
+    let zones = json!({ "zones": [{ "zone": 1, "file": PATH }] });
+    for (tool, args) in [
+        ("project_open", json!({ "path": PATH })),
+        ("project_save", json!({ "path": PATH })),
+        ("candidates", json!({ "action": "add", "paths": [PATH] })),
+        ("candidates", json!({ "action": "remove", "paths": [PATH] })),
+        (
+            "candidates",
+            json!({ "action": "add", "keys": [format!("sample:{PATH}")] }),
+        ),
+        (
+            "synth_patch_write",
+            json!({ "track": track, "patch": zones }),
+        ),
+        (
+            "wavetable_make",
+            json!({ "track": track, "osc": 1, "path": PATH }),
+        ),
+        ("analyze_file", json!({ "path": PATH })),
+        (
+            "render_variants",
+            json!({ "change": "volume", "track": track, "values": [0, 1], "reference": PATH }),
+        ),
+        (
+            "render_variants",
+            json!({ "change": "patch", "track": track, "values": [{}, zones] }),
+        ),
+        ("reference_compare", json!({ "path": PATH })),
+        ("timbre_compare", json!({ "path": PATH, "track": track })),
+        (
+            "profile_build",
+            json!({ "name": "a", "paths": [PATH, PATH, PATH] }),
+        ),
+        ("profile_build", json!({ "name": "a", "folder": PATH })),
+        ("console", json!({ "line": format!("load {PATH}") })),
+        ("console", json!({ "line": format!("export {PATH}") })),
+    ] {
+        let answer = call(&mut agent, &mut c, tool, args.clone());
+        assert!(
+            matches!(&answer, Answer::Error(e) if e.contains("does not let agents use")),
+            "{tool} {args}: {answer:?}"
+        );
     }
 }
 

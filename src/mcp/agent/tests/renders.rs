@@ -1,6 +1,12 @@
 //! Renders, stems, variants and exports.
 
 use super::*;
+use crate::console::{self, ConsoleCommand, ProjectCommand};
+use crate::mcp::ears::files::{AGENT_FOLDER, FRESH, RENDER_FOLDER, remove_old_files};
+use crate::mcp::paths::agent_dir;
+use sounder_engine::{ChannelParam, ChannelTarget};
+use std::path::Path;
+use std::time::SystemTime;
 
 /// D104: a console `export` answers when the file is done.
 #[test]

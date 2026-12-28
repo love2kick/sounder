@@ -22,19 +22,18 @@ use sounder_engine::{ChannelTarget, DeviceId, EngineSettings, TrackId};
 use sounder_model::{AutomationPoint, AutomationTarget, Envelope, InstrumentKind, Project};
 use sounder_plugin::Owner;
 
-use super::agent::{
-    ParamOwner, RENDER_FOLDER, check_render_length, param_index, param_owner, param_value,
-    params_of, remove_old_files,
-};
 use super::analysis::{self, Analysis};
+use super::args::{ParamOwner, param_index, param_owner, param_value, params_of};
 use super::audit::{self, Heard, band_power, heard, spread};
+use super::ears::files::{RENDER_FOLDER, remove_old_files};
+use super::ears::request::check_render_length;
 use super::ears::{
     Export, NO_DIFFERENCE, Pictures, Task, cache_folder, clock_at, diff_answer, folder, next_call,
     range_of, rate_of, render_cached, request, run_exports, size_of, tail_of,
 };
 use super::hearing::{self, Hearing};
 use super::pictures::Canvas;
-use super::tools::{VariantChange, VariantsArgs};
+use super::tools::render::{VariantChange, VariantsArgs};
 use super::{synth, timbre};
 use crate::controller::synth_edit::SynthOwner;
 use crate::controller::{

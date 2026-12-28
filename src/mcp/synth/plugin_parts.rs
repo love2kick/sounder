@@ -9,7 +9,7 @@ use sounder_modkit::performer::{DEFAULT_VELOCITY, MAX_NOTE, MAX_STEPS};
 use sounder_modkit::{LaneDef, LaneMode, LaneSettings, ModPatch, Step};
 use sounder_mono::index as mono;
 
-use super::Errors;
+use super::plan::Errors;
 
 /// Give the `sequencer` part of a Mono: the switches and the steps of the
 /// first note lane (`lane` is its number, `null` without a note lane).

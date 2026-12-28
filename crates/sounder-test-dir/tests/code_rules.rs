@@ -40,13 +40,6 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("src/controller/mod.rs", 1782, TO_SPLIT),
     ("src/controller/project.rs", 1066, TO_SPLIT),
     ("src/controller/timeline.rs", 1408, TO_SPLIT),
-    ("src/mcp/agent.rs", 2734, TO_SPLIT),
-    ("src/mcp/checks.rs", 1281, TO_SPLIT),
-    ("src/mcp/ears.rs", 942, TO_SPLIT),
-    ("src/mcp/hearing.rs", 1305, TO_SPLIT),
-    ("src/mcp/profile.rs", 1172, TO_SPLIT),
-    ("src/mcp/synth.rs", 1788, TO_SPLIT),
-    ("src/mcp/tools.rs", 1404, TO_SPLIT),
     ("src/project_io.rs", 1474, TO_SPLIT),
 ];
 

@@ -1,4 +1,10 @@
+use super::compare::{Row, compare};
+use super::measure::{Measured, classify, measure, reference_clock, runs};
+use super::picture::{PANEL_HEIGHT, picture};
+use super::store::{Profile, build, check_name};
 use super::*;
+use crate::mcp::hearing::BarClock;
+use sounder_core::buffer::AudioBuffer;
 
 const RATE: u32 = 48_000;
 

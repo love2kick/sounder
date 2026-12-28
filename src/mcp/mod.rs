@@ -18,6 +18,7 @@
 
 pub mod agent;
 pub mod analysis;
+mod args;
 pub mod audit;
 pub mod checks;
 pub mod companion;

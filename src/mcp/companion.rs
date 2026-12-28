@@ -819,7 +819,7 @@ fn no_task() -> Answer {
 /// Give the context of a task at the ask: the target (the project), the scope
 /// and the tracks of the scope as `project_info` gives them.
 fn context_of(c: &Controller, scope: &Scope) -> Value {
-    let info = super::agent::project_info_json(c);
+    let info = crate::mcp::tools::project_info::project_info_json(c);
     let tracks: Vec<Value> = info["tracks"]
         .as_array()
         .map(|all| {
@@ -845,7 +845,7 @@ fn context_of(c: &Controller, scope: &Scope) -> Value {
 
 /// The values that can change at any time: tempo, key, loudness.
 fn live_context(c: &Controller) -> Value {
-    let info = super::agent::project_info_json(c);
+    let info = crate::mcp::tools::project_info::project_info_json(c);
     let loudness = c.meters().master_loudness.map(|l| {
         json!({
             "integrated_lufs": l.integrated,
@@ -891,7 +891,7 @@ fn task_json(task: &Task, full: bool) -> Value {
 
 /// Give the pictures of a `task_done` call that are in the agent folder.
 fn pictures_of(c: &Controller, names: &[String]) -> Vec<PathBuf> {
-    let folder = super::ears::agent_folder(c);
+    let folder = crate::mcp::ears::agent_folder(c);
     names
         .iter()
         .map(|name| {
@@ -910,7 +910,7 @@ fn pictures_of(c: &Controller, names: &[String]) -> Vec<PathBuf> {
 
 /// Add a finished or stopped task to the agent history of the project.
 fn save_history(c: &Controller, task: &Task) {
-    let folder = super::ears::agent_folder(c);
+    let folder = crate::mcp::ears::agent_folder(c);
     let line = json!({
         "task": task.id,
         "text": task.text,
@@ -919,7 +919,7 @@ fn save_history(c: &Controller, task: &Task) {
         "state": task.state,
         "progress": task.progress,
         "report": task.report,
-        "unix_seconds": super::agent::unix_seconds(),
+        "unix_seconds": crate::mcp::paths::unix_seconds(),
     });
     let result = std::fs::create_dir_all(&folder).and_then(|()| {
         use std::io::Write as _;
@@ -936,7 +936,7 @@ fn save_history(c: &Controller, task: &Task) {
 
 /// Read the agent history of the project: the finished tasks, the newest last.
 pub fn read_history(c: &Controller) -> Vec<Value> {
-    std::fs::read_to_string(super::ears::agent_folder(c).join(HISTORY_FILE))
+    std::fs::read_to_string(crate::mcp::ears::agent_folder(c).join(HISTORY_FILE))
         .map(|text| {
             text.lines()
                 .filter_map(|line| serde_json::from_str(line).ok())

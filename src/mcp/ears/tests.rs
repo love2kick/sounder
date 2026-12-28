@@ -1,6 +1,10 @@
 use std::time::{Duration, SystemTime};
 
+use super::cache::trim_cache;
 use super::*;
+use crate::mcp::Answer;
+use serde_json::json;
+use std::path::PathBuf;
 
 #[test]
 fn two_answers_in_one_second_keep_both_pictures() {

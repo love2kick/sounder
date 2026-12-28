@@ -26,7 +26,7 @@ use super::ears::{
     Pictures, Task, cache_folder, cached_export, clock_at, range_of, rate_of, size_of,
 };
 use super::hearing::{Activity, BarClock, Row, Span, TrackBars, bar_picture};
-use super::tools::RepetitionArgs;
+use super::tools::checks::RepetitionArgs;
 use crate::audio_edit::merge_midi;
 use crate::controller::Controller;
 use crate::project_io::{ExportContent, range_ticks};
@@ -449,7 +449,7 @@ fn repeat_text(r: &Repeat, numbers: &[u64]) -> String {
 /// Gives a message for an incorrect input or a render that is too long.
 pub fn repetition_check(c: &mut Controller, args: RepetitionArgs) -> Result<Task, String> {
     let (range, range_name) = range_of(args.range.as_deref())?;
-    super::agent::check_render_length(c, range, ExportContent::Mix, 0.0)?;
+    crate::mcp::ears::request::check_render_length(c, range, ExportContent::Mix, 0.0)?;
     let (start, end) = range_ticks(c.project(), c.settings(), range);
     if end <= start {
         return Err("The range is empty: the arrangement has no clips.".into());

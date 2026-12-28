@@ -11,6 +11,14 @@
 //! that exists must be inside an allowed folder.
 
 use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Give the seconds since 1970 for file names.
+pub(super) fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
 
 /// The folder in the data folder for the projects and renders of agents.
 pub const AGENT_FOLDER: &str = "agent";

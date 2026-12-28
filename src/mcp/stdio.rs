@@ -60,7 +60,7 @@ pub fn run(mut controller: Controller, roots: Roots) -> anyhow::Result<()> {
         thread::sleep(TICK);
     }
     controller.shutdown();
-    super::ears::clear_cache();
+    crate::mcp::ears::clear_cache();
     match server_thread.join() {
         Ok(result) => result.map_err(anyhow::Error::msg),
         Err(_) => anyhow::bail!("The MCP thread stopped with a panic."),

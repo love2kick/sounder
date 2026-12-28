@@ -1,6 +1,7 @@
 //! Automation and modulation.
 
 use super::*;
+use sounder_engine::ChannelTarget;
 
 #[test]
 fn an_agent_adds_and_reads_mod_kit_routes_with_the_console() {

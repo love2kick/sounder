@@ -1,4 +1,11 @@
+use super::describe_sound::describe;
+use super::heard::{compare_notes, detector_slip};
+use super::masking::StemBands;
+use super::reference::audio_key;
 use super::*;
+use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_dsp::param::note_frequency;
+use sounder_model::Note;
 
 const RATE: u32 = 48_000;
 

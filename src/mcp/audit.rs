@@ -20,7 +20,7 @@ use sounder_engine::TrackId;
 use super::analysis;
 use super::checks::{MASK_BANDS, mono, part_exports};
 use super::ears::{Pictures, Task, range_of, rate_of, run_exports};
-use super::tools::MixAuditArgs;
+use super::tools::checks::MixAuditArgs;
 use crate::controller::Controller;
 use crate::project_io::ExportContent;
 
@@ -364,7 +364,7 @@ fn text_of(audit: &Audit, audits: &[Audit]) -> String {
 /// Gives a message for an incorrect input or a render that is too long.
 pub fn mix_audit(c: &mut Controller, args: MixAuditArgs) -> Result<Task, String> {
     let (range, range_name) = range_of(args.range.as_deref())?;
-    super::agent::check_render_length(c, range, ExportContent::Mix, 0.0)?;
+    crate::mcp::ears::request::check_render_length(c, range, ExportContent::Mix, 0.0)?;
     let focus = match args.track {
         Some(n) => {
             let track = c
