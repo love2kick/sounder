@@ -1,6 +1,6 @@
 use sounder_engine::TrackId;
 
-use super::layout::{EFFECT_LINES, GROUP_GAP, fit_width};
+use super::layout::{EFFECT_LINES, GAP, GROUP_GAP, MIN_FADER, fit_width, track_row};
 use super::*;
 use crate::settings::MIN_STRIP_WIDTH;
 

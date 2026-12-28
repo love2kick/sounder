@@ -1,8 +1,8 @@
 //! One cell of the step grid: its picture, its clicks and its menu.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, Id, Key, PointerButton, Rect, Sense, Slider, Stroke,
-    StrokeKind, Ui, Vec2,
+    self, Align2, Color32, CornerRadius, Id, Key, PointerButton, Rect, Response, Sense, Slider,
+    Stroke, StrokeKind, Ui, Vec2,
 };
 use sounder_core::midi::OffsetKind;
 use sounder_model::{MAX_NUDGE, Step};
@@ -51,37 +51,153 @@ pub(super) fn step_cell(
     step: Option<Step>,
     actions: &mut Vec<Action>,
 ) -> Option<u8> {
-    let pattern = view.pattern;
-    let (settings, length) = (&pattern.settings, pattern.length);
-    let (pitch, silent) = (pattern.pitches[pad], view.silent[pad]);
-    let notes = pattern.midi.notes();
-    let (rect, response) =
-        ui.allocate_exact_size(Vec2::new(view.width, ROW_HEIGHT), Sense::click_and_drag());
+    let size = Vec2::new(view.width, ROW_HEIGHT);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let place = CellPlace { view, pad, index };
+    let cell = StepCell {
+        place,
+        step,
+        response: &response,
+    };
+    let start = ui.data(|d| d.get_temp::<(u8, f32)>(place.drag_id()));
+    let dragged = cell.dragged_velocity(ui, start);
     let copy = index >= row;
     let playing = view.playing.is_some_and(|step| step % row.max(1) == index);
-    // Alt+drag: the new velocity of the step while the drag runs.
-    let drag_id = Id::unique(("drum-step-drag", pattern.track.0, pitch, index));
-    let start = ui.data(|d| d.get_temp::<(u8, f32)>(drag_id));
-    let dragged_velocity = start.and_then(|(start, y)| {
-        let pointer = ui.input(|i| i.pointer.interact_pos())?;
-        Some(
-            (f32::from(start) - (pointer.y - y))
-                .round()
-                .clamp(1.0, 127.0) as u8,
-        )
-    });
-    let beat = index.is_multiple_of(4);
-    let palette = Palette::of_ui(ui);
-    let background = match (playing, beat) {
-        (true, _) => palette.step[2],
-        (false, true) => palette.step[0],
-        (false, false) => palette.step[1],
-    };
-    let painter = ui.painter();
-    let inner = rect.shrink(1.5);
-    painter.rect_filled(inner, CornerRadius::same(2), background);
+    cell.paint(ui, rect, (playing, copy), dragged);
+    if copy {
+        // A copy of an earlier step of a shorter row: it changes with that step.
+        return None;
+    }
+    let clicked = cell.click(ui, actions);
+    let set = cell.start_paint(ui).or(clicked);
     if let Some(step) = step {
-        let velocity = dragged_velocity.unwrap_or(step.velocity);
+        cell.drag_velocity(ui, step, start.is_some(), dragged, actions);
+        response
+            .hint_with(|| hover_text(&step))
+            .context_menu(|ui| place.menu(ui, step, actions));
+    }
+    set
+}
+
+/// The place of one step in the grid.
+#[derive(Clone, Copy)]
+struct CellPlace<'a> {
+    view: &'a CellView<'a>,
+    pad: usize,
+    /// The number of the step in the pattern, from 0.
+    index: usize,
+}
+
+impl CellPlace<'_> {
+    /// The MIDI note of the row.
+    fn pitch(self) -> u8 {
+        self.view.pattern.pitches[self.pad]
+    }
+
+    /// The place of the Alt+drag of the velocity in the egui memory: the first
+    /// velocity and the height of the press.
+    fn drag_id(self) -> Id {
+        let track = self.view.pattern.track.0;
+        Id::unique(("drum-step-drag", track, self.pitch(), self.index))
+    }
+
+    /// Make the action that writes `new` in this cell.
+    fn write(self, new: Option<Step>, label: &'static str) -> Action {
+        let pattern = self.view.pattern;
+        let notes = pattern.settings.write(
+            pattern.midi.notes(),
+            self.pitch(),
+            self.index,
+            new,
+            pattern.length,
+        );
+        pattern.set(notes, label)
+    }
+
+    /// Show the settings of `step`: the velocity, the nudge, the chance and the ratchet.
+    fn menu(self, ui: &mut Ui, step: Step, actions: &mut Vec<Action>) {
+        let mut changed = step;
+        let velocity = Slider::new(&mut changed.velocity, 1..=127).text("Velocity");
+        cell::slider_box(ui, velocity, 3);
+        let nudge = Slider::new(&mut changed.nudge, 0.0..=MAX_NUDGE)
+            .text("Nudge")
+            .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
+        cell::slider_box(ui, nudge, 4);
+        ui.horizontal(|ui| {
+            ui.label("Chance");
+            for chance in [25, 50, 75, 100] {
+                if ui
+                    .selectable_label(step.chance == chance, format!("{chance} %"))
+                    .clicked()
+                {
+                    changed.chance = chance;
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label("Ratchet");
+            for ratchet in 1..=sounder_model::MAX_RATCHET {
+                if ui
+                    .selectable_label(step.ratchet == ratchet, ratchet.to_string())
+                    .clicked()
+                {
+                    changed.ratchet = ratchet;
+                }
+            }
+        });
+        if changed != step {
+            actions.push(self.write(Some(changed), "Step settings"));
+        }
+    }
+}
+
+/// One cell of the grid in one frame.
+struct StepCell<'a> {
+    place: CellPlace<'a>,
+    /// The step, or `None` for an empty cell.
+    step: Option<Step>,
+    response: &'a Response,
+}
+
+impl StepCell<'_> {
+    /// Give the new velocity of the step while an Alt+drag from `start` runs.
+    fn dragged_velocity(&self, ui: &Ui, start: Option<(u8, f32)>) -> Option<u8> {
+        let (start, y) = start?;
+        let pointer = ui.input(|i| i.pointer.interact_pos())?;
+        let velocity = f32::from(start) - (pointer.y - y);
+        Some(velocity.round().clamp(1.0, 127.0) as u8)
+    }
+
+    /// Paint the cell. `playing` tells that the step plays now, `copy` that it repeats an
+    /// earlier step of a shorter row. `dragged` is the velocity of a drag.
+    fn paint(&self, ui: &Ui, rect: Rect, (playing, copy): (bool, bool), dragged: Option<u8>) {
+        let palette = Palette::of_ui(ui);
+        let background = match (playing, self.place.index.is_multiple_of(4)) {
+            (true, _) => palette.step[2],
+            (false, true) => palette.step[0],
+            (false, false) => palette.step[1],
+        };
+        let painter = ui.painter();
+        let inner = rect.shrink(1.5);
+        painter.rect_filled(inner, CornerRadius::same(2), background);
+        if let Some(step) = &self.step {
+            self.paint_step(ui, inner, step, copy, dragged);
+        }
+        if playing {
+            painter.rect_stroke(
+                rect.shrink(0.5),
+                2.0,
+                Stroke::new(1.5, palette.play),
+                StrokeKind::Inside,
+            );
+        }
+    }
+
+    /// Paint a step that is set: its velocity as the opacity, the accent, the marks.
+    fn paint_step(&self, ui: &Ui, inner: Rect, step: &Step, copy: bool, dragged: Option<u8>) {
+        let (painter, palette) = (ui.painter(), Palette::of_ui(ui));
+        let silent = self.place.view.silent[self.place.pad];
+        let velocity = dragged.unwrap_or(step.velocity);
         let alpha = (80.0 + 175.0 * f32::from(velocity) / 127.0) as u8;
         let alpha = if copy { alpha / 3 } else { alpha };
         painter.rect_filled(inner, CornerRadius::same(2), step_color(alpha, silent));
@@ -94,13 +210,7 @@ pub(super) fn step_cell(
         if velocity >= 120 {
             painter.rect_stroke(inner, 2.0, palette.stroke(1.5, accent), StrokeKind::Inside);
         }
-        let marks = match (step.ratchet > 1, step.chance < sounder_model::FULL_CHANCE) {
-            (true, true) => format!("{}×?", step.ratchet),
-            (true, false) => format!("{}×", step.ratchet),
-            (false, true) => "?".to_owned(),
-            (false, false) => String::new(),
-        };
-        let marks = dragged_velocity.map_or(marks, |v| v.to_string());
+        let marks = dragged.map_or_else(|| marks(step), |v| v.to_string());
         if !marks.is_empty() {
             painter.text(
                 inner.center(),
@@ -110,134 +220,113 @@ pub(super) fn step_cell(
                 ink,
             );
         }
-        offset_marks(painter, inner, &step, ink);
+        offset_marks(painter, inner, step, ink);
     }
-    if playing {
-        painter.rect_stroke(
-            rect.shrink(0.5),
-            2.0,
-            Stroke::new(1.5, palette.play),
-            StrokeKind::Inside,
-        );
-    }
-    if copy {
-        // A copy of an earlier step of a shorter row: it changes with that step.
-        return None;
-    }
-    let write = |new: Option<Step>, label: &'static str| {
-        let notes = settings.write(notes, pitch, index, new, length);
-        pattern.set(notes, label)
-    };
-    let mut set = None;
-    // egui also calls a short drag that leaves its cell a click.
-    if response.clicked() && view.paint.is_none() {
-        let shift = ui.input(|i| i.modifiers.shift);
-        if step.is_none() {
-            set = Some(view.velocity);
+
+    /// Set or clear the step after a click, or change its accent with Shift. Give the
+    /// velocity of a new step.
+    fn click(&self, ui: &Ui, actions: &mut Vec<Action>) -> Option<u8> {
+        // egui also calls a short drag that leaves its cell a click.
+        if !self.response.clicked() || self.place.view.paint.is_some() {
+            return None;
         }
-        actions.push(match (step, shift) {
+        let new = self.place.view.velocity;
+        let shift = ui.input(|i| i.modifiers.shift);
+        actions.push(match (self.step, shift) {
             (Some(step), true) => {
                 let velocity = if step.velocity >= 120 {
-                    view.velocity.min(119)
+                    new.min(119)
                 } else {
                     127
                 };
-                write(Some(Step { velocity, ..step }), "Accent")
+                self.place.write(Some(Step { velocity, ..step }), "Accent")
             }
-            (Some(_), false) => write(None, "Clear step"),
-            (None, _) => write(
-                Some(Step {
-                    velocity: view.velocity,
+            (Some(_), false) => self.place.write(None, "Clear step"),
+            (None, _) => {
+                let step = Step {
+                    velocity: new,
                     ..Step::default()
-                }),
-                "Set step",
-            ),
+                };
+                self.place.write(Some(step), "Set step")
+            }
         });
+        self.step.is_none().then_some(new)
     }
-    if response.drag_started_by(PointerButton::Primary)
-        && let Some(origin) = ui.input(|i| i.pointer.press_origin().filter(|_| !i.modifiers.any()))
-    {
+
+    /// Start a drag over the cells of the row without a modifier key. Give the velocity
+    /// of the new steps if the drag sets steps.
+    fn start_paint(&self, ui: &Ui) -> Option<u8> {
+        if !self.response.drag_started_by(PointerButton::Primary) {
+            return None;
+        }
+        let origin = ui.input(|i| i.pointer.press_origin().filter(|_| !i.modifiers.any()))?;
         let paint = StepPaint {
-            clip: pattern.clip,
-            pad,
-            set: step.is_none(),
+            clip: self.place.view.pattern.clip,
+            pad: self.place.pad,
+            set: self.step.is_none(),
             origin: origin.x,
-            first: index,
-            last: index,
+            first: self.place.index,
+            last: self.place.index,
             pass: ui.ctx().cumulative_pass_nr(),
         };
         ui.data_mut(|d| d.insert_temp(StepPaint::id(), paint));
         ui.ctx().request_repaint();
-        if paint.set {
-            set = Some(view.velocity);
+        paint.set.then_some(self.place.view.velocity)
+    }
+
+    /// Follow the Alt+drag that changes the velocity of `step`: `runs` tells that the
+    /// drag started before this frame. The release changes the clip.
+    fn drag_velocity(
+        &self,
+        ui: &Ui,
+        step: Step,
+        runs: bool,
+        dragged: Option<u8>,
+        actions: &mut Vec<Action>,
+    ) {
+        if self.response.drag_started()
+            && let Some(origin) = ui.input(|i| i.pointer.press_origin().filter(|_| i.modifiers.alt))
+        {
+            ui.data_mut(|d| d.insert_temp(self.place.drag_id(), (step.velocity, origin.y)));
         }
-    }
-    let Some(step) = step else {
-        return set;
-    };
-    if response.drag_started()
-        && let Some(origin) = ui.input(|i| i.pointer.press_origin().filter(|_| i.modifiers.alt))
-    {
-        ui.data_mut(|d| d.insert_temp(drag_id, (step.velocity, origin.y)));
-    }
-    if response.drag_stopped() && start.is_some() {
-        ui.data_mut(|d| d.remove::<(u8, f32)>(drag_id));
-        // egui ends a drag at Escape too: then the velocity stays.
-        let escape = ui.input(|i| i.key_pressed(Key::Escape));
-        if let Some(velocity) = dragged_velocity.filter(|v| *v != step.velocity && !escape) {
-            actions.push(write(Some(Step { velocity, ..step }), "Step velocity"));
-        }
-    }
-    response
-        .hint_with(|| {
-            let offsets: String = OffsetKind::ALL
-                .into_iter()
-                .filter(|kind| step.offsets.get(*kind) != 0)
-                .map(|kind| {
-                    let text = kind.text(step.offsets.get(kind));
-                    format!(", {} {text}", kind.name().to_lowercase())
-                })
-                .collect();
-            format!(
-                "Velocity {}, chance {} %, ratchet {}{offsets}. Drag: clear \
-                 steps, or set steps from an empty step. Shift+click: accent. Alt+drag: velocity. \
-                 Right-click: settings.",
-                step.velocity, step.chance, step.ratchet
-            )
-        })
-        .context_menu(|ui| {
-            let mut changed = step;
-            let velocity = Slider::new(&mut changed.velocity, 1..=127).text("Velocity");
-            cell::slider_box(ui, velocity, 3);
-            let nudge = Slider::new(&mut changed.nudge, 0.0..=MAX_NUDGE)
-                .text("Nudge")
-                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0));
-            cell::slider_box(ui, nudge, 4);
-            ui.horizontal(|ui| {
-                ui.label("Chance");
-                for chance in [25, 50, 75, 100] {
-                    if ui
-                        .selectable_label(step.chance == chance, format!("{chance} %"))
-                        .clicked()
-                    {
-                        changed.chance = chance;
-                    }
-                }
-            });
-            ui.horizontal(|ui| {
-                ui.label("Ratchet");
-                for ratchet in 1..=sounder_model::MAX_RATCHET {
-                    if ui
-                        .selectable_label(step.ratchet == ratchet, ratchet.to_string())
-                        .clicked()
-                    {
-                        changed.ratchet = ratchet;
-                    }
-                }
-            });
-            if changed != step {
-                actions.push(write(Some(changed), "Step settings"));
+        if self.response.drag_stopped() && runs {
+            ui.data_mut(|d| d.remove::<(u8, f32)>(self.place.drag_id()));
+            // egui ends a drag at Escape too: then the velocity stays.
+            let escape = ui.input(|i| i.key_pressed(Key::Escape));
+            if let Some(velocity) = dragged.filter(|v| *v != step.velocity && !escape) {
+                actions.push(
+                    self.place
+                        .write(Some(Step { velocity, ..step }), "Step velocity"),
+                );
             }
-        });
-    set
+        }
+    }
+}
+
+/// Give the text on a step: its ratchet, and "?" for a chance below 100 %.
+fn marks(step: &Step) -> String {
+    match (step.ratchet > 1, step.chance < sounder_model::FULL_CHANCE) {
+        (true, true) => format!("{}×?", step.ratchet),
+        (true, false) => format!("{}×", step.ratchet),
+        (false, true) => "?".to_owned(),
+        (false, false) => String::new(),
+    }
+}
+
+/// Give the hover text of a step: its values and what the mouse does.
+fn hover_text(step: &Step) -> String {
+    let offsets: String = OffsetKind::ALL
+        .into_iter()
+        .filter(|kind| step.offsets.get(*kind) != 0)
+        .map(|kind| {
+            let text = kind.text(step.offsets.get(kind));
+            format!(", {} {text}", kind.name().to_lowercase())
+        })
+        .collect();
+    format!(
+        "Velocity {}, chance {} %, ratchet {}{offsets}. Drag: clear \
+         steps, or set steps from an empty step. Shift+click: accent. Alt+drag: velocity. \
+         Right-click: settings.",
+        step.velocity, step.chance, step.ratchet
+    )
 }

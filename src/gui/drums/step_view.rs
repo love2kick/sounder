@@ -6,8 +6,8 @@ use eframe::egui::{self, Color32, Pos2, Rect, Ui, Vec2};
 use sounder_dsp::drums::PADS;
 use sounder_model::{MidiClip, TrackId};
 
-use super::pads::{SMALL_PAD_SIZE, lights, pads};
-use super::step_grid::grid;
+use super::pads::{Kit, SMALL_PAD_SIZE, lights, pads};
+use super::step_grid::StepGrid;
 use super::step_paint::Pattern;
 use super::step_toolbar::{repeat_button, toolbar};
 use super::{selected_id, settings_of};
@@ -137,6 +137,11 @@ pub fn step_view(
     let Some(pitches) = controller.pad_notes(track) else {
         return;
     };
+    let kit = Kit {
+        controller,
+        track,
+        instrument,
+    };
     let settings = settings_of(midi);
     let length = midi.length();
     let pattern = Pattern {
@@ -154,29 +159,20 @@ pub fn step_view(
     let lit = lights(ui, controller, track);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
-            pads(
-                ui,
-                controller,
-                track,
-                instrument,
-                &mut selected,
-                (SMALL_PAD_SIZE, &lit),
-                actions,
-            );
+            pads(ui, kit, &mut selected, (SMALL_PAD_SIZE, &lit), actions);
             repeat_button(ui, controller, &pattern, actions);
         });
         ui.separator();
         ui.vertical(|ui| {
             let velocity = toolbar(ui, &pattern, actions);
-            grid(
-                ui,
+            let grid = StepGrid {
                 view,
-                &pattern,
-                (instrument, lit),
+                pattern: &pattern,
+                instrument,
+                lit,
                 velocity,
-                &mut selected,
-                actions,
-            );
+            };
+            grid.show(ui, &mut selected, actions);
         });
     });
     ui.data_mut(|d| d.insert_temp(selected_id(track), selected));
@@ -191,54 +187,68 @@ pub fn clip_picture(
     pads: Option<&[u8; PADS]>,
     color: Color32,
 ) {
+    match pads {
+        Some(pads) => steps_picture(painter, rect, midi, pads, color),
+        None => notes_picture(painter, rect, midi, color),
+    }
+}
+
+/// Draw the steps of each used pad: one row for each pad.
+fn steps_picture(
+    painter: &egui::Painter,
+    rect: Rect,
+    midi: &MidiClip,
+    pads: &[u8; PADS],
+    color: Color32,
+) {
     let notes = midi.notes();
     let length = midi.length().max(1.0);
-    match pads {
-        Some(pads) => {
-            let settings = settings_of(midi);
-            let count = settings.count(length);
-            let used: Vec<u8> = pads
-                .iter()
-                .copied()
-                .filter(|&p| notes.iter().any(|n| n.pitch == p))
-                .collect();
-            if used.is_empty() {
-                return;
-            }
-            let row_height = rect.height() / used.len() as f32;
-            let cell = rect.width() / count as f32;
-            for (row, &pitch) in used.iter().enumerate() {
-                // Pad 1 is at the bottom, as in the step view.
-                let top = rect.bottom() - (row + 1) as f32 * row_height;
-                for index in 0..count {
-                    if settings.read(notes, pitch, index).is_some() {
-                        let left = rect.left() + index as f32 * cell;
-                        let step = Rect::from_min_size(
-                            Pos2::new(left, top),
-                            Vec2::new((cell - 1.0).max(1.0), row_height.max(1.0)),
-                        );
-                        painter.rect_filled(step, 0.0, color);
-                    }
-                }
-            }
-        }
-        None => {
-            let Some(low) = notes.iter().map(|n| n.pitch).min() else {
-                return;
-            };
-            let high = notes.iter().map(|n| n.pitch).max().unwrap_or(low);
-            let range = f32::from(high - low + 1);
-            let height = (rect.height() / range).clamp(1.0, 3.0);
-            let x_of = |tick: f64| rect.left() + (tick / length) as f32 * rect.width();
-            for note in notes.iter().filter(|n| n.start < length) {
-                let y = rect.bottom() - (f32::from(note.pitch - low) + 1.0) / range * rect.height();
-                let right = x_of((note.start + note.length).min(length));
-                let note_rect = Rect::from_min_max(
-                    Pos2::new(x_of(note.start), y),
-                    Pos2::new(right.max(x_of(note.start) + 1.0), y + height),
+    let settings = settings_of(midi);
+    let count = settings.count(length);
+    let used: Vec<u8> = pads
+        .iter()
+        .copied()
+        .filter(|&p| notes.iter().any(|n| n.pitch == p))
+        .collect();
+    if used.is_empty() {
+        return;
+    }
+    let row_height = rect.height() / used.len() as f32;
+    let cell = rect.width() / count as f32;
+    for (row, &pitch) in used.iter().enumerate() {
+        // Pad 1 is at the bottom, as in the step view.
+        let top = rect.bottom() - (row + 1) as f32 * row_height;
+        for index in 0..count {
+            if settings.read(notes, pitch, index).is_some() {
+                let left = rect.left() + index as f32 * cell;
+                let step = Rect::from_min_size(
+                    Pos2::new(left, top),
+                    Vec2::new((cell - 1.0).max(1.0), row_height.max(1.0)),
                 );
-                painter.rect_filled(note_rect, 0.0, color);
+                painter.rect_filled(step, 0.0, color);
             }
         }
+    }
+}
+
+/// Draw the notes: the pitches of the clip fill the height.
+fn notes_picture(painter: &egui::Painter, rect: Rect, midi: &MidiClip, color: Color32) {
+    let notes = midi.notes();
+    let length = midi.length().max(1.0);
+    let Some(low) = notes.iter().map(|n| n.pitch).min() else {
+        return;
+    };
+    let high = notes.iter().map(|n| n.pitch).max().unwrap_or(low);
+    let range = f32::from(high - low + 1);
+    let height = (rect.height() / range).clamp(1.0, 3.0);
+    let x_of = |tick: f64| rect.left() + (tick / length) as f32 * rect.width();
+    for note in notes.iter().filter(|n| n.start < length) {
+        let y = rect.bottom() - (f32::from(note.pitch - low) + 1.0) / range * rect.height();
+        let right = x_of((note.start + note.length).min(length));
+        let note_rect = Rect::from_min_max(
+            Pos2::new(x_of(note.start), y),
+            Pos2::new(right.max(x_of(note.start) + 1.0), y + height),
+        );
+        painter.rect_filled(note_rect, 0.0, color);
     }
 }

@@ -19,27 +19,21 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 
 use eframe::egui::containers::menu::{MenuButton, MenuConfig};
-use eframe::egui::{
-    Align2, Button, Key, PopupCloseBehavior, Rect, ScrollArea, Sense, Ui, UiBuilder, vec2,
-};
+use eframe::egui::{Button, Key, PopupCloseBehavior, Ui};
 use sounder_engine::{ChannelParam, ChannelTarget, ReturnId};
 use sounder_model::{AutomationTarget, Project, ReturnModel};
 use sounder_ui::level::{fader_to_gain, gain_to_fader};
 use sounder_ui::widgets::MeterSide;
 
 use super::actions::{Action, MixerAction, SelectAction};
-use super::label_font;
 use super::routing::PortNames;
 use super::theme::Palette;
 use crate::controller::{Controller, CpuLoad};
 use crate::gui::info::Hint;
 use crate::settings::{Settings, clamp_strip_width};
-use areas::{area_titles, side_scroll, strip_place, strip_rect, tracks_area};
-use layout::{
-    Columns, GAP, HEADER, Layout, MIN_FADER, SCROLL_BAR_ROOM, place_tracks, track_row,
-    zoomed_offset,
-};
-use width::{WHEEL_ZOOM, scrolls_itself, take_wheel};
+use areas::{area_titles, strips};
+use layout::{Layout, Places, place_tracks};
+use width::{Pointer, WHEEL_ZOOM};
 
 mod areas;
 mod bars;
@@ -192,139 +186,81 @@ struct Context<'a> {
     palette: Palette,
 }
 
-/// Show the mixer. `keys` tells if the mixer has the edit keys. Add the
-/// actions of the user to `actions`.
-#[expect(clippy::too_many_arguments, reason = "the state of the window")]
-pub fn show(
-    ui: &mut Ui,
-    controller: &Controller,
-    mixer: &mut MixerUi,
-    meters: &MeterDisplay,
-    limiter_gain: f32,
-    selected: Option<ChannelTarget>,
-    keys: bool,
-    actions: &mut Vec<Action>,
-) {
+/// What the mixer shows.
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    /// The song and the engine.
+    pub controller: &'a Controller,
+    /// The meters of all channels.
+    pub meters: &'a MeterDisplay,
+    /// The gain of the limiter of the master in dB.
+    pub limiter_gain: f32,
+    /// The selected channel: its strip has a frame.
+    pub selected: Option<ChannelTarget>,
+    /// Tells if the mixer has the edit keys.
+    pub keys: bool,
+}
+
+impl<'a> Context<'a> {
+    /// Collect the data for the strips with the sizes `layout`.
+    fn new(
+        ui: &Ui,
+        mixer: &MixerUi,
+        shown: &Shown<'a>,
+        layout: Layout,
+        ports: &'a OnceCell<PortNames>,
+    ) -> Self {
+        let project = shown.controller.project();
+        Self {
+            controller: shown.controller,
+            project,
+            returns: project.returns(),
+            meters: shown.meters,
+            limiter_gain: shown.limiter_gain,
+            load: shown.controller.cpu_load(),
+            ports,
+            layout,
+            selected: shown.selected,
+            marked: mixer.hovered.or(match shown.selected {
+                Some(ChannelTarget::Return(id)) => Some(id),
+                _ => None,
+            }),
+            palette: Palette::of_ui(ui),
+        }
+    }
+}
+
+/// Show the mixer. Add the actions of the user to `actions`.
+pub fn show(ui: &mut Ui, mixer: &mut MixerUi, shown: &Shown<'_>, actions: &mut Vec<Action>) {
     // A label takes the clicks and marks its text else: the strip must get them.
     ui.style_mut().interaction.selectable_labels = false;
     // Solid scroll bars show that more of the strips is below or to the right.
     ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle::solid();
-    if keys {
-        channel_keys(ui, controller, mixer, selected, actions);
+    if shown.keys {
+        channel_keys(ui, mixer, shown, actions);
     }
-    let project = controller.project();
-    let returns = project.returns();
     let area = ui.available_rect_before_wrap();
     ui.advance_cursor_after_rect(area);
-    let body = area.with_min_y(area.top() + HEADER);
-    mixer.follow(selected, returns);
-    let over = ui.rect_contains_pointer(area);
-    let zoom = if over {
-        ui.input(|i| i.zoom_delta())
-    } else {
-        1.0
-    };
-    if zoom != 1.0 {
-        mixer.set_width(mixer.width() * zoom.powf(WHEEL_ZOOM));
+    mixer.follow(shown.selected, shown.controller.project().returns());
+    let pointer = Pointer::new(ui, area);
+    if pointer.zoom != 1.0 {
+        mixer.set_width(mixer.width() * pointer.zoom.powf(WHEEL_ZOOM));
     }
-
     // A click on a lane of the crossfader: its row is one of the routing rows.
     let wanted = super::knob_link::wanted(ui.ctx());
     mixer.routing |= wanted.is_some_and(|(_, target)| target == AutomationTarget::Crossfader);
-    let mut row = track_row(project);
-    let gaps = row.last().map_or(0.0, |last| last.left);
-    let divide = |area: Rect| Columns::new(area, mixer.strips, (row.len(), gaps), returns.len());
-    let mut columns = divide(area);
-    let mut layout = Layout {
-        width: columns.width,
-        bands: row.iter().map(|t| t.groups.len()).max().unwrap_or(0),
-        routing: mixer.routing,
-        effect_lines: 1,
-        rows: strip::Rows::HIGH,
-        // The master shows its loudness in two rows and the cue volume in the third one.
-        send_rows: returns
-            .len()
-            .max(2 + usize::from(controller.cue_db().is_some())),
-        fader: MIN_FADER,
-    }
-    .fit(body.height() - columns.bar());
-    // A low area scrolls: its scroll bar is at the right edge.
-    let tall = layout.height() + columns.bar() > body.height();
-    if tall {
-        columns = divide(area.with_max_x(area.right() - SCROLL_BAR_ROOM));
-        layout.width = columns.width;
-    }
-    let (width, bar) = (columns.width, columns.bar());
-    let [tracks, buses, master] = columns.areas;
-    let pointer = ui.input(|i| i.pointer.latest_pos()).filter(|_| over);
-    let mut offset = (mixer.shown_width > 0.0 && mixer.shown_width != width)
-        .then(|| zoomed_offset(&row, mixer, &columns, pointer.filter(|_| zoom != 1.0)));
-    mixer.shown_width = width;
-    if let Some(pointer) = pointer
-        && !(body.contains(pointer) && scrolls_itself(&columns, pointer))
-    {
-        let way = take_wheel(ui, tall);
-        if way != 0.0 {
-            offset = Some(offset.unwrap_or(mixer.offset) - way);
-        }
-    }
-    let offset = offset.map(|offset| offset.clamp(0.0, columns.max_offset()));
-    place_tracks(&mut row, width);
-    let context = Context {
-        controller,
-        project,
-        returns,
-        meters,
-        limiter_gain,
-        load: controller.cpu_load(),
-        ports: &OnceCell::new(),
-        layout,
-        selected,
-        marked: mixer.hovered.or(match selected {
-            Some(ChannelTarget::Return(id)) => Some(id),
-            _ => None,
-        }),
-        palette: Palette::of_ui(ui),
-    };
-    area_titles(ui, [tracks, buses, master], actions);
+
+    let mut places = Places::new(area, mixer, shown.controller);
+    let offset = mixer.take_scroll(ui, &places, &pointer);
+    place_tracks(&mut places.row, places.layout.width);
+    let ports = OnceCell::new();
+    let context = Context::new(ui, mixer, shown, places.layout, &ports);
+    area_titles(ui, places.columns.areas, actions);
 
     mixer.hovered = None;
-    let scroll = ScrollArea::vertical()
-        .id_salt("mixer rows")
-        .auto_shrink([false, false]);
-    ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
-        scroll.show(ui, |ui| {
-            let size = vec2(ui.available_width(), layout.height() + bar);
-            let (content, _) = ui.allocate_exact_size(size, Sense::hover());
-            let part = |rect: Rect| Rect::from_x_y_ranges(rect.x_range(), content.y_range());
-            // Without a scroll up and down, the wheel scrolls to the side.
-            ui.style_mut().always_scroll_the_only_direction = !tall;
-            mixer.offset = side_scroll(ui, "mixer tracks", part(tracks), offset, |ui, view| {
-                tracks_area(ui, mixer, &context, &row, view, actions);
-            });
-            side_scroll(ui, "mixer returns", part(buses), None, |ui, view| {
-                let size = vec2(columns.contents[1].max(1.0), layout.height());
-                let (place, _) = ui.allocate_exact_size(size, Sense::hover());
-                if returns.is_empty() {
-                    let room = Rect::from_min_size(place.min, vec2(view.width(), 60.0));
-                    let text = "One effect for many tracks, for example a reverb. Add it with +";
-                    let look = (label_font(ui.style()), context.palette.text);
-                    bars::wrapped_text(ui, room, text, look, Align2::LEFT_TOP, 4);
-                }
-                for (index, ret) in returns.iter().enumerate() {
-                    let left = place.left() + index as f32 * (width + GAP);
-                    let channel = strip::Channel::of_return(&context, index, ret);
-                    let rect = strip_rect(&context, place.top(), left);
-                    strip_place(ui, mixer, &context, &channel, (rect, view), actions);
-                }
-            });
-            let rect = strip_rect(&context, content.top(), master.left());
-            let channel = strip::Channel::master(&context);
-            strip_place(ui, mixer, &context, &channel, (rect, content), actions);
-        });
-    });
+    strips(ui, mixer, &context, (&places, offset), actions);
     mixer.reveal = None;
-    mixer.clicked = over && ui.input(|i| i.pointer.any_click());
+    mixer.clicked = pointer.over && ui.input(|i| i.pointer.any_click());
 }
 
 /// Give a menu button whose menu stays open for a click in it.
@@ -335,13 +271,7 @@ fn open_menu(button: Button<'_>) -> MenuButton<'_> {
 
 /// Do the keys of the mixer: Left and Right select a channel, Up and Down
 /// change the volume of the selected channel. A focused control gets its keys first.
-fn channel_keys(
-    ui: &Ui,
-    controller: &Controller,
-    mixer: &mut MixerUi,
-    selected: Option<ChannelTarget>,
-    actions: &mut Vec<Action>,
-) {
+fn channel_keys(ui: &Ui, mixer: &mut MixerUi, shown: &Shown<'_>, actions: &mut Vec<Action>) {
     if ui.ctx().egui_wants_keyboard_input() || eframe::egui::Popup::is_any_open(ui.ctx()) {
         return;
     }
@@ -357,10 +287,12 @@ fn channel_keys(
             (count(Key::ArrowUp) - count(Key::ArrowDown)) * step,
         )
     });
-    let project = controller.project();
+    let project = shown.controller.project();
     if steps != 0 {
         let order = channel_order(project);
-        let now = selected.and_then(|target| order.iter().position(|t| *t == target));
+        let now = shown
+            .selected
+            .and_then(|target| order.iter().position(|t| *t == target));
         let next = now.map_or(0, |now| {
             now.saturating_add_signed(steps).min(order.len() - 1)
         });
@@ -370,10 +302,10 @@ fn channel_keys(
         }
     }
     if db != 0.0
-        && let Some(target) = selected
+        && let Some(target) = shown.selected
         && let Some(channel) = project.channel(target)
     {
-        let volume = strip::shown_volume(controller, target, channel);
+        let volume = strip::shown_volume(shown.controller, target, channel);
         // The rounding keeps the steps on whole tenths.
         let level = ((gain_to_fader(volume) + db) * 10.0).round() / 10.0;
         let volume = ChannelParam::Volume(fader_to_gain(level));

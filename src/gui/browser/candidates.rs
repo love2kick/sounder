@@ -7,6 +7,8 @@ use eframe::egui::{
 use sounder_ui::cell;
 
 use super::super::actions::{Action, BrowserAction, SoundAction};
+use super::keys::PresetTarget;
+use super::preview::stop_sound;
 use super::{BrowserUi, Section, walk};
 use crate::controller::{Controller, Place};
 use crate::gui::info::Hint;
@@ -30,6 +32,15 @@ pub struct Placed {
     rows: usize,
     /// The number of rows and the height of the section "Candidates".
     pub section: (usize, f32),
+}
+
+/// The rows of a compare in one frame. Both are empty without a compare.
+#[derive(Default)]
+pub struct Compared {
+    /// The places of the rows in the section "Candidates".
+    pub rows: Vec<usize>,
+    /// The number of candidates that the place of the hot-swap does not take.
+    pub hidden: usize,
 }
 
 /// The keys of the list for the candidates.
@@ -182,6 +193,35 @@ impl BrowserUi {
         self.note = None;
         self.keys = true;
         self.wait_for_rest(ui);
+    }
+
+    /// Give the rows of a compare from the section "Candidates". Before that, start or end
+    /// the compare if the person asked for it.
+    pub(super) fn compared_rows(
+        &mut self,
+        ui: &Ui,
+        controller: &Controller,
+        section: &Section,
+        target: &PresetTarget,
+        actions: &mut Vec<Action>,
+    ) -> Compared {
+        let toggle = self.items.generation() > 0 && std::mem::take(&mut self.toggle_compare);
+        if !toggle && self.compare.is_none() {
+            return Compared::default();
+        }
+        let swap = self.hot_swap.as_ref().map(|(place, _)| *place);
+        let rows = fitting(controller, swap, section);
+        let keys: Vec<String> = rows.iter().map(|&i| section.keys[i].clone()).collect();
+        let all = controller.candidates().keys().iter();
+        let hidden = all.filter(|key| self.find(key).is_some()).count() - rows.len();
+        if toggle {
+            self.switch_compare(ui, &keys, hidden);
+            if self.compare.is_none() {
+                stop_sound(controller, target, actions);
+            }
+        }
+        self.check_compare(&keys);
+        Compared { rows, hidden }
     }
 
     /// End a compare: the full list shows the row from before it.

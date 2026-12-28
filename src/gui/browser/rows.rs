@@ -1,7 +1,10 @@
 //! The rows of the browser: the sections and the items.
 
+use std::path::Path;
+
 use eframe::egui::{
-    self, Align, Button, CollapsingHeader, Color32, Rect, Response, RichText, Sense, Ui, vec2,
+    self, Align, Button, CollapsingHeader, Color32, Rect, Response, RichText, ScrollArea, Sense,
+    Ui, vec2,
 };
 use sounder_engine::ChannelTarget;
 
@@ -9,14 +12,13 @@ use super::drops::BrowserDrag;
 use super::keys::PresetTarget;
 use super::lists::Section;
 use super::preview::{hear, preset_card, sample_facts};
-use super::{BrowserUi, candidates};
+use super::{BrowserUi, Shown, candidates, reveal_section};
 use crate::browser::sort::Group;
 use crate::browser::{BrowserItem, Entry, Kind};
-use crate::candidates::{Candidates, MAX_CANDIDATES};
+use crate::candidates::MAX_CANDIDATES;
 use crate::controller::Place;
-use crate::gui::actions::{Action, BrowserAction, SoundAction, WindowAction};
+use crate::gui::actions::{Action, BrowserAction, ShowAction, SoundAction, WindowAction};
 use crate::gui::info::Hint;
-use crate::settings::Settings;
 
 /// The width of the cell of one mark at the right end of a row in points.
 const MARK_WIDTH: f32 = 16.0;
@@ -30,17 +32,91 @@ const HEARD_CELL: usize = 0;
 /// The cell of the mark "◆", counted from the right end of the row.
 const CANDIDATE_CELL: usize = 1;
 
-/// The rows of the browser and what they need.
-pub(super) struct Rows<'a, F> {
-    pub(super) state: &'a mut BrowserUi,
-    pub(super) settings: &'a Settings,
-    pub(super) candidates: &'a Candidates,
-    pub(super) actions: &'a mut Vec<Action>,
-    pub(super) place: &'a F,
-    pub(super) preset_target: &'a PresetTarget<'a>,
+/// The list of the browser in one frame.
+pub(super) struct List<'a> {
+    pub(super) shown: &'a Shown<'a>,
+    pub(super) target: &'a PresetTarget<'a>,
+    pub(super) sections: &'a [Section],
+    /// Tells if a search runs.
+    pub(super) searching: bool,
+    /// The rows of the section "Candidates" that a compare shows, or `None`.
+    pub(super) compared: Option<Vec<usize>>,
 }
 
-impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
+impl List<'_> {
+    /// Show the sections, or only the rows of a compare. Give the scroll place.
+    pub(super) fn show(
+        &self,
+        ui: &mut Ui,
+        state: &mut BrowserUi,
+        actions: &mut Vec<Action>,
+    ) -> f32 {
+        let compares = self.compared.is_some();
+        let reveal = (state.reveal && !compares).then(|| reveal_section(self.sections, state));
+        state.section = (0, 0.0);
+        let mut area = ScrollArea::vertical();
+        if let Some(offset) = state.scroll_offset.take().filter(|_| !compares) {
+            area = area.vertical_scroll_offset(offset);
+        }
+        let area = area
+            .id_salt(if compares {
+                // An own scroll place: the full list comes back as it was.
+                "browser compare"
+            } else if self.searching {
+                "browser results"
+            } else {
+                "browser tree"
+            })
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                let mut rows = Rows {
+                    state,
+                    shown: self.shown,
+                    actions,
+                    target: self.target,
+                };
+                if let Some(compared) = &self.compared {
+                    let section = &self.sections[0];
+                    for &index in compared {
+                        rows.row(ui, &section.entries[index], &section.keys[index], false);
+                    }
+                    return;
+                }
+                for (index, section) in self.sections.iter().enumerate() {
+                    rows.section(ui, section, self.searching, reveal == Some(Some(index)));
+                }
+                if self.shown.settings.user_folders.is_empty() {
+                    folder_line(ui, rows.actions);
+                }
+            });
+        area.state.clamped_offset().y
+    }
+}
+
+/// Show the button that adds the first folder with samples.
+fn folder_line(ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.weak("Your own samples:");
+        if ui
+            .button("Add a folder…")
+            .hint("Choose a folder with samples. Settings (Ctrl+,) lists the folders.")
+            .clicked()
+        {
+            actions.push(ShowAction::ChooseSampleFolder.into());
+        }
+    });
+}
+
+/// The rows of the list and what they need.
+struct Rows<'a> {
+    state: &'a mut BrowserUi,
+    shown: &'a Shown<'a>,
+    actions: &'a mut Vec<Action>,
+    target: &'a PresetTarget<'a>,
+}
+
+impl Rows<'_> {
     /// Ask for an action.
     fn push(&mut self, action: impl Into<Action>) {
         self.actions.push(action.into());
@@ -53,21 +129,15 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
     /// open. The search has its own open state, so the folders of the tree
     /// stay as the user left them. With `reveal`, the section and the subgroup of the
     /// selected row open, and the list scrolls to the row.
-    pub(super) fn section(
-        &mut self,
-        ui: &mut Ui,
-        section: &Section,
-        searching: bool,
-        reveal: bool,
-    ) {
-        let (entries, keys) = (&section.entries, &section.keys);
-        let full = section.candidates && self.candidates.keys().len() == MAX_CANDIDATES;
+    fn section(&mut self, ui: &mut Ui, section: &Section, searching: bool, reveal: bool) {
+        let entries = &section.entries;
+        let candidates = self.shown.controller.candidates().keys().len();
+        let full = section.candidates && candidates == MAX_CANDIDATES;
         if entries.is_empty() && !full {
             return;
         }
         let (top, before) = (ui.cursor().top(), self.state.next_visible.len());
         let selected = reveal.then(|| self.state.selected.clone()).flatten();
-        let shows = |index: usize| selected.as_ref() == Some(&keys[index]);
         // The headers open with an animation: the row has its place at the end of it.
         let mut opened = true;
         let (title, cut) = header_title(ui, &section.title, entries.len());
@@ -76,28 +146,11 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             .default_open(section.open || searching)
             .open(reveal.then_some(true))
             .show(ui, |ui| {
-                for Group { title: group, rows } in &section.groups {
-                    if group.is_empty() {
-                        for index in rows.clone() {
-                            self.row(ui, &entries[index], &keys[index], shows(index));
-                        }
+                for group in &section.groups {
+                    if group.title.is_empty() {
+                        self.group_rows(ui, section, group, selected.as_ref());
                     } else {
-                        let holds = reveal && rows.clone().any(shows);
-                        let count = rows.len();
-                        let (title, cut) = header_title(ui, group, count);
-                        let shown = CollapsingHeader::new(title)
-                            .id_salt(("browser group", &section.salt, group, searching))
-                            .default_open(searching)
-                            .open(holds.then_some(true))
-                            .show(ui, |ui| {
-                                for index in rows.clone() {
-                                    self.row(ui, &entries[index], &keys[index], shows(index));
-                                }
-                            });
-                        opened &= !holds || shown.fully_open();
-                        if cut {
-                            shown.header_response.hint(format!("{group} ({count})"));
-                        }
+                        opened &= self.group(ui, section, group, searching, selected.as_ref());
                     }
                 }
             });
@@ -120,9 +173,49 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         }
     }
 
+    /// Show the rows of a group. The list scrolls to the row with the key `reveal`.
+    fn group_rows(
+        &mut self,
+        ui: &mut Ui,
+        section: &Section,
+        group: &Group,
+        reveal: Option<&String>,
+    ) {
+        for index in group.rows.clone() {
+            let key = &section.keys[index];
+            self.row(ui, &section.entries[index], key, reveal == Some(key));
+        }
+    }
+
+    /// Show a group with its header. The header opens if the group has the row with the key
+    /// `reveal`: `false` until it is open.
+    fn group(
+        &mut self,
+        ui: &mut Ui,
+        section: &Section,
+        group: &Group,
+        searching: bool,
+        reveal: Option<&String>,
+    ) -> bool {
+        let holds = reveal.is_some_and(|key| section.keys[group.rows.clone()].contains(key));
+        let count = group.rows.len();
+        let (title, cut) = header_title(ui, &group.title, count);
+        let shown = CollapsingHeader::new(title)
+            .id_salt(("browser group", &section.salt, &group.title, searching))
+            .default_open(searching)
+            .open(holds.then_some(true))
+            .show(ui, |ui| self.group_rows(ui, section, group, reveal));
+        let open = !holds || shown.fully_open();
+        if cut {
+            let full = format!("{} ({count})", group.title);
+            shown.header_response.hint(full);
+        }
+        open
+    }
+
     /// Show one item: click, double-click, drag, its marks and its menu. With `reveal`,
     /// the list scrolls to the row.
-    pub(super) fn row(&mut self, ui: &mut Ui, entry: &Entry, key: &str, reveal: bool) {
+    fn row(&mut self, ui: &mut Ui, entry: &Entry, key: &str, reveal: bool) {
         let selected = self.state.selected.as_deref() == Some(key);
         let at = self.state.next_visible.len();
         if reveal {
@@ -132,14 +225,64 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
         if let Some(height) = self.state.row_height
             && !(scrolls || reveal)
             && let size = vec2(ui.available_width(), height)
-            && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size))
+            && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size))
         {
             ui.allocate_exact_size(size, Sense::hover());
             self.state.next_visible.push(key.to_owned());
             return;
         }
-        let favorite = self.settings.favorites.iter().any(|f| f == key);
-        let mut text = if favorite {
+        let response = self.paint(ui, entry, key, selected);
+        start_drag(ui, entry, &response);
+        self.state.next_visible.push(key.to_owned());
+        if scrolls || reveal {
+            // Without an animation: a held key must not run out of the view.
+            let align = reveal.then_some(Align::Center);
+            response.scroll_to_me_animation(align, egui::style::ScrollAnimation::none());
+        }
+        let response = self.hover(entry, response);
+        set_bounds(ui, &response);
+        if response.clicked() {
+            self.state.selected = Some(key.to_owned());
+            self.state.selected_at = at;
+            self.state.keys = true;
+            self.state.rest.cancel();
+            self.state.note = None;
+            if self.state.plays() {
+                hear(self.target, entry, self.actions);
+            }
+        }
+        if response.double_clicked() {
+            self.use_entry(entry);
+        }
+        response.context_menu(|ui| self.menu(ui, entry, key));
+    }
+
+    /// Give the place where a double-click puts an item.
+    fn place(&self, entry: &Entry) -> Place {
+        let hot_swap = self.state.hot_swap.as_ref();
+        self.shown.place(&entry.item, hot_swap)
+    }
+
+    /// Put an item at its place.
+    fn use_entry(&mut self, entry: &Entry) {
+        let place = self.place(entry);
+        self.state
+            .use_entry(self.target, entry, place, self.actions);
+    }
+
+    /// Tell if an item is a favorite.
+    fn is_favorite(&self, key: &str) -> bool {
+        self.shown.settings.favorites.iter().any(|f| f == key)
+    }
+
+    /// Tell if an item is a candidate.
+    fn is_candidate(&self, key: &str) -> bool {
+        self.shown.controller.candidates().has(key)
+    }
+
+    /// Show the badge, the name and the marks of a row. Give the response of the name.
+    fn paint(&mut self, ui: &mut Ui, entry: &Entry, key: &str, selected: bool) -> Response {
+        let mut text = if self.is_favorite(key) {
             format!("★ {}", entry.name)
         } else {
             entry.name.clone()
@@ -148,8 +291,8 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             text = format!("{text}  [{}]", entry.badge);
         }
         let kind = entry.kind();
-        let heard = self.settings.heard_marks && self.state.heard.has(key);
-        let candidate = self.candidates.has(key);
+        let heard = self.shown.settings.heard_marks && self.state.heard.has(key);
+        let candidate = self.is_candidate(key);
         // One widget that takes clicks and drags: in egui 0.38 a widget inside
         // `dnd_drag_source` gets no click (D17 in the plan).
         // A stable ID for each row: the rows outside the view take no IDs,
@@ -182,124 +325,80 @@ impl<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place> Rows<'_, F> {
             })
         });
         self.state.row_height = Some(row.response.rect.height());
-        let response = row.inner.inner;
-        // The payload only for a drag: a copy of the item for each row and
-        // frame costs an allocation for nothing.
-        if response.drag_started() {
-            response.dnd_set_drag_payload(BrowserDrag(entry.item.clone()));
-        }
-        // egui sets the payload only in the frame where the drag starts: a
-        // row that was not drawn in that frame (a second pass of the frame)
-        // gets it in the next frame (D55).
-        if response.dragged() && !egui::DragAndDrop::has_any_payload(ui.ctx()) {
-            egui::DragAndDrop::set_payload(ui.ctx(), BrowserDrag(entry.item.clone()));
-        }
-        self.state.next_visible.push(key.to_owned());
-        if scrolls || reveal {
-            // Without an animation: a held key must not run out of the view.
-            let align = reveal.then_some(Align::Center);
-            response.scroll_to_me_animation(align, egui::style::ScrollAnimation::none());
-        }
-        let response = self.hover(entry, response);
-        // The window tools of agents press the center of the bounds: give
-        // the part of a row at the list edge that takes the press, and hide
-        // a row under the edge (D55).
-        let visible = response.rect.intersect(ui.clip_rect());
-        if visible != response.rect {
-            ui.ctx().accesskit_node_builder(response.id, |node| {
-                if visible.is_positive() {
-                    node.set_bounds(egui::accesskit::Rect {
-                        x0: visible.min.x.into(),
-                        y0: visible.min.y.into(),
-                        x1: visible.max.x.into(),
-                        y1: visible.max.y.into(),
-                    });
-                } else {
-                    node.set_hidden();
-                }
-            });
-        }
-        if response.clicked() {
-            self.state.selected = Some(key.to_owned());
-            self.state.selected_at = at;
-            self.state.keys = true;
-            self.state.rest.cancel();
-            self.state.note = None;
-            if self.state.plays() {
-                hear(self.preset_target, entry, self.actions);
-            }
-        }
-        if response.double_clicked() {
-            let place = (self.place)(&entry.item, &self.state.hot_swap);
-            self.state
-                .use_entry(self.preset_target, entry, place, self.actions);
-        }
-        response.context_menu(|ui| {
-            let place = (self.place)(&entry.item, &self.state.hot_swap);
-            if ui.button(add_text(place)).clicked() {
-                self.state
-                    .use_entry(self.preset_target, entry, place, self.actions);
-                ui.close();
-            }
-            if ui.button("Add to a new track").clicked() {
-                self.actions
-                    .push(SoundAction::Use(entry.item.clone(), Place::NewTrack).into());
-                ui.close();
-            }
-            if let BrowserItem::Track(path) = &entry.item {
-                if self.settings.default_midi_track.as_ref() == Some(path) {
-                    crate::gui::menus::factory_midi_track_item(ui, self.actions);
-                } else if ui
-                    .button("Use as default MIDI track")
-                    .hint("Each new MIDI track (Ctrl+Shift+T) is a copy of this track")
-                    .clicked()
-                {
-                    self.push(WindowAction::DefaultMidiTrack(Some(path.clone())));
-                    ui.close();
-                }
-            }
-            if entry.item.can_preview() && ui.button("Preview").clicked() {
-                self.push(SoundAction::Preview(entry.item.clone()));
-                ui.close();
-            }
-            let favorite_text = if favorite {
-                "Remove from favorites"
-            } else {
-                "Add to favorites"
-            };
-            if ui.button(favorite_text).clicked() {
-                self.push(BrowserAction::Favorite(key.to_owned()));
-                ui.close();
-            }
-            if candidate {
-                if ui.button("Remove from candidates").clicked() {
-                    self.push(BrowserAction::RemoveCandidate(key.to_owned()));
-                    ui.close();
-                }
-            } else if ui
-                .button("Add to candidates")
-                .hint("Put it aside to compare it later (Right in the list)")
-                .clicked()
-            {
-                self.push(BrowserAction::AddCandidate(key.to_owned()));
-                ui.close();
-            }
-            let marks = self.state.heard.len();
-            if self.settings.heard_marks
-                && marks > 0
-                && ui
-                    .button(format!("Clear the heard marks ({marks})"))
-                    .hint("Remove the ✓ of all rows")
-                    .clicked()
-            {
-                self.actions.push(BrowserAction::ClearHeardMarks.into());
-                ui.close();
-            }
-        });
+        row.inner.inner
     }
-}
 
-impl<F> Rows<'_, F> {
+    /// Show the menu of a row.
+    fn menu(&mut self, ui: &mut Ui, entry: &Entry, key: &str) {
+        if ui.button(add_text(self.place(entry))).clicked() {
+            self.use_entry(entry);
+            ui.close();
+        }
+        if ui.button("Add to a new track").clicked() {
+            self.push(SoundAction::Use(entry.item.clone(), Place::NewTrack));
+            ui.close();
+        }
+        if let BrowserItem::Track(path) = &entry.item {
+            self.track_item(ui, path);
+        }
+        if entry.item.can_preview() && ui.button("Preview").clicked() {
+            self.push(SoundAction::Preview(entry.item.clone()));
+            ui.close();
+        }
+        let favorite_text = if self.is_favorite(key) {
+            "Remove from favorites"
+        } else {
+            "Add to favorites"
+        };
+        if ui.button(favorite_text).clicked() {
+            self.push(BrowserAction::Favorite(key.to_owned()));
+            ui.close();
+        }
+        self.mark_items(ui, key);
+    }
+
+    /// Show the menu item that makes a saved track the default of new MIDI tracks, or takes it back.
+    fn track_item(&mut self, ui: &mut Ui, path: &Path) {
+        if self.shown.settings.default_midi_track.as_deref() == Some(path) {
+            crate::gui::menus::factory_midi_track_item(ui, self.actions);
+        } else if ui
+            .button("Use as default MIDI track")
+            .hint("Each new MIDI track (Ctrl+Shift+T) is a copy of this track")
+            .clicked()
+        {
+            self.push(WindowAction::DefaultMidiTrack(Some(path.to_owned())));
+            ui.close();
+        }
+    }
+
+    /// Show the menu items for the marks "◆" and "✓".
+    fn mark_items(&mut self, ui: &mut Ui, key: &str) {
+        if self.is_candidate(key) {
+            if ui.button("Remove from candidates").clicked() {
+                self.push(BrowserAction::RemoveCandidate(key.to_owned()));
+                ui.close();
+            }
+        } else if ui
+            .button("Add to candidates")
+            .hint("Put it aside to compare it later (Right in the list)")
+            .clicked()
+        {
+            self.push(BrowserAction::AddCandidate(key.to_owned()));
+            ui.close();
+        }
+        let marks = self.state.heard.len();
+        if self.shown.settings.heard_marks
+            && marks > 0
+            && ui
+                .button(format!("Clear the heard marks ({marks})"))
+                .hint("Remove the ✓ of all rows")
+                .clicked()
+        {
+            self.push(BrowserAction::ClearHeardMarks);
+            ui.close();
+        }
+    }
+
     /// Show the hover card of a row: the facts and the waveform of an audio
     /// file, the device and the tags of a preset, or the hover text.
     fn hover(&mut self, entry: &Entry, response: Response) -> Response {
@@ -332,6 +431,43 @@ impl<F> Rows<'_, F> {
             },
             _ => response.hint(text),
         }
+    }
+}
+
+/// Give the item of a row to a drag of its name.
+fn start_drag(ui: &Ui, entry: &Entry, response: &Response) {
+    // The payload only for a drag: a copy of the item for each row and
+    // frame costs an allocation for nothing.
+    if response.drag_started() {
+        response.dnd_set_drag_payload(BrowserDrag(entry.item.clone()));
+    }
+    // egui sets the payload only in the frame where the drag starts: a
+    // row that was not drawn in that frame (a second pass of the frame)
+    // gets it in the next frame (D55).
+    if response.dragged() && !egui::DragAndDrop::has_any_payload(ui.ctx()) {
+        egui::DragAndDrop::set_payload(ui.ctx(), BrowserDrag(entry.item.clone()));
+    }
+}
+
+/// Give the window tools the part of a row that the list shows.
+fn set_bounds(ui: &Ui, response: &Response) {
+    // The window tools of agents press the center of the bounds: give
+    // the part of a row at the list edge that takes the press, and hide
+    // a row under the edge (D55).
+    let visible = response.rect.intersect(ui.clip_rect());
+    if visible != response.rect {
+        ui.ctx().accesskit_node_builder(response.id, |node| {
+            if visible.is_positive() {
+                node.set_bounds(egui::accesskit::Rect {
+                    x0: visible.min.x.into(),
+                    y0: visible.min.y.into(),
+                    x1: visible.max.x.into(),
+                    y1: visible.max.y.into(),
+                });
+            } else {
+                node.set_hidden();
+            }
+        });
     }
 }
 

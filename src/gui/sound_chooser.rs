@@ -212,12 +212,7 @@ impl SoundChooser {
         let Some(open) = &mut self.open else {
             return;
         };
-        let start = match open.goal {
-            SoundGoal::Add(track) => track,
-            SoundGoal::Replace(track) => Some(track),
-        };
-        let gone = start.is_some_and(|id| controller.project().track(id).is_none());
-        if gone || open.keys.escape && open.chosen.is_none() {
+        if open.is_gone(controller) || open.keys.escape && open.chosen.is_none() {
             self.open = None;
             return;
         }
@@ -226,31 +221,17 @@ impl SoundChooser {
             default_track: controller.default_midi_track().map(Path::to_owned),
             recent: recent.to_vec(),
         };
-        if open.key.as_ref() != Some(&key) {
-            open.make_sounds(catalog, &key);
-            open.key = Some(key);
-            open.make_rows();
-        }
+        open.read_sounds(catalog, key);
         open.follow_try(controller);
         open.use_keys();
         let id = Id::unique("add instrument");
         let (picked, closes) =
             chooser::window(ctx, id, open.anchor, |ui| open.contents(ui, controller));
-        if let Some(Chosen::Loads(frames, pick)) = &mut open.chosen {
+        if matches!(open.chosen, Some(Chosen::Loads(..))) {
+            open.load(actions);
             ctx.request_repaint();
-            if *frames > 0 {
-                *frames -= 1;
-                return;
-            }
-            let pick = pick.clone();
-            open.run(pick, actions);
         } else if let Some(pick) = picked {
-            open.error = None;
-            if open.loads_plugin(&pick) {
-                open.chosen = Some(Chosen::Loads(1, pick));
-            } else {
-                open.run(pick, actions);
-            }
+            open.choose(pick, actions);
             ctx.request_repaint();
         } else if closes {
             self.open = None;
@@ -294,6 +275,24 @@ impl Open {
         self.typing != Typing::Search || self.query.is_empty()
     }
 
+    /// Tell if the track of the window is gone.
+    fn is_gone(&self, controller: &Controller) -> bool {
+        let track = match self.goal {
+            SoundGoal::Add(track) => track,
+            SoundGoal::Replace(track) => Some(track),
+        };
+        track.is_some_and(|id| controller.project().track(id).is_none())
+    }
+
+    /// Read the sounds and the rows again if something of `key` changed.
+    fn read_sounds(&mut self, catalog: &Catalog, key: ListsKey) {
+        if self.key.as_ref() != Some(&key) {
+            self.make_sounds(catalog, &key);
+            self.key = Some(key);
+            self.make_rows();
+        }
+    }
+
     /// Note the sound of the try. The letters play notes when a try starts, and go
     /// back to the search when it ends.
     fn follow_try(&mut self, controller: &Controller) {
@@ -316,6 +315,27 @@ impl Open {
             Pick::Try(request) => Some(request.sound.clone()),
         };
         sound != self.tried && matches!(&sound, Some(TrySound::Item(item)) if is_plugin(item))
+    }
+
+    /// Take a new choice. A plugin loads after the window showed that it loads.
+    fn choose(&mut self, pick: Pick, actions: &mut Vec<Action>) {
+        self.error = None;
+        if self.loads_plugin(&pick) {
+            self.chosen = Some(Chosen::Loads(1, pick));
+        } else {
+            self.run(pick, actions);
+        }
+    }
+
+    /// Count the frames before a plugin loads, then load it.
+    fn load(&mut self, actions: &mut Vec<Action>) {
+        match self.chosen.take() {
+            Some(Chosen::Loads(0, pick)) => self.run(pick, actions),
+            Some(Chosen::Loads(frames, pick)) => {
+                self.chosen = Some(Chosen::Loads(frames - 1, pick));
+            }
+            other => self.chosen = other,
+        }
     }
 
     /// Give the actions of `pick`.

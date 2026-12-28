@@ -205,16 +205,14 @@ impl SounderApp {
                 .default_size(BROWSER_WIDTH)
                 .size_range(MIN_BROWSER_WIDTH..=ctx.content_rect().width() * MAX_PANEL_PART);
             let browser = line_light::show_sized_panel(panel, ui, |ui| {
-                browser::show(
-                    ui,
+                let shown = browser::Shown {
                     controller,
-                    &mut self.browser,
-                    self.settings.saved(),
-                    self.selection.track(),
-                    self.devices.channel(),
-                    false,
-                    actions,
-                );
+                    settings: self.settings.saved(),
+                    track: self.selection.track(),
+                    channel: self.devices.channel(),
+                    window: false,
+                };
+                browser::show(ui, &mut self.browser, &shown, actions);
             });
             browser_rect = Some(browser.response.rect);
         }
@@ -267,16 +265,14 @@ impl SounderApp {
                 // panel shows a channel: its strip has the frame.
                 let shown = || self.devices.shown_channel(controller);
                 let selected = Some(self.selected_channel().unwrap_or_else(shown));
-                mixer::show(
-                    ui,
+                let shown = mixer::Shown {
                     controller,
-                    &mut self.mixer,
-                    self.meters.levels(),
-                    self.meters.limiter_gain(),
+                    meters: self.meters.levels(),
+                    limiter_gain: self.meters.limiter_gain(),
                     selected,
                     keys,
-                    actions,
-                );
+                };
+                mixer::show(ui, &mut self.mixer, &shown, actions);
                 // The mark of a changed routing opens the rows.
                 let routing = self.mixer.routing;
                 if routing != self.settings.saved().mixer_routing {

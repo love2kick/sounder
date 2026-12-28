@@ -160,112 +160,58 @@ pub(super) fn pads_width(ui: &Ui, size: Vec2) -> f32 {
     columns * size.x + (columns - 1.0) * ui.spacing().item_spacing.x
 }
 
+/// The drum machine that a view shows.
+#[derive(Clone, Copy)]
+pub(super) struct Kit<'a> {
+    pub(super) controller: &'a Controller,
+    pub(super) track: TrackId,
+    pub(super) instrument: &'a InstrumentModel,
+}
+
 /// Show the 4 x 4 pads. Pad 1 is at the bottom left.
 ///
 /// `look` is the size of a pad and the pads that light now. A small pad
 /// shows its number and the start of its name: the hover text gives the name.
 pub(super) fn pads(
     ui: &mut Ui,
-    controller: &Controller,
-    track: TrackId,
-    instrument: &InstrumentModel,
+    kit: Kit<'_>,
     selected: &mut usize,
     look: (Vec2, &[bool; PADS]),
     actions: &mut Vec<Action>,
 ) {
-    let (size, lit) = look;
-    let small = size.x < PAD_SIZE.x;
-    let clipboard_id = Id::unique("drum-pad-clipboard");
-    let clipboard = ui.data(|d| d.get_temp::<(TrackId, usize)>(clipboard_id));
-    let held_id = Id::unique(("drum-pad-held", track.0));
+    let grid = PadGrid::new(ui, kit, look);
+    let held_id = Id::unique(("drum-pad-held", kit.track.0));
     let mut held = ui.data(|d| d.get_temp::<Option<usize>>(held_id)).flatten();
-    let notes = controller.pad_notes(track).unwrap_or([0; PADS]);
-    let palette = Palette::of_ui(ui);
-    let mutes = PadMutes::of(&instrument.params);
-    let silent = mutes.silent();
-    let uses = pad_uses(ui, controller, track);
     let mut rects = Vec::with_capacity(PADS);
     for row in (0..PADS / PAD_COLUMNS).rev() {
         ui.horizontal(|ui| {
             for column in 0..PAD_COLUMNS {
                 let pad = row * PAD_COLUMNS + column;
-                let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                rects.push((rect, track, pad));
-                let fill = if lit[pad] || held == Some(pad) {
-                    LIT_COLOR
-                } else if silent[pad] {
-                    palette.pad_silent
-                } else if pad == *selected {
-                    SELECTED_COLOR
-                } else {
-                    palette.pad
-                };
-                ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
-                if silent[pad] && pad == *selected {
-                    // The fill tells the silence, the frame the selection.
-                    let frame = Stroke::new(2.0, SELECTED_COLOR);
-                    ui.painter()
-                        .rect_stroke(rect, 4.0, frame, StrokeKind::Inside);
-                }
-                let name = pad_name(instrument, pad);
-                let note = sounder_dsp::param::note_name(notes[pad]);
-                let ink = if fill == palette.pad {
-                    palette.pad_text
-                } else if fill == palette.pad_silent {
-                    palette.pad_silent_text
-                } else {
-                    on_color(fill)
-                };
-                pad_text(ui, rect, small, (pad, &note, &name), &mutes, ink);
-                let mark = MARK_SIZE[usize::from(small)];
-                // On a small pad the two marks have just the room after the number "16".
-                let corner = rect.right_top() + Vec2::new(-1.0, 2.0);
-                mute_marks(ui.painter(), corner, mark, &mutes, pad);
-                use_mark(ui.painter(), rect, small, uses[pad], ink);
-                let used = use_text(uses[pad]);
-                let state = match silent_reason(&mutes, pad) {
-                    Some(reason) => format!(" {reason} A click still plays it."),
-                    None => String::new(),
-                };
-                let hover = format!(
-                    "Pad {} · {note}: {name}.{state}{used} Click to play and select: the height of the click \
-                     gives the velocity, Shift gives 127. Drop a sample, an effect or a device here. \
-                     Right-click for the menu.",
-                    pad + 1
-                );
-                match press_or_release(ui, &response, pad, &mut held) {
-                    Some(true) => {
+                let (rect, response) = ui.allocate_exact_size(grid.size, Sense::click());
+                rects.push((rect, kit.track, pad));
+                let hover = grid.paint(ui, rect, pad, (pad == *selected, held == Some(pad)));
+                if let Some(velocity) = grid.hit(ui, (rect, &response), pad, &mut held) {
+                    if velocity > 0 {
                         *selected = pad;
-                        let (y, shift) = ui.input(|i| {
-                            let y = i.pointer.press_origin().map_or(rect.center().y, |p| p.y);
-                            (y, i.modifiers.shift)
-                        });
-                        let velocity = pad_velocity(rect, y, shift);
-                        actions.push(SampleAction::PreviewPad(track, pad, velocity).into());
                     }
-                    Some(false) => actions.push(SampleAction::PreviewPad(track, pad, 0).into()),
-                    None => {}
+                    actions.push(SampleAction::PreviewPad(kit.track, pad, velocity).into());
                 }
-                let chain = sounder_model::ChainRef::Pad(track, pad);
-                crate::gui::dnd::item_target(ui, &response, controller, Place::Pad(track, pad), actions);
-                crate::gui::dnd::device_target(ui, &response, controller, chain, None, actions);
-                response.hint(hover).context_menu(|ui| {
-                    pad_menu(
-                        ui,
-                        controller,
-                        (track, pad),
-                        instrument,
-                        (clipboard, clipboard_id),
-                        actions,
-                    );
-                });
+                grid.take_drops(ui, &response, pad, actions);
+                response
+                    .hint(hover)
+                    .context_menu(|ui| grid.menu(ui, pad, actions));
             }
         });
     }
+    ui.data_mut(|d| d.insert_temp(held_id, held));
+    keep_rects(ui, rects);
+}
+
+/// Keep the places of the pads of this pass for [`pad_at`].
+fn keep_rects(ui: &Ui, rects: Vec<(Rect, TrackId, usize)>) {
     // Read the pass number outside the lock of the memory: the context lock is not reentrant.
     let pass = ui.ctx().cumulative_pass_nr();
     ui.data_mut(|d| {
-        d.insert_temp(held_id, held);
         let mut all = d.get_temp::<PadRects>(pad_rects_id()).unwrap_or_default();
         if all.pass != pass {
             all = PadRects {
@@ -276,6 +222,198 @@ pub(super) fn pads(
         all.rects.extend(rects);
         d.insert_temp(pad_rects_id(), all);
     });
+}
+
+/// The pads of one view and what all of them need.
+struct PadGrid<'a> {
+    kit: Kit<'a>,
+    /// The size of a pad.
+    size: Vec2,
+    /// The pads that light now.
+    lit: &'a [bool; PADS],
+    /// The MIDI note of each pad.
+    notes: [u8; PADS],
+    mutes: PadMutes,
+    /// The pads whose notes are silent.
+    silent: [bool; PADS],
+    /// The clips that use each pad.
+    uses: [PadUse; PADS],
+    palette: Palette,
+    /// The copied pad.
+    clipboard: Option<(TrackId, usize)>,
+}
+
+impl<'a> PadGrid<'a> {
+    /// Read the state of all pads.
+    fn new(ui: &Ui, kit: Kit<'a>, (size, lit): (Vec2, &'a [bool; PADS])) -> Self {
+        let mutes = PadMutes::of(&kit.instrument.params);
+        Self {
+            kit,
+            size,
+            lit,
+            notes: kit.controller.pad_notes(kit.track).unwrap_or([0; PADS]),
+            mutes,
+            silent: mutes.silent(),
+            uses: pad_uses(ui, kit.controller, kit.track),
+            palette: Palette::of_ui(ui),
+            clipboard: ui.data(|d| d.get_temp(clipboard_id())),
+        }
+    }
+
+    /// Paint a pad with its texts and marks. Give its hover text.
+    fn paint(&self, ui: &Ui, rect: Rect, pad: usize, (selected, held): (bool, bool)) -> String {
+        let (palette, silent) = (&self.palette, self.silent[pad]);
+        let small = self.size.x < PAD_SIZE.x;
+        let fill = if self.lit[pad] || held {
+            LIT_COLOR
+        } else if silent {
+            palette.pad_silent
+        } else if selected {
+            SELECTED_COLOR
+        } else {
+            palette.pad
+        };
+        ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+        if silent && selected {
+            // The fill tells the silence, the frame the selection.
+            let frame = Stroke::new(2.0, SELECTED_COLOR);
+            ui.painter()
+                .rect_stroke(rect, 4.0, frame, StrokeKind::Inside);
+        }
+        let name = pad_name(self.kit.instrument, pad);
+        let note = sounder_dsp::param::note_name(self.notes[pad]);
+        let ink = if fill == palette.pad {
+            palette.pad_text
+        } else if fill == palette.pad_silent {
+            palette.pad_silent_text
+        } else {
+            on_color(fill)
+        };
+        pad_text(ui, rect, small, (pad, &note, &name), &self.mutes, ink);
+        let mark = MARK_SIZE[usize::from(small)];
+        // On a small pad the two marks have just the room after the number "16".
+        let corner = rect.right_top() + Vec2::new(-1.0, 2.0);
+        mute_marks(ui.painter(), corner, mark, &self.mutes, pad);
+        use_mark(ui.painter(), rect, small, self.uses[pad], ink);
+        self.hover_text(pad, &note, &name)
+    }
+
+    /// Give the hover text of a pad.
+    fn hover_text(&self, pad: usize, note: &str, name: &str) -> String {
+        let used = use_text(self.uses[pad]);
+        let state = match silent_reason(&self.mutes, pad) {
+            Some(reason) => format!(" {reason} A click still plays it."),
+            None => String::new(),
+        };
+        format!(
+            "Pad {} · {note}: {name}.{state}{used} Click to play and select: the height of the click \
+             gives the velocity, Shift gives 127. Drop a sample, an effect or a device here. \
+             Right-click for the menu.",
+            pad + 1
+        )
+    }
+
+    /// Give the velocity of a press on a pad, 0 for its release, else `None`.
+    fn hit(
+        &self,
+        ui: &Ui,
+        (rect, response): (Rect, &egui::Response),
+        pad: usize,
+        held: &mut Option<usize>,
+    ) -> Option<u8> {
+        if !press_or_release(ui, response, pad, held)? {
+            return Some(0);
+        }
+        let (y, shift) = ui.input(|i| {
+            let y = i.pointer.press_origin().map_or(rect.center().y, |p| p.y);
+            (y, i.modifiers.shift)
+        });
+        Some(pad_velocity(rect, y, shift))
+    }
+
+    /// Take a browser item or a device that the pointer drops on a pad.
+    fn take_drops(
+        &self,
+        ui: &Ui,
+        response: &egui::Response,
+        pad: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let (controller, track) = (self.kit.controller, self.kit.track);
+        let place = Place::Pad(track, pad);
+        crate::gui::dnd::item_target(ui, response, controller, place, actions);
+        let chain = ChainRef::Pad(track, pad);
+        crate::gui::dnd::device_target(ui, response, controller, chain, None, actions);
+    }
+
+    /// Show the right-click menu of a pad.
+    fn menu(&self, ui: &mut Ui, pad: usize, actions: &mut Vec<Action>) {
+        let track = self.kit.track;
+        mute_items(ui, (track, pad), &self.mutes, actions);
+        self.sample_items(ui, pad, actions);
+        ui.separator();
+        if ui.button("Copy pad").clicked() {
+            ui.data_mut(|d| d.insert_temp(clipboard_id(), (track, pad)));
+            ui.close();
+        }
+        if let Some(from) = self.clipboard
+            && ui.button("Paste pad").clicked()
+        {
+            actions.push(SampleAction::CopyPad(from, (track, pad)).into());
+            ui.close();
+        }
+        ui.separator();
+        ui.menu_button("Voice", |ui| self.voice_items(ui, pad, actions));
+        ui.menu_button("Map mute and solo", |ui| {
+            for (param, text) in [
+                (mute_param(pad), "MIDI learn: mute"),
+                (solo_param(pad), "MIDI learn: solo"),
+            ] {
+                let target = LearnTarget::Instrument(track, param);
+                crate::gui::session::learn_items(ui, self.kit.controller, target, text, actions);
+            }
+        });
+    }
+
+    /// Show the menu items for the sample of a pad.
+    fn sample_items(&self, ui: &mut Ui, pad: usize, actions: &mut Vec<Action>) {
+        let track = self.kit.track;
+        if ui.button("Load sample…").clicked() {
+            actions.push(DialogAction::Sample(track, pad).into());
+            ui.close();
+        }
+        if self.kit.instrument.sample(pad).is_some() && ui.button("Clear sample").clicked() {
+            actions.push(SampleAction::Clear(track, pad).into());
+            ui.close();
+        }
+        if ui
+            .button("Hot-swap sample")
+            .hint(crate::gui::browser::SAMPLE_SWAP_HINT)
+            .clicked()
+        {
+            let name = self.kit.controller.chain_name(ChainRef::Pad(track, pad));
+            actions.push(BrowserAction::HotSwap(Place::Pad(track, pad), name).into());
+            ui.close();
+        }
+    }
+
+    /// Show the voices of a pad.
+    fn voice_items(&self, ui: &mut Ui, pad: usize, actions: &mut Vec<Action>) {
+        let param = pad_param(pad, VOICE);
+        let current = self.kit.instrument.params.get(param).copied();
+        for (index, name) in VOICE_NAMES.iter().enumerate() {
+            let value = index as f32;
+            if ui.selectable_label(current == Some(value), *name).clicked() {
+                actions.push(InstrumentAction::Param(self.kit.track, param, value).into());
+                ui.close();
+            }
+        }
+    }
+}
+
+/// The place of the copied pad in the egui memory.
+fn clipboard_id() -> Id {
+    Id::unique("drum-pad-clipboard")
 }
 
 /// Paint the two lines of a pad: its number with its `note`, and its `name`. A small pad has
@@ -380,66 +518,4 @@ pub(super) fn mute_items(
         ui.close();
     }
     ui.separator();
-}
-
-/// Show the right-click menu of a pad. `clipboard` is the copied pad and the
-/// ID of its place in the memory.
-fn pad_menu(
-    ui: &mut Ui,
-    controller: &Controller,
-    (track, pad): (TrackId, usize),
-    instrument: &InstrumentModel,
-    (clipboard, clipboard_id): (Option<(TrackId, usize)>, Id),
-    actions: &mut Vec<Action>,
-) {
-    let mutes = PadMutes::of(&instrument.params);
-    mute_items(ui, (track, pad), &mutes, actions);
-    if ui.button("Load sample…").clicked() {
-        actions.push(DialogAction::Sample(track, pad).into());
-        ui.close();
-    }
-    if instrument.sample(pad).is_some() && ui.button("Clear sample").clicked() {
-        actions.push(SampleAction::Clear(track, pad).into());
-        ui.close();
-    }
-    if ui
-        .button("Hot-swap sample")
-        .hint(crate::gui::browser::SAMPLE_SWAP_HINT)
-        .clicked()
-    {
-        let name = controller.chain_name(ChainRef::Pad(track, pad));
-        actions.push(BrowserAction::HotSwap(Place::Pad(track, pad), name).into());
-        ui.close();
-    }
-    ui.separator();
-    if ui.button("Copy pad").clicked() {
-        ui.data_mut(|d| d.insert_temp(clipboard_id, (track, pad)));
-        ui.close();
-    }
-    if let Some(from) = clipboard
-        && ui.button("Paste pad").clicked()
-    {
-        actions.push(SampleAction::CopyPad(from, (track, pad)).into());
-        ui.close();
-    }
-    ui.separator();
-    ui.menu_button("Voice", |ui| {
-        let current = instrument.params.get(pad_param(pad, VOICE)).copied();
-        for (index, name) in VOICE_NAMES.iter().enumerate() {
-            let value = index as f32;
-            if ui.selectable_label(current == Some(value), *name).clicked() {
-                actions.push(InstrumentAction::Param(track, pad_param(pad, VOICE), value).into());
-                ui.close();
-            }
-        }
-    });
-    ui.menu_button("Map mute and solo", |ui| {
-        for (param, text) in [
-            (mute_param(pad), "MIDI learn: mute"),
-            (solo_param(pad), "MIDI learn: solo"),
-        ] {
-            let target = LearnTarget::Instrument(track, param);
-            crate::gui::session::learn_items(ui, controller, target, text, actions);
-        }
-    });
 }

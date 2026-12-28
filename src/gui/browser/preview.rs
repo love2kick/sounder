@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver};
 use eframe::egui::{self, RichText, Sense, Stroke, Ui, vec2};
 
 use super::keys::PresetTarget;
-use super::{BrowserUi, walk};
+use super::{BrowserUi, Shown, walk};
 use crate::browser::{BrowserItem, Entry, Kind};
 use crate::controller::{Controller, Place, TriedSample, TryRequest, TrySound, TryView};
 use crate::gui::actions::{Action, SoundAction};
@@ -222,11 +222,10 @@ pub(super) fn hear(target: &PresetTarget, entry: &Entry, actions: &mut Vec<Actio
 
 /// Show what a double-click or Enter does with the selected item, and the
 /// facts of a selected audio file.
-pub(super) fn where_line<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
+pub(super) fn where_line(
     ui: &mut Ui,
-    controller: &Controller,
     state: &mut BrowserUi,
-    place: &F,
+    shown: &Shown<'_>,
     note: Option<&str>,
 ) {
     let Some(entry) = state.selected_entry().cloned() else {
@@ -238,7 +237,8 @@ pub(super) fn where_line<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>
             .hint("Drag an item to a track, a chain, a slot or a pad.");
         return;
     };
-    let text = match controller.plan_item_drop(&entry.item, place(&entry.item, &state.hot_swap)) {
+    let place = shown.place(&entry.item, state.hot_swap.as_ref());
+    let text = match shown.controller.plan_item_drop(&entry.item, place) {
         Ok(plan) => format!(
             "Double-click or Enter: {}. Drag: any track, chain or slot.",
             plan.doing

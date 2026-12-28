@@ -10,7 +10,7 @@ use sounder_ui::cell;
 use super::actions::{Action, DialogAction};
 use crate::controller::{ClipRef, Controller};
 use crate::gui::info::Hint;
-use pads::{SMALL_PAD_SIZE, pads, pads_width};
+use pads::{Kit, SMALL_PAD_SIZE, pads, pads_width};
 
 mod pad_editor;
 mod pad_handles;
@@ -178,18 +178,15 @@ pub fn show(
     };
     let rows = TITLE_ROW + if tools_row { TOOLS_ROW } else { 0.0 };
     let room = Vec2::new(room(size), view.y - rows);
+    let kit = Kit {
+        controller,
+        track,
+        instrument,
+    };
     sounder_ui::widgets::parts_row(ui, |ui, lines| {
         ui.vertical(|ui| {
             let look = (size, &lights(ui, controller, track));
-            pads(
-                ui,
-                controller,
-                track,
-                instrument,
-                &mut selected,
-                look,
-                actions,
-            );
+            pads(ui, kit, &mut selected, look, actions);
         });
         lines.next(ui);
         ui.vertical(|ui| {

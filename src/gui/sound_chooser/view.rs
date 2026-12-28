@@ -6,7 +6,7 @@ use eframe::egui::{
 
 use super::goal::SoundGoal;
 use super::rows::Row;
-use super::sounds::Choice;
+use super::sounds::{Choice, Sound};
 use super::{Open, Pick, Typing, search_id};
 use crate::controller::Controller;
 use crate::gui::info::Hint;
@@ -139,16 +139,20 @@ impl Open {
         if taken {
             return Some(Pick::Take(sound.choice.clone()));
         }
-        let request = || {
-            let Row::Sound(index, _) = self.rows.get(self.selected)? else {
-                return None;
-            };
-            let Row::Sound(_, name) = self.path_row(*index) else {
-                return None;
-            };
-            self.goal.try_request(&sound.choice, &name, &sound.tags)
+        tries.then(|| self.try_pick()).flatten()
+    }
+
+    /// Give the try of the selected row, or `None` for a row without a sound.
+    fn try_pick(&self) -> Option<Pick> {
+        let Row::Sound(index, _) = self.rows.get(self.selected)? else {
+            return None;
         };
-        tries.then(request).flatten().map(Pick::Try)
+        let Row::Sound(_, name) = self.path_row(*index) else {
+            return None;
+        };
+        let sound = self.sounds.get(*index)?;
+        let request = self.goal.try_request(&sound.choice, &name, &sound.tags);
+        request.map(Pick::Try)
     }
 
     /// Show the text of a search without a result, with a way out of it.
@@ -200,27 +204,13 @@ impl Open {
             let hint = "Hear this sound in the song before you choose it (Space)";
             *tries |= play.hint(hint).clicked();
         }
-        let rect = rect.with_max_x(button.left());
-        let text = rect.with_min_x(rect.left() + 8.0);
-        let note = Rect::from_min_max(
-            eframe::egui::pos2(rect.right() - NOTE, rect.top()),
-            eframe::egui::pos2(rect.right() - 2.0, rect.bottom()),
-        );
-        // A row without a note has the full width for its name.
-        let text = if sound.note.is_empty() {
-            text
-        } else {
-            text.with_max_x(note.left() - 4.0)
-        };
-        let color = match sound.choice {
-            Choice::NoInstrument => ui.visuals().text_color(),
-            _ => ui.visuals().strong_text_color(),
-        };
-        let look = (TextStyle::Body.resolve(ui.style()), color);
-        cut_text(ui, text, name, look, Align2::LEFT_CENTER);
-        let look = (label_font(ui.style()), ui.visuals().text_color());
-        cut_text(ui, note, &sound.note, look, Align2::RIGHT_CENTER);
-        let hint = match &sound.choice {
+        paint_texts(ui, rect.with_max_x(button.left()), name, sound);
+        Some(response.hint(self.row_hint(sound, name)))
+    }
+
+    /// Give the hint of the row `name` with `sound`.
+    fn row_hint(&self, sound: &Sound, name: &str) -> String {
+        match &sound.choice {
             Choice::Default => "The track of Ctrl+Shift+T".to_owned(),
             Choice::FactoryDefault => {
                 "Each new MIDI track has the instrument Synth again. The preset file stays"
@@ -237,7 +227,29 @@ impl Open {
                 };
                 format!("{name}. Space: hear it. Double-click: {verb}\n{tags}")
             }
-        };
-        Some(response.hint(hint))
+        }
     }
+}
+
+/// Paint the name and the note of `sound` in the row `rect`.
+fn paint_texts(ui: &Ui, rect: Rect, name: &str, sound: &Sound) {
+    let text = rect.with_min_x(rect.left() + 8.0);
+    let note = Rect::from_min_max(
+        eframe::egui::pos2(rect.right() - NOTE, rect.top()),
+        eframe::egui::pos2(rect.right() - 2.0, rect.bottom()),
+    );
+    // A row without a note has the full width for its name.
+    let text = if sound.note.is_empty() {
+        text
+    } else {
+        text.with_max_x(note.left() - 4.0)
+    };
+    let color = match sound.choice {
+        Choice::NoInstrument => ui.visuals().text_color(),
+        _ => ui.visuals().strong_text_color(),
+    };
+    let look = (TextStyle::Body.resolve(ui.style()), color);
+    cut_text(ui, text, name, look, Align2::LEFT_CENTER);
+    let look = (label_font(ui.style()), ui.visuals().text_color());
+    cut_text(ui, note, &sound.note, look, Align2::RIGHT_CENTER);
 }

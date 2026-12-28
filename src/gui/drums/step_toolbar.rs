@@ -77,32 +77,13 @@ pub(super) fn resolution_name(step: f64) -> &'static str {
 /// Show the toolbar of the step view: step length, step count, swing, the
 /// velocity of new steps and the pattern menu. Give the velocity of new steps.
 pub(super) fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) -> u8 {
-    let (track, settings, length) = (pattern.track, &pattern.settings, pattern.length);
-    let notes = pattern.midi.notes();
     let velocity_id = Id::unique("drum-step-velocity");
     let mut velocity = ui.data(|d| d.get_temp::<u8>(velocity_id)).unwrap_or(100);
     ui.horizontal_wrapped(|ui| {
-        let quarter = f64::from(TICKS_PER_QUARTER);
-        let current = resolution_name(settings.step);
         ui.label("Step");
-        ComboBox::from_id_salt(("drum-resolution", track.0))
-            .selected_text(current)
-            .show_ui(ui, |ui| {
-                for (name, divisor) in RESOLUTIONS {
-                    if ui.selectable_label(current == name, name).clicked() {
-                        let new = StepSettings {
-                            step: quarter * 4.0 / f64::from(divisor),
-                            ..settings.clone()
-                        };
-                        let new_length = pattern.count as f64 * new.step;
-                        let notes =
-                            settings.convert(notes, &pattern.pitches, length, &new, new_length);
-                        actions.push(pattern.replace(notes, new_length, new, "Step length"));
-                    }
-                }
-            });
+        step_length(ui, pattern, actions);
         ui.label("Steps");
-        ComboBox::from_id_salt(("drum-count", track.0))
+        ComboBox::from_id_salt(("drum-count", pattern.track.0))
             .selected_text(pattern.count.to_string())
             .show_ui(ui, |ui| {
                 for new_count in STEP_COUNTS {
@@ -115,27 +96,7 @@ pub(super) fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Acti
                 }
             });
         ui.label("Swing");
-        let swing_id = Id::unique(("drum-swing", track.0));
-        let mut swing = ui
-            .data(|d| d.get_temp::<f32>(swing_id))
-            .unwrap_or(settings.swing);
-        // At most `50 %`.
-        let text = format!("{:.0} %", swing * 100.0);
-        let response = cell::slider_cell(ui, &mut swing, 0.0..=MAX_SWING, &text, 4);
-        // The clip gets the value at the end of the movement: one undo step.
-        if response.dragged() || wheel::is_turning(ui.ctx(), response.id) {
-            ui.data_mut(|d| d.insert_temp(swing_id, swing));
-        } else {
-            ui.data_mut(|d| d.remove::<f32>(swing_id));
-            if (swing - settings.swing).abs() > f32::EPSILON {
-                let new = StepSettings {
-                    swing,
-                    ..settings.clone()
-                };
-                let notes = settings.convert(notes, &pattern.pitches, length, &new, length);
-                actions.push(pattern.replace(notes, length, new, "Swing"));
-            }
-        }
+        swing(ui, pattern, actions);
         ui.label("Velocity");
         ui.add(DragValue::new(&mut velocity).range(1..=127))
             .hint("The velocity of new steps");
@@ -143,6 +104,61 @@ pub(super) fn toolbar(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Acti
     });
     ui.data_mut(|d| d.insert_temp(velocity_id, velocity));
     velocity
+}
+
+/// Show the menu of the step lengths.
+fn step_length(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
+    let settings = &pattern.settings;
+    let quarter = f64::from(TICKS_PER_QUARTER);
+    let current = resolution_name(settings.step);
+    ComboBox::from_id_salt(("drum-resolution", pattern.track.0))
+        .selected_text(current)
+        .show_ui(ui, |ui| {
+            for (name, divisor) in RESOLUTIONS {
+                if ui.selectable_label(current == name, name).clicked() {
+                    let new = StepSettings {
+                        step: quarter * 4.0 / f64::from(divisor),
+                        ..settings.clone()
+                    };
+                    let new_length = pattern.count as f64 * new.step;
+                    let notes = settings.convert(
+                        pattern.midi.notes(),
+                        &pattern.pitches,
+                        pattern.length,
+                        &new,
+                        new_length,
+                    );
+                    actions.push(pattern.replace(notes, new_length, new, "Step length"));
+                }
+            }
+        });
+}
+
+/// Show the slider of the swing. The clip gets the value at the end of the movement: one
+/// undo step.
+fn swing(ui: &mut Ui, pattern: &Pattern<'_>, actions: &mut Vec<Action>) {
+    let (settings, length) = (&pattern.settings, pattern.length);
+    let swing_id = Id::unique(("drum-swing", pattern.track.0));
+    let mut swing = ui
+        .data(|d| d.get_temp::<f32>(swing_id))
+        .unwrap_or(settings.swing);
+    // At most `50 %`.
+    let text = format!("{:.0} %", swing * 100.0);
+    let response = cell::slider_cell(ui, &mut swing, 0.0..=MAX_SWING, &text, 4);
+    if response.dragged() || wheel::is_turning(ui.ctx(), response.id) {
+        ui.data_mut(|d| d.insert_temp(swing_id, swing));
+    } else {
+        ui.data_mut(|d| d.remove::<f32>(swing_id));
+        if (swing - settings.swing).abs() > f32::EPSILON {
+            let new = StepSettings {
+                swing,
+                ..settings.clone()
+            };
+            let notes = pattern.midi.notes();
+            let notes = settings.convert(notes, &pattern.pitches, length, &new, length);
+            actions.push(pattern.replace(notes, length, new, "Swing"));
+        }
+    }
 }
 
 /// Show the page row: the bars of a page, "Used rows" and a button for each
@@ -224,23 +240,15 @@ fn bar_buttons(
     state: &mut PageState,
 ) {
     let bars = pages.bars();
-    let mut marks = vec![false; bars];
-    for note in pattern.midi.notes() {
-        let bar = pages.bar_of((note.start / pattern.settings.step).max(0.0) as usize);
-        if bar < bars && pattern.pitches.contains(&note.pitch) {
-            marks[bar] = true;
-        }
-    }
     let height = ui.spacing().interact_size.y;
     let width = (ui.available_width() / bars as f32).min(BAR_WIDTH);
     let (area, _) = ui.allocate_exact_size(Vec2::new(width * bars as f32, height), Sense::hover());
-    let palette = Palette::of_ui(ui);
     // A narrow bar has no room for its number: then each 4th or 16th bar has one.
     let every = [1, 4, 16]
         .into_iter()
         .find(|every| width * *every as f32 >= BAR_NUMBER_WIDTH)
         .unwrap_or(bars);
-    for (bar, marked) in marks.into_iter().enumerate() {
+    for (bar, marked) in marked_bars(pattern, pages).into_iter().enumerate() {
         let left = area.left() + bar as f32 * width;
         let rect = Rect::from_min_size(Pos2::new(left, area.top()), Vec2::new(width, height));
         let id = Id::unique(("drum-bar", pattern.track.0, bar));
@@ -254,38 +262,78 @@ fn bar_buttons(
             "Show the page with this bar. A bar with steps has a mark. \"Follow\" turns the page \
              while the clip plays.",
         );
-        let plays = playing.is_some_and(|step| pages.bar_of(step) == bar);
-        let fill = if plays {
+        let look = BarLook {
+            plays: playing.is_some_and(|step| pages.bar_of(step) == bar),
+            shown,
+            marked,
+            hovered: response.hovered(),
+            number: bar.is_multiple_of(every).then_some(bar + 1),
+        };
+        look.paint(ui, rect.shrink2(Vec2::new(1.0_f32.min(width / 8.0), 1.0)));
+        if response.clicked() {
+            state.bar = bar;
+        }
+    }
+}
+
+/// Tell for each bar if it has steps of a pad.
+fn marked_bars(pattern: &Pattern<'_>, pages: &Pages) -> Vec<bool> {
+    let bars = pages.bars();
+    let mut marks = vec![false; bars];
+    for note in pattern.midi.notes() {
+        let bar = pages.bar_of((note.start / pattern.settings.step).max(0.0) as usize);
+        if bar < bars && pattern.pitches.contains(&note.pitch) {
+            marks[bar] = true;
+        }
+    }
+    marks
+}
+
+/// What the button of a bar shows.
+struct BarLook {
+    /// The bar plays now.
+    plays: bool,
+    /// The bar is on the page.
+    shown: bool,
+    /// The bar has steps.
+    marked: bool,
+    /// The pointer is on the button.
+    hovered: bool,
+    /// The number of the bar, or `None` without room for it.
+    number: Option<usize>,
+}
+
+impl BarLook {
+    /// Paint the button in `inner`.
+    fn paint(&self, ui: &Ui, inner: Rect) {
+        let palette = Palette::of_ui(ui);
+        let fill = if self.plays {
             palette.step[2]
         } else {
-            palette.step[usize::from(!shown)]
+            palette.step[usize::from(!self.shown)]
         };
-        let inner = rect.shrink2(Vec2::new(1.0_f32.min(width / 8.0), 1.0));
         let painter = ui.painter();
         painter.rect_filled(inner, CornerRadius::same(2), fill);
-        if marked {
+        if self.marked {
             let mark = inner.with_min_y(inner.bottom() - 3.0);
             painter.rect_filled(mark, 0.0, STEP_COLOR);
         }
-        if shown || response.hovered() {
-            let color = if shown {
+        if self.shown || self.hovered {
+            let color = if self.shown {
                 palette.selected
             } else {
                 palette.text
             };
             painter.rect_stroke(inner, 2.0, Stroke::new(1.0, color), StrokeKind::Inside);
         }
-        if bar.is_multiple_of(every) {
+        if let Some(number) = self.number {
             painter.text(
                 Pos2::new(inner.left() + 4.0, inner.center().y - 1.0),
                 Align2::LEFT_CENTER,
-                (bar + 1).to_string(),
+                number.to_string(),
                 crate::gui::label_font(ui.style()),
                 palette.text,
             );
-        }
-        if response.clicked() {
-            state.bar = bar;
         }
     }
 }

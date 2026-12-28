@@ -45,6 +45,7 @@ mod interact;
 mod keys;
 mod layout;
 mod menus;
+mod params;
 mod side;
 mod zoom;
 
@@ -125,6 +126,60 @@ struct State {
     knob: Option<(String, usize, f32, f64)>,
 }
 
+impl State {
+    /// Open the graph of the sub-patch module `id` of the open graph.
+    fn open_sub_patch(&mut self, id: ModuleId) {
+        self.path.push(id);
+        self.selected.clear();
+        self.camera.pan = Vec2::ZERO;
+    }
+}
+
+/// The open level of a patch: what all parts of the graph view read.
+#[derive(Clone, Copy)]
+struct OpenGraph<'a> {
+    owner: PatchOwner,
+    patch: &'a Patch,
+    /// The graph of `patch` that shows.
+    graph: &'a Graph,
+    cache: &'a Cache,
+}
+
+impl OpenGraph<'_> {
+    /// Give a copy of the patch with `edit` on the graph at `path`, as an action of
+    /// one undo step `label`, or `None` if the graph is gone.
+    fn edit(
+        &self,
+        path: &[ModuleId],
+        label: &str,
+        edit: impl FnOnce(&mut Graph),
+    ) -> Option<Action> {
+        let mut patch = self.patch.clone();
+        edit(patch.graph.graph_at_mut(path)?);
+        Some(Action::Synth(SynthAction::SetPatch(
+            self.owner,
+            Box::new(patch),
+            label.to_owned(),
+            None,
+        )))
+    }
+
+    /// Give the action that removes cable `index` of the graph at `path`.
+    fn remove_cable(&self, path: &[ModuleId], index: usize) -> Option<Action> {
+        self.edit(path, "Remove cable", |g| {
+            if index < g.cables.len() {
+                g.cables.remove(index);
+            }
+        })
+    }
+
+    /// Give the title of module `id`, or an empty text.
+    fn title(&self, id: ModuleId) -> String {
+        let module = self.graph.module(id);
+        module.map(|m| m.title()).unwrap_or_default()
+    }
+}
+
 /// Give the ID of the editor state of `owner`.
 fn state_id(owner: PatchOwner) -> Id {
     Id::unique(("patch editor", owner_key(owner)))
@@ -162,25 +217,6 @@ pub fn has_keys(ctx: &egui::Context) -> bool {
         .is_some_and(|last| last + 1 >= pass)
 }
 
-/// Give a copy of the patch of `owner` with `edit` on the graph at `path`,
-/// as an action of one undo step `label`, or `None` if the graph is gone.
-fn edit_graph(
-    patch: &Patch,
-    owner: PatchOwner,
-    path: &[ModuleId],
-    label: &str,
-    edit: impl FnOnce(&mut Graph),
-) -> Option<Action> {
-    let mut patch = patch.clone();
-    edit(patch.graph.graph_at_mut(path)?);
-    Some(Action::Synth(SynthAction::SetPatch(
-        owner,
-        Box::new(patch),
-        label.to_owned(),
-        None,
-    )))
-}
-
 /// Show the editor of the patch of `owner`: the view buttons, then the
 /// panel or the graph. `panel` shows the panel (the knobs of the device).
 /// `in_tab` tells if the editor is the content of a patch tab.
@@ -209,6 +245,35 @@ fn show(
         state.path.pop();
     }
     let cache = cache(ui, owner, patch, &state.path);
+    view_row(
+        ui,
+        controller,
+        (owner, in_tab),
+        &cache,
+        &mut state.view,
+        actions,
+    );
+    match state.view {
+        View::Panel => panel(ui, patch, false, actions),
+        View::EditPanel => panel(ui, patch, true, actions),
+        View::Graph => {
+            path_bar(ui, patch, &mut state);
+            graph_view(ui, (owner, patch), &cache, &mut state, actions);
+        }
+    }
+    ui.data_mut(|d| d.insert_temp(id, state));
+}
+
+/// Show the buttons over the editor: the views, the status, "Save patch…" and, outside of a tab
+/// (`in_tab`), the buttons for more room.
+fn view_row(
+    ui: &mut Ui,
+    controller: &Controller,
+    (owner, in_tab): (PatchOwner, bool),
+    cache: &Cache,
+    shown: &mut View,
+    actions: &mut Vec<Action>,
+) {
     ui.horizontal(|ui| {
         for (view, text, hint) in [
             (View::Panel, "Panel", "The panel: the face of the device"),
@@ -221,15 +286,15 @@ fn show(
         ] {
             // The tabs of the shared synth window style (see `synth_ui::tabs`).
             if ui
-                .selectable_label(state.view == view, RichText::new(text).strong())
+                .selectable_label(*shown == view, RichText::new(text).strong())
                 .hint(hint)
                 .clicked()
             {
-                state.view = view;
+                *shown = view;
             }
         }
         ui.separator();
-        status(ui, &cache);
+        status(ui, cache);
         if ui
             .small_button("Save patch…")
             .hint("Save the patch with its knobs as a preset with a name and tags: it shows in the browser under Patches")
@@ -248,37 +313,47 @@ fn show(
             super::patch_window::button(ui, patch_tab(owner));
         }
     });
-    match state.view {
-        View::Panel => panel(ui, patch, false, actions),
-        View::EditPanel => panel(ui, patch, true, actions),
-        View::Graph => {
-            path_bar(ui, patch, &mut state);
-            ui.horizontal_top(|ui| {
-                // The graph fits the visible part of the device panel: its
-                // own view moves with the wheel, not the panel.
-                let visible = ui.clip_rect().intersect(ui.available_rect_before_wrap());
-                let width = (visible.width() - SIDE_WIDTH - 8.0).max(240.0);
-                let height = (visible.height() - 6.0).max(MIN_HEIGHT);
-                graph(
-                    ui,
-                    owner,
-                    patch,
-                    &cache,
-                    &mut state,
-                    vec2(width, height),
-                    actions,
-                );
-                ui.vertical(|ui| {
-                    ui.set_width(SIDE_WIDTH);
-                    egui::ScrollArea::vertical()
-                        .id_salt(id.with("side"))
-                        .max_height(height)
-                        .show(ui, |ui| side(ui, owner, patch, &cache, &mut state, actions));
-                });
-            });
+}
+
+/// Show the graph of the open level and its side panel.
+fn graph_view(
+    ui: &mut Ui,
+    (owner, patch): (PatchOwner, &Patch),
+    cache: &Cache,
+    state: &mut State,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal_top(|ui| {
+        // The graph fits the visible part of the device panel: its
+        // own view moves with the wheel, not the panel.
+        let visible = ui.clip_rect().intersect(ui.available_rect_before_wrap());
+        let width = (visible.width() - SIDE_WIDTH - 8.0).max(240.0);
+        let height = (visible.height() - 6.0).max(MIN_HEIGHT);
+        let open = |state: &State| {
+            let graph = patch.graph.graph_at(&state.path)?;
+            Some(OpenGraph {
+                owner,
+                patch,
+                graph,
+                cache,
+            })
+        };
+        if let Some(open) = open(state) {
+            graph(ui, open, state, vec2(width, height), actions);
         }
-    }
-    ui.data_mut(|d| d.insert_temp(id, state));
+        ui.vertical(|ui| {
+            ui.set_width(SIDE_WIDTH);
+            egui::ScrollArea::vertical()
+                .id_salt(state_id(owner).with("side"))
+                .max_height(height)
+                .show(ui, |ui| {
+                    // A double-click in the graph can open a sub-patch.
+                    if let Some(open) = open(state) {
+                        side(ui, open, state, actions);
+                    }
+                });
+        });
+    });
 }
 
 /// Show a Sounder Patch device: the editor with the panel of the knobs of

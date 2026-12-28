@@ -143,9 +143,14 @@ impl SounderApp {
                 // The window has its own keys: the list always has them there.
                 browser.set_keys(true);
                 egui::CentralPanel::default().show(ui, |ui| {
-                    browser::show(
-                        ui, controller, browser, settings, track, channel, true, actions,
-                    );
+                    let shown = browser::Shown {
+                        controller,
+                        settings,
+                        track,
+                        channel,
+                        window: true,
+                    };
+                    browser::show(ui, browser, &shown, actions);
                 });
                 save = watch.update(ui.ctx());
                 if ui.input(|i| i.viewport().close_requested()) {

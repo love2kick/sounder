@@ -1,9 +1,9 @@
 //! The width of the strips: the controls and the zoom with the wheel.
 
-use eframe::egui::{Button, Pos2, Role, Sense, Slider, Ui, Vec2, WidgetInfo, vec2};
+use eframe::egui::{Button, Pos2, Rect, Role, Sense, Slider, Ui, Vec2, WidgetInfo, vec2};
 
 use super::MixerUi;
-use super::layout::Columns;
+use super::layout::{Columns, Places, zoomed_offset};
 use crate::gui::info::Hint;
 use crate::settings::{DEFAULT_STRIP_WIDTH, MAX_STRIP_WIDTH, MIN_STRIP_WIDTH};
 
@@ -17,15 +17,66 @@ const WIDTH_SLIDER: f32 = 80.0;
 /// step of a wheel changes the width by about 13 %.
 pub(super) const WHEEL_ZOOM: f32 = 0.5;
 
+/// The pointer over the mixer in one frame.
+pub(super) struct Pointer {
+    /// Tells if the pointer is over the mixer.
+    pub(super) over: bool,
+    /// The zoom of the wheel with Ctrl: 1 for no zoom.
+    pub(super) zoom: f32,
+    /// The place of the pointer if it is over the mixer.
+    place: Option<Pos2>,
+}
+
+impl Pointer {
+    /// Read the pointer. `area` is the area of the mixer.
+    pub(super) fn new(ui: &Ui, area: Rect) -> Self {
+        let over = ui.rect_contains_pointer(area);
+        let (zoom, place) = ui.input(|i| (i.zoom_delta(), i.pointer.latest_pos()));
+        Self {
+            over,
+            zoom: if over { zoom } else { 1.0 },
+            place: place.filter(|_| over),
+        }
+    }
+}
+
+impl MixerUi {
+    /// Note the width of the strips, and take the wheel. Give the new scroll of the tracks
+    /// after a change of the width or a turn of the wheel.
+    pub(super) fn take_scroll(
+        &mut self,
+        ui: &Ui,
+        places: &Places<'_>,
+        pointer: &Pointer,
+    ) -> Option<f32> {
+        let columns = &places.columns;
+        let mut offset = None;
+        if self.shown_width > 0.0 && self.shown_width != columns.width {
+            let zoomed = pointer.place.filter(|_| pointer.zoom != 1.0);
+            offset = Some(zoomed_offset(&places.row, self, columns, zoomed));
+        }
+        self.shown_width = columns.width;
+        if let Some(place) = pointer.place
+            && !(places.body.contains(place) && scrolls_itself(columns, place))
+        {
+            let way = take_wheel(ui, places.tall);
+            if way != 0.0 {
+                offset = Some(offset.unwrap_or(self.offset) - way);
+            }
+        }
+        offset.map(|offset| offset.clamp(0.0, columns.max_offset()))
+    }
+}
+
 /// Tell if the area of the strips at `pointer` takes the wheel for its own scroll.
-pub(super) fn scrolls_itself(columns: &Columns, pointer: Pos2) -> bool {
+fn scrolls_itself(columns: &Columns, pointer: Pos2) -> bool {
     let mut areas = columns.areas.iter().zip(columns.scrolls());
     areas.any(|(area, scrolls)| scrolls && area.x_range().contains(pointer.x))
 }
 
 /// Take the way of the wheel to the side in points. While the strips scroll up
 /// and down (`tall`), the wheel without Shift is for that.
-pub(super) fn take_wheel(ui: &Ui, tall: bool) -> f32 {
+fn take_wheel(ui: &Ui, tall: bool) -> f32 {
     ui.input_mut(|input| {
         let delta = &mut input.smooth_scroll_delta;
         let way = if tall { delta.x } else { delta.x + delta.y };

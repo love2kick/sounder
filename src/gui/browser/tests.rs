@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use sounder_engine::{DeviceKind, ReturnId};
 use sounder_plugin::Owner;
 

@@ -4,64 +4,38 @@ use eframe::egui::{self, Frame, Key, Modifiers, Ui};
 use sounder_engine::{ChannelTarget, TrackId};
 
 use super::preview::{hear, stop_sound};
-use super::{BrowserUi, candidates};
+use super::{BrowserUi, Shown, candidates};
 use crate::browser::{BrowserItem, Entry, Kind};
 use crate::controller::{Controller, Place, TryRequest, TrySound};
 use crate::gui::actions::{Action, AskNameAction, BrowserAction, SoundAction};
-use crate::settings::Settings;
 
 /// Use the keys of the list: Up and Down move the selection, Ctrl+Up and Ctrl+Down go
 /// to the next row that the person did not hear, Enter adds the item, Space plays a
 /// preview, Esc gives the keys back to the views. During the try of a sound, Enter on
 /// its row keeps it. Right, Left and Shift+Right are for the candidates. Esc ends one
 /// thing at a time: the try, the compare, the hot-swap of a sample, then the keys.
-pub(super) fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
+pub(super) fn list_keys(
     ui: &Ui,
-    (controller, settings): (&Controller, &Settings),
     state: &mut BrowserUi,
-    place: &F,
+    shown: &Shown<'_>,
     target: &PresetTarget,
     actions: &mut Vec<Action>,
 ) {
-    // A slow frame can have many presses of a held key: each one is a step.
-    let (steps, held, unheard) = ui.input_mut(|i| {
-        let held = i.events.iter().any(|event| {
-            matches!(
-                event,
-                egui::Event::Key {
-                    key: Key::ArrowDown | Key::ArrowUp,
-                    pressed: true,
-                    repeat: true,
-                    ..
-                }
-            )
-        });
-        let mut count = |modifiers, key| i.count_and_consume_key(modifiers, key) as isize;
-        let steps = count(Modifiers::NONE, Key::ArrowDown) - count(Modifiers::NONE, Key::ArrowUp);
-        let down = count(Modifiers::COMMAND, Key::ArrowDown) > 0;
-        let up = count(Modifiers::COMMAND, Key::ArrowUp) > 0;
-        (steps, held, (down != up).then_some(down))
-    });
+    let controller = shown.controller;
+    let Steps {
+        steps,
+        held,
+        unheard,
+    } = Steps::take(ui);
     let [enter, space, escape] = ui.input_mut(|i| {
         [Key::Enter, Key::Space, Key::Escape].map(|key| i.consume_key(Modifiers::NONE, key))
     });
     if escape {
-        state.rest.cancel();
-        state.note = None;
-        if target.tried.is_some() || controller.try_loads() {
-            actions.push(SoundAction::DropTry.into());
-        } else if state.compare.is_some() {
-            state.end_compare();
-            stop_sound(controller, target, actions);
-        } else if target.sample_swap.is_some() {
-            state.hot_swap = None;
-        } else {
-            state.keys = false;
-        }
+        go_back(controller, state, target, actions);
         return;
     }
     let moved = match unheard {
-        Some(down) => state.walk_unheard(ui, controller, settings.heard_marks, down),
+        Some(down) => state.walk_unheard(ui, controller, shown.settings.heard_marks, down),
         None => steps != 0 && state.walk(ui, steps),
     };
     if enter || space {
@@ -90,11 +64,72 @@ pub(super) fn list_keys<F: Fn(&BrowserItem, &Option<(Place, String)>) -> Place>(
     if enter && target.hears(&entry) && state.hot_swap.is_none() {
         actions.push(SoundAction::KeepTry.into());
     } else if enter {
-        let place = place(&entry.item, &state.hot_swap);
+        let place = shown.place(&entry.item, state.hot_swap.as_ref());
         state.use_entry(target, &entry, place, actions);
     }
     if space {
         hear(target, &entry, actions);
+    }
+}
+
+/// The presses of the arrow keys in one frame.
+struct Steps {
+    /// The rows down, or up with a negative number. A slow frame can have many presses of
+    /// a held key: each one is a step.
+    steps: isize,
+    /// Tells if the person holds a key.
+    held: bool,
+    /// Ctrl+Down (`true`) or Ctrl+Up: go to a row that the person did not hear.
+    unheard: Option<bool>,
+}
+
+impl Steps {
+    /// Take the keys from the input.
+    fn take(ui: &Ui) -> Self {
+        ui.input_mut(|i| {
+            let held = i.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::Key {
+                        key: Key::ArrowDown | Key::ArrowUp,
+                        pressed: true,
+                        repeat: true,
+                        ..
+                    }
+                )
+            });
+            let mut count = |modifiers, key| i.count_and_consume_key(modifiers, key) as isize;
+            let steps =
+                count(Modifiers::NONE, Key::ArrowDown) - count(Modifiers::NONE, Key::ArrowUp);
+            let down = count(Modifiers::COMMAND, Key::ArrowDown) > 0;
+            let up = count(Modifiers::COMMAND, Key::ArrowUp) > 0;
+            Self {
+                steps,
+                held,
+                unheard: (down != up).then_some(down),
+            }
+        })
+    }
+}
+
+/// End one thing after Esc: the try, the compare, the hot-swap of a sample, or the keys.
+fn go_back(
+    controller: &Controller,
+    state: &mut BrowserUi,
+    target: &PresetTarget,
+    actions: &mut Vec<Action>,
+) {
+    state.rest.cancel();
+    state.note = None;
+    if target.tried.is_some() || controller.try_loads() {
+        actions.push(SoundAction::DropTry.into());
+    } else if state.compare.is_some() {
+        state.end_compare();
+        stop_sound(controller, target, actions);
+    } else if target.sample_swap.is_some() {
+        state.hot_swap = None;
+    } else {
+        state.keys = false;
     }
 }
 

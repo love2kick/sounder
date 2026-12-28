@@ -5,6 +5,7 @@ use sounder_engine::{ChannelTarget, TrackId};
 use sounder_model::{Project, TrackModel};
 
 use super::{MixerUi, StripSize, routing_rows, strip};
+use crate::controller::Controller;
 use crate::gui::groups::{self, BAND};
 use crate::settings::{MAX_STRIP_WIDTH, MIN_STRIP_WIDTH};
 
@@ -39,7 +40,7 @@ const HIGH_ROWS_FADER: f32 = 140.0;
 pub(super) const EFFECT_LINES: usize = 4;
 
 /// The room for a scroll bar in points: under the strips and at the right.
-pub(super) const SCROLL_BAR_ROOM: f32 = 14.0;
+const SCROLL_BAR_ROOM: f32 = 14.0;
 
 /// The sizes of the strips for the mixer area: the same for each strip.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -217,6 +218,55 @@ impl Columns {
     /// Give the largest scroll of the tracks in points.
     pub(super) fn max_offset(&self) -> f32 {
         (self.contents[0] - self.areas[0].width()).max(0.0)
+    }
+}
+
+/// The places of all parts of the mixer in one frame.
+pub(super) struct Places<'a> {
+    /// The visible tracks: with the gaps only until [`place_tracks`].
+    pub(super) row: Vec<TrackPlace<'a>>,
+    pub(super) columns: Columns,
+    pub(super) layout: Layout,
+    /// The area under the titles.
+    pub(super) body: Rect,
+    /// Tells if the strips are higher than `body`: they scroll up and down.
+    pub(super) tall: bool,
+}
+
+impl<'a> Places<'a> {
+    /// Divide `area` for the channels of the project.
+    pub(super) fn new(area: Rect, mixer: &MixerUi, controller: &'a Controller) -> Self {
+        let project = controller.project();
+        let returns = project.returns().len();
+        let row = track_row(project);
+        let gaps = row.last().map_or(0.0, |last| last.left);
+        let divide = |area: Rect| Columns::new(area, mixer.strips, (row.len(), gaps), returns);
+        let body = area.with_min_y(area.top() + HEADER);
+        let mut columns = divide(area);
+        let mut layout = Layout {
+            width: columns.width,
+            bands: row.iter().map(|t| t.groups.len()).max().unwrap_or(0),
+            routing: mixer.routing,
+            effect_lines: 1,
+            rows: strip::Rows::HIGH,
+            // The master shows its loudness in two rows and the cue volume in the third one.
+            send_rows: returns.max(2 + usize::from(controller.cue_db().is_some())),
+            fader: MIN_FADER,
+        }
+        .fit(body.height() - columns.bar());
+        // A low area scrolls: its scroll bar is at the right edge.
+        let tall = layout.height() + columns.bar() > body.height();
+        if tall {
+            columns = divide(area.with_max_x(area.right() - SCROLL_BAR_ROOM));
+            layout.width = columns.width;
+        }
+        Self {
+            row,
+            columns,
+            layout,
+            body,
+            tall,
+        }
     }
 }
 

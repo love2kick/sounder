@@ -211,7 +211,13 @@ impl BrowserUi {
             _ => uses.cloned().unwrap_or_default(),
         };
         let key = wanted.into_owned();
-        Lists::new(&self.catalog, &self.order, &self.index, key, uses)
+        Lists::new(
+            self.items.catalog(),
+            self.items.order(),
+            self.items.index(),
+            key,
+            uses,
+        )
     }
 
     /// Let the next frame sort the lists with the use counts of then.

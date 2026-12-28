@@ -150,138 +150,209 @@ fn lane_menu(ui: &mut Ui, rect: Rect) -> StepLane {
 pub(super) fn step_lane(
     ui: &mut Ui,
     cells: &CellView<'_>,
-    pad: usize,
-    name: &str,
+    (pad, name): (usize, &str),
     steps_left: f32,
     actions: &mut Vec<Action>,
 ) {
     let pattern = cells.pattern;
-    let pitch = pattern.pitches[pad];
     let left = ui.cursor().left();
     let right = steps_left + cells.page.len() as f32 * cells.width;
     let (row_rect, _) = ui.allocate_exact_size(
         Vec2::new(right - left + HANDLE_WIDTH, LANE_HEIGHT),
         Sense::hover(),
     );
-    let lane = Rect::from_x_y_ranges(steps_left..=right, row_rect.y_range());
-    let kind = lane_menu(
-        ui,
-        Rect::from_min_max(row_rect.min, Pos2::new(steps_left, row_rect.bottom())),
-    );
-    let center =
-        |index: usize| steps_left + ((index - cells.page.start) as f32 + 0.5) * cells.width;
-    let y_of = |value: i8| lane.bottom() - lane.height() * kind.part_of(value);
-    let painter = ui.painter();
-    let palette = Palette::of_ui(ui);
-    cut_text(
-        ui,
-        Rect::from_x_y_ranges(
-            left + 4.0..=steps_left - COLUMN_GAP,
-            lane.top()..=lane.bottom() - 2.0,
-        ),
-        &format!("{} · {name}", pad + 1),
-        (crate::gui::label_font(ui.style()), palette.text),
-        Align2::LEFT_BOTTOM,
-    );
-    painter.rect_filled(lane, CornerRadius::same(2), palette.lane);
+    let rect = Rect::from_x_y_ranges(steps_left..=right, row_rect.y_range());
+    let menu = Rect::from_min_max(row_rect.min, Pos2::new(steps_left, row_rect.bottom()));
+    let lane = LaneView {
+        cells,
+        pad,
+        kind: lane_menu(ui, menu),
+        rect,
+        row: (pattern.settings)
+            .row_length(pattern.pitches[pad], pattern.count)
+            .max(1),
+    };
+    lane.paint_back(ui, left, name);
     let response = ui
         .interact(
-            lane,
+            rect,
             Id::unique(("drum-step-lane", pattern.track.0)),
             Sense::click_and_drag(),
         )
-        .hint(kind.hint());
-    let step_at = |x: f32| {
-        let column = ((x - steps_left) / cells.width).max(0.0) as usize;
-        cells.page.start + column.min(cells.page.len().saturating_sub(1))
-    };
-    let value_at = |y: f32| kind.value_at((lane.bottom() - y) / lane.height());
+        .hint(lane.kind.hint());
     let pointer = response.interact_pointer_pos();
     // A click sets one step, like a drag that does not move.
     let span = drag_span(ui, &response)
         .or_else(|| pointer.filter(|_| response.clicked()).map(|at| (at, at)));
     // The new values while the drag runs: from the press to the pointer.
-    let line = span.map(|(from, to)| {
-        let (start, end) = (step_at(from.x), step_at(to.x));
-        let (low, high) = (start.min(end), start.max(end));
-        (low..=high)
+    let line = span.map(|(from, to)| lane.line(from, to));
+    // The step whose value shows as text: over the narrow cells, more texts do not fit.
+    let named = span.map(|(_, to)| lane.step_at(to.x));
+    lane.paint_bars(ui, line.as_deref(), named);
+    if response.double_clicked()
+        && let Some(at) = pointer
+    {
+        lane.reset(at, actions);
+    } else if (response.drag_stopped() || response.clicked())
+        && let Some(line) = line
+    {
+        lane.set(line, actions);
+    }
+}
+
+/// The lane of one pad in one frame.
+struct LaneView<'a> {
+    cells: &'a CellView<'a>,
+    pad: usize,
+    /// The value that the lane shows.
+    kind: StepLane,
+    /// The place of the bars.
+    rect: Rect,
+    /// The row length in steps.
+    row: usize,
+}
+
+impl LaneView<'_> {
+    /// The center of step `index` on the screen.
+    fn center(&self, index: usize) -> f32 {
+        let column = (index - self.cells.page.start) as f32;
+        self.rect.left() + (column + 0.5) * self.cells.width
+    }
+
+    /// The height of `value` on the screen.
+    fn y_of(&self, value: i8) -> f32 {
+        self.rect.bottom() - self.rect.height() * self.kind.part_of(value)
+    }
+
+    /// The value at the height `y`.
+    fn value_at(&self, y: f32) -> i8 {
+        self.kind
+            .value_at((self.rect.bottom() - y) / self.rect.height())
+    }
+
+    /// The step of the page at `x`, or the nearest one.
+    fn step_at(&self, x: f32) -> usize {
+        let page = &self.cells.page;
+        let column = ((x - self.rect.left()) / self.cells.width).max(0.0) as usize;
+        page.start + column.min(page.len().saturating_sub(1))
+    }
+
+    /// The line that no change has: the bottom for the velocity, else the middle.
+    fn base(&self) -> f32 {
+        match self.kind {
+            StepLane::Velocity => self.rect.bottom(),
+            StepLane::Offset(_) => self.y_of(0),
+        }
+    }
+
+    /// Give the values of the steps on the line from `from` to `to`.
+    fn line(&self, from: Pos2, to: Pos2) -> Vec<(usize, i8)> {
+        let (start, end) = (self.step_at(from.x), self.step_at(to.x));
+        (start.min(end)..=start.max(end))
             .map(|index| {
-                let x = center(index);
+                let x = self.center(index);
                 let part = if (to.x - from.x).abs() < 1.0 {
                     1.0
                 } else {
                     ((x - from.x) / (to.x - from.x)).clamp(0.0, 1.0)
                 };
-                (index, value_at(from.y + (to.y - from.y) * part))
+                (index, self.value_at(from.y + (to.y - from.y) * part))
             })
-            .collect::<Vec<_>>()
-    });
-    let base = match kind {
-        StepLane::Velocity => lane.bottom(),
-        StepLane::Offset(_) => {
-            painter.hline(
-                lane.x_range(),
-                y_of(0),
-                palette.stroke(1.0, palette.grid_line),
-            );
-            y_of(0)
+            .collect()
+    }
+
+    /// Paint the name of the pad from `left` to the bars, and the ground of the bars.
+    fn paint_back(&self, ui: &Ui, left: f32, name: &str) {
+        let palette = Palette::of_ui(ui);
+        let lane = self.rect;
+        cut_text(
+            ui,
+            Rect::from_x_y_ranges(
+                left + 4.0..=lane.left() - COLUMN_GAP,
+                lane.top()..=lane.bottom() - 2.0,
+            ),
+            &format!("{} · {name}", self.pad + 1),
+            (crate::gui::label_font(ui.style()), palette.text),
+            Align2::LEFT_BOTTOM,
+        );
+        ui.painter()
+            .rect_filled(lane, CornerRadius::same(2), palette.lane);
+    }
+
+    /// Paint the bars of the page with the values of `line` during a drag. `named` is
+    /// the step under the pointer.
+    fn paint_bars(&self, ui: &Ui, line: Option<&[(usize, i8)]>, named: Option<usize>) {
+        if let StepLane::Offset(_) = self.kind {
+            let palette = Palette::of_ui(ui);
+            let stroke = palette.stroke(1.0, palette.grid_line);
+            ui.painter().hline(self.rect.x_range(), self.base(), stroke);
         }
-    };
-    let row = pattern.settings.row_length(pitch, pattern.count).max(1);
-    let notes = pattern.midi.notes();
-    // The step whose value shows as text: over the narrow cells, more texts do not fit.
-    let named = span.map(|(_, to)| step_at(to.x));
-    for index in cells.page.clone() {
-        let Some(step) = pattern.settings.read(notes, pitch, index % row) else {
-            continue;
-        };
-        let preview = line
-            .as_ref()
-            .and_then(|l| l.iter().find(|(i, _)| *i == index % row))
-            .map(|(_, v)| *v);
-        let value = preview.unwrap_or(kind.get(&step));
+        let pattern = self.cells.pattern;
+        let pitch = pattern.pitches[self.pad];
+        let notes = pattern.midi.notes();
+        for index in self.cells.page.clone() {
+            let first = index % self.row;
+            let Some(step) = pattern.settings.read(notes, pitch, first) else {
+                continue;
+            };
+            let preview = line
+                .and_then(|l| l.iter().find(|(i, _)| *i == first))
+                .map(|(_, v)| *v);
+            let value = preview.unwrap_or(self.kind.get(&step));
+            let shows = match self.kind {
+                StepLane::Velocity => preview.is_some() && index < self.row,
+                StepLane::Offset(_) => named == Some(index),
+            };
+            self.paint_bar(ui, index, value, shows);
+        }
+    }
+
+    /// Paint the bar of step `index`, with its value as a text if `shows`.
+    fn paint_bar(&self, ui: &Ui, index: usize, value: i8, shows: bool) {
+        let (x, y, base) = (self.center(index), self.y_of(value), self.base());
         // A step without a change shows a thin bar on the middle line.
-        let (top, bottom) = (y_of(value).min(base - 1.0), y_of(value).max(base));
-        let half = cells.width / 2.0 - 1.5;
-        let bar = Rect::from_x_y_ranges(center(index) - half..=center(index) + half, top..=bottom);
-        let alpha = if index >= row { 70 } else { 220 };
-        let color = step_color(alpha, cells.silent[pad]);
-        painter.rect_filled(bar, CornerRadius::same(1), color);
-        let shows = match kind {
-            StepLane::Velocity => preview.is_some() && index < row,
-            StepLane::Offset(_) => named == Some(index),
-        };
+        let (top, bottom) = (y.min(base - 1.0), y.max(base));
+        let half = self.cells.width / 2.0 - 1.5;
+        let bar = Rect::from_x_y_ranges(x - half..=x + half, top..=bottom);
+        let alpha = if index >= self.row { 70 } else { 220 };
+        let color = step_color(alpha, self.cells.silent[self.pad]);
+        ui.painter().rect_filled(bar, CornerRadius::same(1), color);
         if shows {
             // The text of an offset is on the other side of the middle line, in the lane.
-            let (y, align) = match kind {
+            let (y, align) = match self.kind {
                 StepLane::Velocity => (bar.top() - 1.0, Align2::CENTER_BOTTOM),
                 StepLane::Offset(_) if value > 0 => (base + 2.0, Align2::CENTER_TOP),
                 StepLane::Offset(_) => (base - 2.0, Align2::CENTER_BOTTOM),
             };
-            painter.text(
-                Pos2::new(center(index), y),
+            ui.painter().text(
+                Pos2::new(x, y),
                 align,
-                kind.text(value),
+                self.kind.text(value),
                 crate::gui::label_font(ui.style()),
-                palette.strong,
+                Palette::of_ui(ui).strong,
             );
         }
     }
-    if response.double_clicked()
-        && let Some(at) = pointer
-    {
-        let value = match kind {
-            StepLane::Velocity => cells.velocity.min(127) as i8,
+
+    /// Give the step at `at` the velocity of new steps, or no change against the pad.
+    fn reset(&self, at: Pos2, actions: &mut Vec<Action>) {
+        let value = match self.kind {
+            StepLane::Velocity => self.cells.velocity.min(127) as i8,
             StepLane::Offset(_) => 0,
         };
-        actions.push(pattern.set_lane(pitch, kind, &[(step_at(at.x) % row, value)]));
-    } else if (response.drag_stopped() || response.clicked())
-        && let Some(line) = line
-    {
+        let values = [(self.step_at(at.x) % self.row, value)];
+        let pattern = self.cells.pattern;
+        actions.push(pattern.set_lane(pattern.pitches[self.pad], self.kind, &values));
+    }
+
+    /// Give the steps the values of `line`.
+    fn set(&self, line: Vec<(usize, i8)>, actions: &mut Vec<Action>) {
         // The copies of a shorter row change with their first step.
-        let changes: Vec<(usize, i8)> = line.into_iter().filter(|(i, _)| *i < row).collect();
+        let mut changes = line;
+        changes.retain(|(index, _)| *index < self.row);
         if !changes.is_empty() {
-            actions.push(pattern.set_lane(pitch, kind, &changes));
+            let pattern = self.cells.pattern;
+            actions.push(pattern.set_lane(pattern.pitches[self.pad], self.kind, &changes));
         }
     }
 }

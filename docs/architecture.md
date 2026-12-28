@@ -156,7 +156,7 @@ The text names the development phase that added or measured a function
   behind it. `src/gui/clip_editor/pitch_view.rs` has the first view of a clip and
   the scroll bar.
 - A drag that makes notes (`src/gui/clip_editor/pen.rs`) or steps (`StepPaint` in
-  `src/gui/drums.rs`) changes only the state of the window. The release changes
+  `src/gui/drums/step_paint.rs`) changes only the state of the window. The release changes
   the clip: one undo step and one new render graph. A drag of steps keeps its row
   and the range that the pointer reached, so a fast pointer leaves no hole.
 - `src/gui/devices.rs` has the device panel (the keys are in `devices/keys.rs`, the drops in
@@ -1307,7 +1307,7 @@ and panics. `assets/macos/Info.plist` declares the file type.
   `bus` for a return track or the master. With a bus, no track is selected:
   Delete removes nothing. The project view saves only a track. The keys of the mixer
   work only while `edit_key_owner` gives the mixer.
-- The step view (`src/gui/drums.rs`) shows one page of a clip (`Pages`). A step
+- The step view (`src/gui/drums/step_view.rs`) shows one page of a clip (`Pages`). A step
   belongs to the bar of its start. The page is in the egui memory for each clip. Rows
   out of the view draw nothing, and a row reads only its own notes.
 - The step view does not keep its own data. `StepSettings` in a MIDI clip
@@ -1500,7 +1500,7 @@ until the next graph.
   measure takes 0.3 ms for a kick and 50 ms for 30 s of stereo. `SharedBuffers` keeps it
   with the buffer. Without equal loudness the gain is 0.7.
 - `src/gui/browser/walk.rs` has the walk with the keys. `Rest` gives a row one time
-  when the selection rested on it for 150 ms, and `hear` in `src/gui/browser.rs` is the one
+  when the selection rested on it for 150 ms, and `hear` in `src/gui/browser/preview.rs` is the one
   place that starts the sound of a row (click, Space, rest). `Controller::heard_item`
   gives the item whose sound started last with a count: the browser adds the mark
   "✓" to its key (`Heard`, at most 5000 keys, only in memory). Thus a file that
@@ -2568,7 +2568,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/device_panels.rs` | The table of the device panels: the panel of each device kind |
 | `src/gui/panel_window.rs` | The type of a device panel, the button "Large", the list of the open large windows, the keys of a panel |
 | `src/gui/large_view.rs` | The large windows of the device panels |
-| `src/gui/patch_editor.rs`, `patch_editor/zoom.rs` | The graph of a Sounder Patch, and its camera: the place, the zoom, the zoom keys and buttons |
+| `src/gui/patch_editor.rs`, `patch_editor/{graph,layout,cache,zoom}.rs` | The graph of a Sounder Patch: its state, the painting, the places of the modules and cables, the kept data of the graph, the camera |
+| `src/gui/patch_editor/{interact,menus,side,params,keys}.rs` | The pointer and the keys in the graph, the menus, the side panel and one parameter of a module |
 | `src/gui/patch_window.rs`, `patch_samples.rs` | The large window of a patch, and the rows of its samples |
 | `src/controller/compare.rs`, `compare/saved.rs`, `crates/sounder-model/src/compare.rs` | The A/B compare and "Mutate", the A/B part of the project file, and the other side in the model |
 | `src/gui/chain_patch.rs`, `src/controller/chain_patch.rs` | A Sounder Patch in a rack chain: its panel, its samples and its values |
@@ -2600,7 +2601,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
 | `src/controller/impulse_jobs.rs` | The impulses of the convolution reverbs: worker, new graph, pictures |
 | `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
-| `src/gui/drums.rs`, `src/gui/drums/pad_editor.rs` | The pads and the step view, the editor of the selected pad |
+| `src/gui/drums.rs`, `src/gui/drums/pads.rs`, `src/gui/drums/pad_editor.rs` | The drum machine: the grid of the pads, the editor of the selected pad |
+| `src/gui/drums/{step_view,step_toolbar,step_grid,step_cell,step_lane,step_paint}.rs` | The step view: the page of the clip, the row of its buttons, the rows of the pads, one step with its clicks and its menu, the lane of the velocity and the chance, the drag that sets steps |
 | `src/gui/drums/pad_handles.rs` | The handles on the pictures of the pad: sample part, envelope, cutoff |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
 | `src/gui/actions.rs` | `Action`: what the views ask for, one variant for each subject, and `apply` |
@@ -2608,7 +2610,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/menus.rs`   | The shared items of the right-click menus and the track colors |
 | `src/gui/menus/`     | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
 | `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
-| `src/gui/mixer/`      | The parts of the Mixer view: `strip.rs` (a strip), `bars.rs` (the sends and the pan), `routing_rows.rs` ("Routing") |
+| `src/gui/mixer.rs`, `src/gui/mixer/{areas,layout,width,drag}.rs` | The Mixer view: its state and its keys, the three areas, the sizes, the width of the strips with the zoom, the drag of a track |
+| `src/gui/mixer/{strip,bars,routing_rows}.rs` | A strip, the sends and the pan, "Routing" |
 | `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |
 | `src/settings.rs`     | User settings file and platform folders       |
 | `src/presets.rs`      | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
@@ -2618,7 +2621,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/browser.rs`      | Browser catalog: built-in devices, plugins, presets, kits, samples, user folders, search |
 | `src/browser/sort.rs`, `src/browser/uses.rs` | The order of the browser lists and the use counts |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
-| `src/gui/browser.rs`, `src/gui/browser/lists.rs`, `src/gui/browser/sort_menu.rs`, `src/gui/browser/walk.rs` | Browser panel: sections, search, sort, double-click, drag and drop, hot-swap, the walk with the keys, the marks |
+| `src/gui/browser.rs`, `src/gui/browser/{items,lists,rows,head}.rs` | Browser panel: its state and the steps of a frame, the scan, the sections, the list with its rows, the parts over and under the list |
+| `src/gui/browser/{keys,walk,preview,candidates,sort_menu,drops}.rs` | The keys, the walk, the preview and the info box, the candidates with the compare, the sort menu, the drops |
 | `src/preview_level.rs` | The loudness, the peak and the gain of a preview |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
 | `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |
@@ -2659,7 +2663,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/main_loop.rs` | The event loop of the window, with the work of the plugin windows |
 | `src/controller/automation_groups.rs`, `usual_params.rs` | The parameters for automation in groups, the main parameters of each device, the parameter that the user moved last |
 | `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |
-| `src/gui/sound_chooser.rs` | The window "Add instrument", also "Replace instrument" |
+| `src/gui/sound_chooser.rs`, `src/gui/sound_chooser/{goal,sounds,rows,view}.rs` | The window "Add instrument", also "Replace instrument": its state, the goal, the sounds, the rows, the content |
 | `src/gui/edge_scroll.rs` | The scroll of a view while a drag is at its edge |
 | `src/gui/track_name.rs` | The text field that renames a track in its header |
 | `src/gui/automation_chooser.rs` | The window "Add automation" with its search, and the item "Add automation" of the knob menus |
