@@ -483,7 +483,7 @@ impl Editor<'_> {
         );
         // The release belongs to the pad of the press.
         let key = held.unwrap_or(pad);
-        match super::press_or_release(ui, &play, key, &mut held) {
+        match super::pads::press_or_release(ui, &play, key, &mut held) {
             Some(true) => actions.push(SampleAction::PreviewPad(track, key, VELOCITY).into()),
             Some(false) => actions.push(SampleAction::PreviewPad(track, key, 0).into()),
             None => {}

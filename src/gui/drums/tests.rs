@@ -1,3 +1,8 @@
+use sounder_model::Step;
+
+use super::step_paint::StepPaint;
+use super::step_toolbar::resolution_name;
+use super::step_view::Pages;
 use super::*;
 
 #[test]

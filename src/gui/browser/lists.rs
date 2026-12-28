@@ -150,7 +150,7 @@ impl Lists {
         let mut own: Vec<(u8, Section)> = Vec::new();
         for category in Category::FIXED.into_iter().chain(folders) {
             let title = match category {
-                Category::Folder(index) => &super::folder_title(&catalog.folders[index]),
+                Category::Folder(index) => &super::rows::folder_title(&catalog.folders[index]),
                 _ => category.title(),
             };
             let salt = format!("{category:?}");

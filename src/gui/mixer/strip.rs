@@ -21,8 +21,9 @@ use sounder_ui::format::reduction_text;
 use sounder_ui::level::gain_to_fader;
 use sounder_ui::widgets::{meter_scale, stereo_meter, stereo_meter_width, volume_fader};
 
+use super::super::menus;
 use super::bars::{self, cut_text, level_text};
-use super::{Context, MixerUi, drag_handle, menus, routing_rows};
+use super::{Context, MixerUi, drag_handle, routing_rows};
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::{Action, DeviceAction, MixerAction, PluginAction, SelectAction};
 use crate::gui::devices;

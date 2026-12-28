@@ -1,4 +1,8 @@
+use sounder_engine::TrackId;
+
+use super::layout::{EFFECT_LINES, GROUP_GAP, fit_width};
 use super::*;
+use crate::settings::MIN_STRIP_WIDTH;
 
 #[test]
 fn strips_get_narrower_until_all_channels_fit() {

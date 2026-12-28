@@ -1,5 +1,11 @@
+use std::path::PathBuf;
+
+use sounder_engine::TrackId;
+
 use super::*;
 use crate::browser::{ScanInput, scan};
+use crate::controller::NewTrack;
+use crate::presets;
 
 fn catalog() -> Catalog {
     scan(&ScanInput {

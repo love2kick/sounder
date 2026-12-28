@@ -11,8 +11,9 @@ use sounder_model::{
 };
 use sounder_ui::cell;
 
+use super::super::menus;
+use super::Context;
 use super::strip::{Channel, Kind, part};
-use super::{Context, menus};
 use crate::controller::{LearnTarget, percent};
 use crate::gui::actions::{Action, MixerAction, RoutingAction};
 use crate::gui::info::Hint;

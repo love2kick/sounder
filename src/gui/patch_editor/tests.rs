@@ -1,3 +1,10 @@
+use eframe::egui::pos2;
+use sounder_patch::ModuleKind;
+use sounder_patch::library::Rate;
+
+use super::cache::local_id;
+use super::graph::fit;
+use super::layout::{curve, distance_to_segment};
 use super::*;
 
 #[test]

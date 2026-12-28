@@ -1,3 +1,6 @@
+use eframe::egui::{Pos2, Rect};
+
+use super::pads::{pad_velocity, press_or_release};
 use super::*;
 
 #[test]
