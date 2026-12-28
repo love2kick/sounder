@@ -1,12 +1,38 @@
+use super::migrate::{DRUM_PARAMS_25, DRUM_PARAMS_30, PAD_OUTPUT, PAD_PARAMS, visit_file_devices};
 use super::*;
+use crate::automation::AutomationLane;
 use crate::automation::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope};
+use crate::clip::{ClipModel, ClipParams, ClipSource};
+use crate::device::DeviceModel;
 use crate::device::{DeviceId, DeviceKind};
+use crate::mapping::{KeyMapping, MidiMapping};
 use crate::midi::Note;
+use crate::midi::{
+    InstrumentKind, InstrumentModel, MidiArrangementClip, MidiClip, SampleWarp, SampleZone,
+    SamplerSample,
+};
+use crate::notes::{LastEdits, ProjectNote};
+use crate::plugin::PluginRef;
 use crate::project::{ChannelTarget, ReturnId};
+use crate::project::{MidiInputRoute, MidiOutputRoute, Monitor, Project, TrackId, TrackModel};
+use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel, SlotClip, SlotModel};
 use crate::session::{FollowAction, FollowKind};
+use crate::timeline::{AudioTimelineClip, TimelineClip, TimelineContent};
+use sounder_core::buffer::AudioBuffer;
+use sounder_core::warp::{WarpMarker, WarpMode};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+mod migration;
 mod paths;
 mod round_trip;
+mod version_52;
+mod version_53;
+mod version_54;
+mod version_55;
+mod version_56;
+mod version_57;
 mod versions_1_30;
 mod versions_31_57;
 

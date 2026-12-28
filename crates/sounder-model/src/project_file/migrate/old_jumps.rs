@@ -71,12 +71,12 @@ fn macro_parameters(rack: &RackModel) -> impl Iterator<Item = (DeviceId, usize)>
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::transport;
-    use super::super::{FORMAT_VERSION, ProjectFile};
     use super::*;
     use crate::automation::{AutomationPoint, Envelope};
     use crate::mapping::{LearnTarget, MidiMapping};
     use crate::project::{ChannelTarget, Project};
+    use crate::project_file::tests::transport;
+    use crate::project_file::{FORMAT_VERSION, ProjectFile};
     use crate::rack::{MacroMap, RackChain};
 
     /// A device of an older file keeps its values. Each kind of control of a step sets

@@ -1,10 +1,11 @@
 //! Version 54 adds the oversampling of the Distortion. It comes after the old values, and a missing
 //! value has its default: `migrate` changes nothing.
 
-use super::tests::transport;
-use super::{FORMAT_VERSION, ProjectFile, visit_file_devices};
+use super::transport;
 use crate::device::DeviceKind;
 use crate::project::{ChannelTarget, Project};
+use crate::project_file::migrate::visit_file_devices;
+use crate::project_file::{FORMAT_VERSION, ProjectFile};
 
 /// The number of values of a Distortion of version 53.
 const OLD: usize = 83;

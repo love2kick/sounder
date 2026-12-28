@@ -1,11 +1,12 @@
 //! Version 52 adds values of the utility, the spectrum analyzer and the loudness meter. All come
 //! after the old ones, and a missing value has its default: `migrate` changes nothing.
 
-use super::tests::transport;
-use super::{FORMAT_VERSION, ProjectFile, visit_file_devices};
+use super::transport;
 use crate::automation::AutomationTarget;
 use crate::device::DeviceKind;
 use crate::project::{ChannelTarget, Project};
+use crate::project_file::migrate::visit_file_devices;
+use crate::project_file::{FORMAT_VERSION, ProjectFile};
 
 /// A file of version 51 keeps its short value lists. No range got longer: no device has the mark
 /// for old ranges, also if a modulator moves it.

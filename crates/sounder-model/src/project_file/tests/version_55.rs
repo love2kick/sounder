@@ -1,10 +1,10 @@
 //! Version 55 adds the A/B compare of an instrument. An older file has none: `migrate` changes
 //! nothing.
 
-use super::tests::transport;
-use super::{FORMAT_VERSION, ProjectFile};
+use super::transport;
 use crate::midi::{InstrumentKind, InstrumentModel};
 use crate::project::Project;
+use crate::project_file::{FORMAT_VERSION, ProjectFile};
 
 /// An instrument of a file of version 54 has no A/B compare and keeps its values.
 #[test]

@@ -1,10 +1,11 @@
 //! Version 53 adds values of the MIDI effects. All come after the old ones, and a missing value has
 //! its default: `migrate` changes nothing.
 
-use super::tests::transport;
-use super::{FORMAT_VERSION, ProjectFile, visit_file_devices};
+use super::transport;
 use crate::device::DeviceKind;
 use crate::project::{ChannelTarget, Project};
+use crate::project_file::migrate::visit_file_devices;
+use crate::project_file::{FORMAT_VERSION, ProjectFile};
 
 /// A file of version 52 keeps its short value lists, without a mark for old ranges.
 #[test]

@@ -3,11 +3,11 @@
 
 use std::sync::Arc;
 
-use super::tests::transport;
-use super::{FORMAT_VERSION, ProjectFile};
+use super::transport;
 use crate::line_repeat::ClipRepeat;
 use crate::midi::MidiClip;
 use crate::project::Project;
+use crate::project_file::{FORMAT_VERSION, ProjectFile};
 use crate::session::{SlotClip, SlotModel};
 
 #[test]

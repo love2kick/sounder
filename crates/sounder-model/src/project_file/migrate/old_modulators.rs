@@ -15,12 +15,13 @@ pub(super) fn keep_old_lists(file: &mut ProjectFile) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::transport;
-    use super::super::{FORMAT_VERSION, ProjectFile, visit_file_devices};
+    use super::super::visit_file_devices;
     use super::*;
     use crate::automation::AutomationTarget;
     use crate::mapping::{LearnTarget, MidiMapping};
     use crate::project::{ChannelTarget, Project};
+    use crate::project_file::tests::transport;
+    use crate::project_file::{FORMAT_VERSION, ProjectFile};
 
     /// Only a moved shape or length sets the mark, and all devices keep their values.
     #[test]

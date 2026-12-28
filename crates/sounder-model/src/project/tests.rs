@@ -1,4 +1,9 @@
 use super::*;
+use crate::automation::{AutomationLane, AutomationOwner, AutomationTarget};
+use crate::device::{DeviceId, DeviceKind};
+use crate::session::SlotModel;
+use crate::timeline::{ClipId, TimelineClip, TimelineContent};
+use sounder_core::time::TempoTimeline;
 
 #[test]
 fn a_channel_label_is_the_name_without_a_number() {

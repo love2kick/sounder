@@ -1,10 +1,10 @@
 //! Version 56 changes the hold time of the gate: `migrate` marks each gate of an older file, so it
 //! keeps its samples.
 
-use super::tests::transport;
-use super::{FORMAT_VERSION, ProjectFile};
+use super::transport;
 use crate::device::DeviceKind;
 use crate::project::{ChannelTarget, Project};
+use crate::project_file::{FORMAT_VERSION, ProjectFile};
 
 /// Each gate of a file of version 55 has the mark, also after the next save. A gate of this
 /// version and the other devices have none.

@@ -1,4 +1,6 @@
 use super::*;
+use sounder_core::midi::{ControlKind, ControlPoint, MidiEvent};
+use std::sync::Arc;
 
 fn note(start: f64, length: f64, pitch: u8) -> Note {
     Note {
