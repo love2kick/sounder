@@ -71,7 +71,10 @@ impl SettingsUi {
                     "Open the clip after a slot recording",
                 );
                 ui.checkbox(&mut self.draft.play_steps, "Play steps on click")
-                    .hint("A click that sets a step in the step view also plays the pad");
+                    .hint(
+                        "A click that sets a step in the step view also plays the pad. While the \
+                         song plays, the click is silent.",
+                    );
             });
             ui.end_row();
 

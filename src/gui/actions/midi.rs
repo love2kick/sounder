@@ -13,6 +13,9 @@ pub enum MidiAction {
     NoteOff(u8),
     /// Start a note on the instrument of a track (track, pitch, velocity), or end it (velocity 0).
     PreviewNote(TrackId, u8, u8),
+    /// Let the person hear the note of an edit (track, pitch, velocity), or end it (velocity 0).
+    /// It is silent while the transport runs.
+    HearEdit(TrackId, u8, u8),
     /// Open (`true`) or close a MIDI input port by its ID.
     InputPort(String, bool),
     /// Open (`true`) or close a MIDI output port by its ID.
@@ -60,6 +63,9 @@ impl MidiAction {
             }
             Self::PreviewNote(track, pitch, velocity) => {
                 controller.preview_note(track, pitch, velocity);
+            }
+            Self::HearEdit(track, pitch, velocity) => {
+                controller.hear_edited_note(track, pitch, velocity);
             }
         }
         Ok(())

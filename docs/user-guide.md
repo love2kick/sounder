@@ -2598,7 +2598,7 @@ Mouse in the notes:
 
 | Action                       | Result                                                     |
 |------------------------------|------------------------------------------------------------|
-| Drag an empty place          | Draw a note. It starts at the grid step under the pointer, and the drag to the right sets its length in grid steps. It ends in front of the next note of the row. The note sounds while you hold the button. Esc cancels it. |
+| Drag an empty place          | Draw a note. It starts at the grid step under the pointer, and the drag to the right sets its length in grid steps. It ends in front of the next note of the row. The note sounds while you hold the button, but not while the song plays. Esc cancels it. |
 | Hold the button on an empty place | Draw a note with the last length after 0.4 seconds. Then drag to change its length. |
 | Click an empty place         | Set the insert position and clear the selection. A short click makes no note. |
 | Double-click an empty place  | Add a note with the last velocity and the last length that you set (else one grid step and velocity 100). A new grid gives new notes one grid step again. |
@@ -2615,11 +2615,14 @@ Mouse in the notes:
 | Right-click a note           | The menu of the selected notes: Quantize, Quantize settings, Legato, Duplicate, Delete, Mute, Velocity (set, scale), Chance, Length (× 2, ÷ 2), Transpose (octave), Transform. |
 | Right-click an empty place   | Paste here, Select all, Quantize all notes, Quantize settings, Generate…. |
 | Click a grey or purple note  | Open the clip of that note ("Other clips" or "Clips of other tracks" must be on). |
-| Click a key on the left      | Hear the note. Select the notes of that pitch (Shift adds them). |
+| Click a key on the left      | Hear the note, also while the song plays. Select the notes of that pitch (Shift adds them). |
 | Drag the keys up or down     | Scroll the pitches. The pressed key sounds.                |
 | Ctrl+Alt and a drag on the keys | Change the row height.                                  |
 | Drag the scroll bar at the right | Scroll the pitches. A press on its free part goes there. |
 | Mouse wheel                  | Scroll the pitches. Shift: scroll the time. Ctrl: zoom the time. Ctrl+Shift: change the row height (6 to 24 points). |
+
+A note that you draw, press or move sounds only while the transport is stopped. While the song or a
+Session clip plays, also during a recording and its count-in, the clip plays the note at its place.
 
 Hold a drag at an edge of the notes: the view scrolls, as in the Arrangement. This works for a
 move of notes (also over the keys), a note end, a new note, the selection box, a line in the
@@ -4460,7 +4463,9 @@ The steps:
 - While the clip plays, the column of the step that plays is lighter and has
   a green border.
 - A click that sets a step also plays the pad. The setting "Play steps on
-  click" turns this off.
+  click" turns this off. While the song or a Session clip plays, also during a recording and its
+  count-in, the click is silent: the pattern plays the step at its place. A click on a pad or on
+  the name of a row plays at all times.
 
 The toolbar and the menus:
 
@@ -7352,7 +7357,7 @@ Tab "General":
 | Warp new loops           | An imported loop gets warp with its tempo and follows the project tempo. |
 | Bottom area              | "Devices and clip side by side": in a window wider than 1600 points, the clip editor and the devices show at the same time. |
 | Space starts at          | "Play position" (default): Space is a pause, and the song continues from the last stop or your click. "Start marker ▶": a stop does not move the mark in the ruler, and Space plays the same part again. See [Start marker](#start-marker). |
-| Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad). |
+| Clip editor              | "Open the clip after a slot recording" and "Play steps on click" (a click that sets a step in the step view plays the pad, but not while the song plays). |
 | Browser                  | "Mark the heard sounds" (on by default): a "✓" at each row of the browser that you heard in this run. |
 | Notes                    | "Show the last work in Notes" (on by default): the window "Notes" (F3) shows the last 5 edits before the last save. |
 | Mouse wheel              | "The mouse wheel turns knobs" (on by default): the wheel turns the knob, the slider or the handle of a graph under the pointer. Off: the wheel only scrolls. |

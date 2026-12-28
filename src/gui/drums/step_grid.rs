@@ -249,7 +249,7 @@ struct StepRow<'a> {
     cells: &'a CellView<'a>,
     pad: usize,
     name: &'a str,
-    /// Tells if a click that sets a step also plays the pad.
+    /// Tells if a click that sets a step also plays the pad while the transport is stopped.
     play_steps: bool,
 }
 
@@ -375,10 +375,7 @@ impl StepRow<'_> {
                 .map_or(step, |p| p.step((pad, index), step, cells.velocity));
             let set = step_cell(ui, cells, (pad, index, row), step, actions);
             if let Some(velocity) = set.filter(|_| self.play_steps) {
-                // A step click is short: the release follows at once, so a
-                // note repeat stops after its first hit (D85).
-                actions.push(SampleAction::PreviewPad(track, pad, velocity).into());
-                actions.push(SampleAction::PreviewPad(track, pad, 0).into());
+                actions.push(SampleAction::HearStep(track, pad, velocity).into());
             }
         }
     }

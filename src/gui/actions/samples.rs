@@ -23,6 +23,8 @@ pub enum SampleAction {
     WarpOn(TrackId),
     /// Play a drum pad (track, pad, velocity), or end it (velocity 0).
     PreviewPad(TrackId, usize, u8),
+    /// Let the person hear a new step (track, pad, velocity). It is silent while the transport runs.
+    HearStep(TrackId, usize, u8),
     /// Turn the mute of a drum pad (track, pad) on or off.
     PadMute(TrackId, usize, bool),
     /// Turn the solo of a drum pad (track, pad) on or off.
@@ -50,6 +52,7 @@ impl SampleAction {
             Self::Zones(track, zones) => controller.set_sample_zones(track, zones)?,
             Self::Clear(track, index) => controller.clear_sample(track, index)?,
             Self::PreviewPad(track, pad, velocity) => controller.preview_pad(track, pad, velocity),
+            Self::HearStep(track, pad, velocity) => controller.hear_step(track, pad, velocity),
             Self::NoteRepeat(track, rate) => controller.set_note_repeat(track, rate)?,
             Self::PadMute(track, pad, on) => controller.set_pad_mute(track, pad, on)?,
             Self::PadSolo(track, pad, on) => controller.set_pad_solo(track, pad, on)?,

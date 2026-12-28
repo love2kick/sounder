@@ -63,6 +63,7 @@ mod draw_lanes;
 mod drum_header;
 mod edge_scroll;
 mod edge_scroll_notes;
+mod edit_sound;
 mod eq_panel;
 mod file_drops;
 mod filter_delay_panel;

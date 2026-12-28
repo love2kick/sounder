@@ -1989,6 +1989,11 @@ audio thread does not use it: it has the processor. The tests in
   the volume and the pan.
 - `Command::TrackNote` plays a note on the instrument of one track: the
   piano roll uses it to play the notes that the user clicks.
+- The sound of an edit has one rule in `src/controller/edit_sound.rs`: a new step
+  (`hear_step`) and a note that the user draws, presses or moves (`hear_edited_note`) are silent
+  while the transport runs, also during a count-in. The views send `SampleAction::HearStep` and
+  `MidiAction::HearEdit` and do not ask for the transport. A pad, the name of a row and a key
+  use `PreviewPad` and `PreviewNote`, which play at all times.
 
 ## Modulators in the engine
 
@@ -2574,6 +2579,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/imports.rs`, `notices.rs` | What a finished import does to the project; the messages for the user |
 | `src/controller/automation.rs`, `automation_points.rs` | Automation lanes: their targets, the override, the recording; the edits of the points |
 | `src/controller/clip_notes.rs`, `clip_moves.rs` | The notes and the controller values of a MIDI clip; moves, copies and deletes of more than one timeline clip |
+| `src/controller/edit_sound.rs` | The sound of a new step or an edited note, silent while the transport runs |
 | `src/controller/song.rs`, `grooves.rs` | Locators, the tempo map and the time signatures; the groove pool |
 | `src/controller/scenes.rs`, `midi.rs`, `devices.rs` | Scenes and slot edits; MIDI tracks and MIDI learn; effect devices |
 | `src/controller/audio_output.rs`, `audio_output/realtime.rs` | The audio output: start, restart, default device, cue; worker threads and real-time priority |

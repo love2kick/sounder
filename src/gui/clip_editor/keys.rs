@@ -26,8 +26,29 @@ pub(super) struct KeyPress {
     scroll: f32,
 }
 
+/// A press in the piano roll that plays a note, with its pitch.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Press {
+    /// A key of the key column: it plays at all times.
+    Key(u8),
+    /// A note that the user draws, presses or moves: silent while the transport runs.
+    Note(u8),
+}
+
+impl Press {
+    /// Start the note on the instrument of `track`, or end it (velocity 0).
+    fn play(self, track: TrackId, velocity: u8) -> Action {
+        match self {
+            Self::Key(pitch) => MidiAction::PreviewNote(track, pitch, velocity).into(),
+            Self::Note(pitch) => MidiAction::HearEdit(track, pitch, velocity).into(),
+        }
+    }
+}
+
 /// What the user did on the key column in this frame.
 pub(super) struct KeyColumn {
+    /// The pitch of the key that is down.
+    pub(super) pressed: Option<u8>,
     /// The pitch of a clicked key: the editor selects its notes.
     pub(super) select: Option<u8>,
     /// The vertical pointer move of a Ctrl+Alt drag in points: down makes
@@ -62,7 +83,6 @@ pub(super) fn keys(
     grid: &Grid,
     pads: Pads<'_>,
     state: &mut ClipEditorUi,
-    pressed: &mut Option<u8>,
 ) -> KeyColumn {
     let width = state.view.margins[0];
     let column = Rect::from_min_max(
@@ -75,6 +95,7 @@ pub(super) fn keys(
         Id::unique("piano roll keys"),
         Sense::click_and_drag(),
     );
+    let mut pressed = None;
     let zooming = ui.input(|i| i.modifiers.command && i.modifiers.alt);
     if !zooming
         && response.is_pointer_button_down_on()
@@ -85,7 +106,7 @@ pub(super) fn keys(
             from: pointer.y,
             scroll: state.view.pitch_scroll,
         });
-        *pressed = Some(press.pitch);
+        pressed = Some(press.pitch);
         if response.dragged() {
             // The next frame keeps the scroll in the rows and shows it.
             state.view.pitch_scroll = press.scroll - (pointer.y - press.from);
@@ -100,6 +121,7 @@ pub(super) fn keys(
     );
     let pointer = response.interact_pointer_pos();
     KeyColumn {
+        pressed,
         select: pointer
             .filter(|_| response.clicked())
             .map(|pointer| grid.pitch_at(pointer.y)),
@@ -170,18 +192,18 @@ fn draw_pad(ui: &mut Ui, painter: &Painter, key: Rect, (name, lit): (&str, bool)
 pub(super) fn update_preview(
     state: &mut ClipEditorUi,
     track: TrackId,
-    pressed: Option<u8>,
+    pressed: Option<Press>,
     actions: &mut Vec<Action>,
 ) {
-    let wanted = pressed.map(|pitch| (track, pitch));
+    let wanted = pressed.map(|press| (track, press));
     if state.preview == wanted {
         return;
     }
-    if let Some((track, pitch)) = state.preview.take() {
-        actions.push(MidiAction::PreviewNote(track, pitch, 0).into());
+    if let Some((track, press)) = state.preview.take() {
+        actions.push(press.play(track, 0));
     }
-    if let Some((track, pitch)) = wanted {
-        actions.push(MidiAction::PreviewNote(track, pitch, state.new_note.velocity).into());
+    if let Some((track, press)) = wanted {
+        actions.push(press.play(track, state.new_note.velocity));
         state.preview = wanted;
     }
 }

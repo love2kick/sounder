@@ -2,7 +2,7 @@
 
 use eframe::egui::{Pos2, Rect, Response, Sense, Ui};
 
-use super::keys::{KeyColumn, keys, pad_names, update_preview};
+use super::keys::{KeyColumn, Press, keys, pad_names, update_preview};
 use super::note_area::note_area;
 use super::note_commands::select_pitch;
 use super::note_grid::{Grid, Rows};
@@ -105,11 +105,12 @@ pub(super) fn piano_roll(
     ruler(ui, layout.ruler, &grid.axis, clip, state, actions);
     let ghosts = state.ghosts.notes(controller, clip);
     lane_edge(ui, layout.notes, layout.lane, state, settings.lane_height);
-    let mut pressed = note_area(ui, &grid, clip, &ghosts, state, actions);
+    let edited_pitch = note_area(ui, &grid, clip, &ghosts, state, actions);
     let lit = drums::lights(ui, controller, clip.track);
-    let column = keys(ui, &grid, (&pads, lit), state, &mut pressed);
+    let column = keys(ui, &grid, (&pads, lit), state);
     use_keys(ui, state, clip, &column, &grid);
     lane(ui, layout.lane, &grid, clip, state, actions);
+    let pressed = (column.pressed.map(Press::Key)).or(edited_pitch.map(Press::Note));
     update_preview(state, clip.track, pressed, actions);
     let edited = clip.edited(actions);
     let clip = clip.or(edited.as_ref());

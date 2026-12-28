@@ -48,6 +48,7 @@ mod devices;
 pub mod distortion;
 mod drop_plan;
 mod drums;
+mod edit_sound;
 mod edits;
 mod engine_link;
 pub mod eq;
@@ -277,6 +278,8 @@ pub struct Controller {
     /// The renders and the frozen tracks.
     renders: renders::RenderState,
     edits: edits::EditState,
+    /// The note of an edit that sounds now.
+    edit_sound: edit_sound::EditSound,
     /// The track with the note repeat on and the step length in ticks.
     note_repeat: Option<(TrackId, f64)>,
     /// The latency measures of external instruments and the loads of impulse files.
@@ -345,6 +348,7 @@ impl Controller {
             tries: try_sound::TryState::default(),
             renders: renders::RenderState::default(),
             edits: edits::EditState::default(),
+            edit_sound: edit_sound::EditSound::default(),
             notes: notes::ProjectNotes::default(),
             note_repeat: None,
             hardware: hardware::HardwareState::default(),

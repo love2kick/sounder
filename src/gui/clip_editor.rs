@@ -101,6 +101,7 @@ use envelopes::{ENVELOPE_HEIGHT, EnvelopeView, clip_envelopes};
 use generate::{GenerateUi, generate_window};
 use ghosts::Ghosts;
 use header::header;
+use keys::Press;
 pub(super) use length_fields::drag_field;
 use meter::Meter;
 use note_commands::NewNote;
@@ -137,8 +138,8 @@ pub struct ClipEditorUi {
     clipboard: Vec<Note>,
     /// Tells if a click adds a note and a drag paints notes.
     draw: bool,
-    /// The note that plays for the user now (track, pitch).
-    preview: Option<(TrackId, u8)>,
+    /// The press that plays a note for the user now, and its track.
+    preview: Option<(TrackId, Press)>,
     /// The clip name while the user types it.
     name_edit: Option<String>,
     /// Tells if a clip on a drum track shows the piano roll instead of the step view.
