@@ -10,8 +10,9 @@ use sounder_model::project_file::write_atomic;
 use sounder_model::{LoadedProject, Project, ProjectFile, TransportFile};
 
 use super::audio_files::AudioFiles;
-use super::{UNTITLED, project_name_of, read_project, transport_file};
+use super::{UNTITLED, project_name_of, project_of, read_project, transport_file};
 use crate::controller::{Controller, ImportKind, NoticeKind};
+use crate::program_folder;
 use crate::project_io::{self, add_recent_project};
 
 impl Controller {
@@ -31,6 +32,7 @@ impl Controller {
             Some(path) => {
                 let path = project_io::with_project_extension(path);
                 file_name::check_path(&path)?;
+                program_folder::check_save(&path)?;
                 path
             }
             None => self
@@ -68,12 +70,22 @@ impl Controller {
         Ok(path)
     }
 
-    /// Open a project file.
+    /// Open a project file. A song in the folder of the installation opens as a copy without a
+    /// file: an update removes this folder.
     ///
     /// # Errors
     ///
     /// Gives a message if the file cannot be read or is not a correct project file.
     pub fn open_project(&mut self, path: &Path) -> Result<(), String> {
+        if program_folder::is_installed(path) {
+            let name = project_name_of(path);
+            self.open_template(path, &name)?;
+            self.notice(
+                NoticeKind::Info,
+                format!("{name} comes with Sounder and opened as a copy. A save asks for a place."),
+            );
+            return Ok(());
+        }
         let loaded = read_project(path)?;
         self.apply_loaded(loaded);
         self.set_project_file(Some(path.to_owned()));
@@ -172,6 +184,7 @@ impl Controller {
         self.apply_loaded(LoadedProject {
             project,
             added_scenes: 0,
+            moved_files: 0,
             transport,
             files: Vec::new(),
             samples: Vec::new(),
@@ -208,7 +221,7 @@ impl Controller {
             .map_err(|e| format!("Cannot read {}: {e}", autosave.display()))?;
         let base = project.as_deref().and_then(Path::parent);
         let file = ProjectFile::from_text(&text).map_err(|e| e.to_string())?;
-        self.apply_loaded(file.into_project(base));
+        self.apply_loaded(project_of(file, base));
         let name = project
             .as_deref()
             .map_or_else(|| "Recovered".to_owned(), project_name_of);
@@ -234,6 +247,7 @@ impl Controller {
         let LoadedProject {
             project,
             added_scenes,
+            moved_files,
             transport,
             files,
             samples,
@@ -273,6 +287,7 @@ impl Controller {
         self.rebuild_graph();
         self.check_route_ports();
         self.tell_added_scenes(added_scenes);
+        self.tell_moved_files(moved_files);
         let imports = files
             .into_iter()
             .map(|file| (file, ImportKind::Open))
@@ -302,6 +317,19 @@ impl Controller {
                  from \"{name}\". The clips of a frozen track show after \"Back to MIDI\"."
             ),
         );
+    }
+
+    /// Tell that the project uses `count` files of this installation in place of an old one.
+    fn tell_moved_files(&mut self, count: usize) {
+        if count > 0 {
+            self.notice(
+                NoticeKind::Info,
+                format!(
+                    "Sounds of Sounder in an old folder are gone. The project uses the same \
+                     sounds of this installation ({count}). Save the project to keep this."
+                ),
+            );
+        }
     }
 
     /// Take the transport settings of a project file and go to the start.

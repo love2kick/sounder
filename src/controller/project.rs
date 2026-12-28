@@ -27,7 +27,7 @@ use sounder_model::{LoadedProject, Project, ProjectFile, TransportFile};
 
 use super::Controller;
 use super::compare::saved::drop_equal;
-use crate::project_io;
+use crate::{program_folder, project_io};
 use audio_files::AudioFiles;
 use autosave::Autosave;
 use exports::Exports;
@@ -200,7 +200,13 @@ pub fn read_project(path: &Path) -> Result<LoadedProject, String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     let file = ProjectFile::from_text(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(file.into_project(path.parent()))
+    Ok(project_of(file, path.parent()))
+}
+
+/// Give the project of a file with the project folder `base`. A file of the program that is
+/// gone, for example of an old installation, comes from the folders of this program.
+fn project_of(file: ProjectFile, base: Option<&Path>) -> LoadedProject {
+    file.into_project_with(base, &program_folder::present)
 }
 
 /// Give the name of a project from its file name.

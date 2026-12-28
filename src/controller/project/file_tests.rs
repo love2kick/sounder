@@ -565,3 +565,46 @@ fn the_files_in_the_data_folder() {
     c.shutdown();
     assert!(files(&data.join("autosave")).is_empty());
 }
+
+#[test]
+fn a_song_with_sounds_of_a_deleted_installation_uses_the_sounds_of_this_program() {
+    let dir = TestDir::new("old installation");
+    let gone = dir.join("sounder-0.6.2-linux-x86_64/impulses/Hall.wav");
+    let song = song_with_clip(&gone)
+        .save_project(Some(dir.join("song")))
+        .unwrap();
+    let mut c = offline_controller();
+    c.open_project(&song).unwrap();
+    c.stop_autosave();
+    let hall = crate::impulses::find_dir().unwrap().join("Hall.wav");
+    assert_eq!(clip_file(c.project()), Some(hall.clone()));
+    assert!(told(&mut c).iter().any(|t| t.contains("old folder")));
+    // The save keeps the new place: the next open finds the file at once.
+    c.save_project(None).unwrap();
+    c.open_project(&song).unwrap();
+    c.stop_autosave();
+    assert_eq!(clip_file(c.project()), Some(hall));
+    assert!(!told(&mut c).iter().any(|t| t.contains("old folder")));
+}
+
+#[test]
+fn a_song_of_the_installation_opens_as_a_copy() {
+    let dir = TestDir::new("installed song");
+    let (mut c, ..) = saved_edit_project();
+    let song = c
+        .save_project(Some(dir.join("app/1/demo/song")))
+        .unwrap_err();
+    assert!(song.contains("Cannot save"), "{song}");
+    fs::create_dir_all(dir.join("app/1/demo")).unwrap();
+    let song = c.save_project(Some(dir.join("app/1/demo/song"))).unwrap();
+    fs::write(dir.join("app/INSTALLED_BY_SOUNDER.txt"), "").unwrap();
+
+    let mut c = offline_controller();
+    c.open_project(&song).unwrap();
+    c.stop_autosave();
+    assert_eq!((c.project_path(), c.project_name()), (None, "song"));
+    assert!(told(&mut c).iter().any(|t| t.contains("as a copy")));
+    let refused = c.save_project(Some(song)).unwrap_err();
+    assert!(refused.contains("Save into another folder"), "{refused}");
+    c.save_project(Some(dir.join("mine"))).unwrap();
+}

@@ -200,7 +200,7 @@ pub use file_types::{
     TakeLaneFile, TrackFile, TransportFile,
 };
 pub use migrate::migrate;
-pub use paths::{relative_path, resolve_path};
+pub use paths::{change_rack_files, relative_path, resolve_path};
 pub use read::LoadedProject;
 pub use write::write_atomic;
 

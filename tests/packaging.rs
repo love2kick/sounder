@@ -1,5 +1,5 @@
-//! Tests of the package scripts: the menu entry for Linux, the macOS bundle, the archives,
-//! the licenses and the steps of the release workflow.
+//! Tests of the package scripts: the macOS bundle, the archives, the licenses
+//! and the steps of the release workflow.
 //! They write only into a scratch folder.
 #![cfg(target_os = "linux")]
 
@@ -22,38 +22,6 @@ fn script(name: &str, home: &Path) -> Command {
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"));
     command
-}
-
-#[test]
-fn the_menu_entry_installs_for_the_user_and_goes_away() {
-    let home = scratch("desktop");
-    let program = home.join("the $program");
-    fs::write(&program, "").unwrap();
-    let install = |argument: &Path| {
-        let output = script("install-desktop.sh", &home).arg(argument).output();
-        output.unwrap().status.success()
-    };
-    let files = [
-        "applications/sounder.desktop",
-        "mime/packages/sounder.xml",
-        "icons/hicolor/16x16/apps/sounder.png",
-        "icons/hicolor/512x512/apps/sounder.png",
-        "icons/hicolor/scalable/apps/sounder.svg",
-    ]
-    .map(|file| home.join("data").join(file));
-    assert!(!install(&program), "a file that is not a program");
-    assert!(files.iter().all(|file| !file.exists()));
-
-    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
-    assert!(install(&program));
-    assert!(files.iter().all(|file| file.is_file()));
-    let entry = fs::read_to_string(&files[0]).unwrap();
-    let folder = home.display();
-    let line = format!("Exec=\"{folder}/the \\\\$program\" %f");
-    assert!(entry.lines().any(|l| l == line), "{entry}");
-
-    assert!(install(Path::new("--remove")));
-    assert!(files.iter().all(|file| !file.exists()));
 }
 
 #[test]

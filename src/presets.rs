@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use sounder_core::file_name;
 use sounder_dsp::effects::eq;
 use sounder_dsp::param::ParamInfo;
-use sounder_model::project_file::{relative_path, resolve_path};
+use sounder_model::project_file::{change_rack_files, relative_path, resolve_path};
 use sounder_model::{PRESET_EXTENSION, PluginPreset, TRACK_PRESET_EXTENSION};
 
 /// The name of the preset folder.
@@ -268,7 +268,12 @@ pub fn read(path: &Path) -> Result<PluginPreset, String> {
     let mut preset = PluginPreset::from_ron(&text)
         .map_err(|e| format!("The file {} is not a preset: {e}.", path.display()))?;
     let folder = path.parent();
-    preset.state = preset_paths(preset.state, |file| resolve_path(file, folder));
+    // A sound of an old installation can be gone: this program has the same sound.
+    let find = |file: &Path| crate::program_folder::present(&resolve_path(file, folder));
+    preset.state = preset_paths(preset.state, find);
+    if let Some(rack) = &mut preset.rack {
+        change_rack_files(rack, &find);
+    }
     Ok(preset)
 }
 
@@ -420,6 +425,41 @@ mod tests {
         );
         assert_eq!(read(&list[1].path).unwrap(), preset("A mine"));
         assert!(super::list("other", Some(&factory), Some(&user)).is_empty());
+    }
+
+    #[test]
+    fn a_rack_preset_finds_the_impulse_of_a_deleted_installation() {
+        let user = temp_root("old-impulse");
+        let device = sounder_model::DeviceModel {
+            old_ranges: false,
+            modulation: Vec::new(),
+            modulator: None,
+            sidechain: None,
+            id: sounder_model::DeviceId(1),
+            kind: sounder_model::DeviceKind::Convolution,
+            params: Vec::new(),
+            bypass: false,
+            plugin: None,
+            rack: None,
+            impulse: Some(user.join("sounder-0.6.2/impulses/Hall.wav")),
+            patch: None,
+        };
+        let mut chain = sounder_model::RackChain::new("space");
+        chain.devices.push(device);
+        let rack = sounder_model::RackModel {
+            chains: vec![chain],
+            ..Default::default()
+        };
+        let old = PluginPreset {
+            rack: Some(rack),
+            ..preset("Space")
+        };
+        let read = read(&save(&user, &old).unwrap()).unwrap();
+        let found = read.rack.unwrap().chains[0].devices[0].impulse.clone();
+        assert_eq!(
+            found,
+            crate::impulses::find_dir().map(|dir| dir.join("Hall.wav"))
+        );
     }
 
     #[test]

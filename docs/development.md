@@ -76,10 +76,16 @@ Extract it and start `./sounder` in the extracted folder.
   The script adds these flags with `--config`, so the flags of `.cargo/config.toml` stay.
 - **Archive:** `scripts/archive.sh` makes the `.zip` file with 7-Zip: the Git Bash of Windows has no `zip`.
 
-- **Linux:** the package also has `scripts/install-desktop.sh`, which puts the
-  menu entry, the icons and the file type `.sounder` (`assets/linux/`) into the
-  data folder of the user. For a test, set `HOME` and `XDG_DATA_HOME` to a
-  scratch folder.
+- **Linux:** the package also has `scripts/install-desktop.sh`. It copies the package into the
+  data folder of the user and adds the menu entry, the icons and the file type `.sounder`
+  (`assets/linux/`). `package.txt` in the package has the version and the names of the parts to copy.
+  `--link` copies nothing: the menu entry starts `target/release/sounder` (or the program that you
+  name) at its place. For a test, set `HOME` and `XDG_DATA_HOME` to a scratch folder.
+  The tests are in `tests/install.rs`.
+  - The folder `sounder/app` has one folder for each version and the link `current`. A new version
+    gets the name `partial.*` until it is complete. Then the script changes the link in one step.
+  - A version that still runs stays: a plugin process starts from the same program file.
+  - The script changes only a folder with the file `INSTALLED_BY_SOUNDER.txt`.
 - **macOS:** `scripts/macos-app.sh` makes `Sounder.app` from the package folder,
   with `assets/macos/Info.plist`. The folders of the program are in
   `Contents/Resources`. The bundle has no signature. The script uses no macOS

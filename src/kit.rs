@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use sounder_model::project_file::{relative_path, resolve_path, write_atomic};
 
+use crate::program_folder::present;
+
 /// The file extension of kit files.
 pub const KIT_EXTENSION: &str = "sounderkit";
 
@@ -66,7 +68,7 @@ pub fn read_kit(path: &Path) -> Result<Kit, String> {
         samples: file
             .samples
             .into_iter()
-            .map(|file| file.map(|file| resolve_path(&file, base)))
+            .map(|file| file.map(|file| present(&resolve_path(&file, base))))
             .collect(),
     })
 }
@@ -242,6 +244,21 @@ mod tests {
         assert!(preset_kit("padsample x /a.wav").is_err());
         assert!(preset_kit("drumkit /no/such.sounderkit").is_err());
         assert!(is_preset_kit_line("drumkit a") && !is_preset_kit_line("kit 1 (routes:[])"));
+    }
+
+    #[test]
+    fn a_kit_finds_the_sounds_of_a_deleted_installation() {
+        let dir = sounder_test_dir::TestDir::new("old-kit");
+        let path = dir.join("test.sounderkit");
+        let gone = |name: &str| Some(dir.join("sounder-0.6.2/impulses").join(name));
+        let kit = Kit {
+            params: Vec::new(),
+            samples: vec![gone("Hall.wav"), gone("My sound.wav")],
+        };
+        write_kit(&path, &kit).unwrap();
+        let hall = crate::impulses::find_dir().map(|dir| dir.join("Hall.wav"));
+        let read = read_kit(&path).unwrap();
+        assert_eq!(read.samples, [hall, gone("My sound.wav")]);
     }
 
     #[test]

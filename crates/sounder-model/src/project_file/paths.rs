@@ -3,6 +3,7 @@
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 
+use crate::device::DeviceModel;
 use crate::plugin::PluginRef;
 use crate::rack::RackModel;
 
@@ -70,12 +71,38 @@ pub(super) fn rack_paths(
     change: impl Fn(&Path) -> PathBuf,
 ) -> Option<Box<RackModel>> {
     rack.map(|mut rack| {
-        for instrument in rack.chains.iter_mut().filter_map(|c| c.instrument.as_mut()) {
-            instrument.plugin = plugin_paths(instrument.plugin.take(), &change);
-            instrument.compare = (instrument.compare.take()).map(|c| c.with_paths(&change));
-        }
+        change_sample_files(&mut rack, &change);
         rack
     })
+}
+
+/// Change the sample file paths of the chain instruments of `rack`.
+fn change_sample_files(rack: &mut RackModel, change: &dyn Fn(&Path) -> PathBuf) {
+    for instrument in rack.chains.iter_mut().filter_map(|c| c.instrument.as_mut()) {
+        instrument.plugin = plugin_paths(instrument.plugin.take(), change);
+        instrument.compare = (instrument.compare.take()).map(|c| c.with_paths(change));
+    }
+}
+
+/// Change all file paths in `rack` by `change`: the sample files of the chain instruments and
+/// the impulse files of the devices.
+pub fn change_rack_files(rack: &mut RackModel, change: &dyn Fn(&Path) -> PathBuf) {
+    change_sample_files(rack, change);
+    for chain in &mut rack.chains {
+        change_impulse_files(&mut chain.devices, change);
+    }
+}
+
+/// Change the impulse files of the convolution reverbs in `list` and in the racks in it.
+pub(super) fn change_impulse_files(list: &mut [DeviceModel], change: &dyn Fn(&Path) -> PathBuf) {
+    for device in list {
+        if let Some(file) = &mut device.impulse {
+            *file = change(file);
+        }
+        for chain in device.rack.iter_mut().flat_map(|rack| &mut rack.chains) {
+            change_impulse_files(&mut chain.devices, change);
+        }
+    }
 }
 
 /// Give the full path of a path from a project file in the folder `base`,

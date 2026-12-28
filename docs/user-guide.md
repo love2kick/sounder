@@ -56,7 +56,7 @@ folder of the package. A wrong checksum means that the file is damaged or change
 
 1. Extract the package: `tar -xzf sounder-<version>-linux-x86_64.tar.gz`.
 2. Go into the folder: `cd sounder-<version>-linux-x86_64`.
-3. Start Sounder: `./sounder`.
+3. Start Sounder: `./sounder`. To keep it on your computer, [install it](#install).
 
 These are the commands and the files of version 0.6.2:
 
@@ -77,11 +77,28 @@ project, the factory presets and the samples of the Workstation synth
 (`plugins/Workstation.samples`) there. The synths of Sounder are part of the
 program. The `.clap` files in `plugins` are for other hosts.
 
-To add Sounder to the application menu of your desktop, run this script one time:
+#### Install
+
+To install Sounder for your user account, run this script in the extracted folder:
 
 ```sh
 scripts/install-desktop.sh
 ```
+
+- The script copies the full package to `~/.local/share/sounder/app` (or to
+  `$XDG_DATA_HOME/sounder/app`) and adds Sounder to the application menu. After it, you can
+  delete the download and the extracted folder.
+- The script of version 0.6.2 and older copies nothing: keep the extracted folder of these versions.
+- **Update:** extract the new package and run its script. The old version stays until the new one
+  is complete. If the old Sounder still runs, it continues, and the next update deletes its files.
+- **Remove:** close Sounder, then run
+  `~/.local/share/sounder/app/current/scripts/install-desktop.sh --remove`. Your projects, presets
+  and settings stay.
+- Do not keep your files in the folder `app`: an update deletes them. Its folders are read only. A demo
+  song from there opens as a copy, and a save asks for a place.
+- The program file is `~/.local/share/sounder/app/current/sounder`, for example for a terminal or an agent.
+- To copy nothing and keep the program at its place, run `scripts/install-desktop.sh --link`. If you
+  move the folder later, run this command again.
 
 The script writes a menu entry with these lines (the full path of the program is in `Exec`):
 
@@ -98,9 +115,6 @@ MimeType=application/x-sounder-project;
   opens the project.
 - The script changes only your user account (`~/.local/share`, or
   `$XDG_DATA_HOME`). It needs no administrator rights.
-- The entry keeps the full path of the program. If you move the folder, run
-  the script again.
-- To remove the entry, run `scripts/install-desktop.sh --remove`.
 - On Wayland, the desktop takes the window icon from this entry. Without the
   entry, the window can have a general icon.
 
@@ -125,7 +139,7 @@ The program needs these system libraries. Most desktops have them:
    another host, build the `.clap` files: `scripts/build-plugins.sh release`.
    The script puts them into `target/release/plugins`.
 6. For the application menu on Linux, run `cargo build --release` and then
-   `scripts/install-desktop.sh` (see [Linux package](#linux-package)).
+   `scripts/install-desktop.sh --link` (see [Linux package](#linux-package)).
 
 To make a package like the release package, run `scripts/package.sh`. The
 package is in `target/package`.
@@ -6950,6 +6964,9 @@ it in a text editor.
   system. Move the project folder and the folder of the
   samples together, and the project opens on another computer. Other files
   get an absolute path.
+- A project can use the sounds of Sounder (`demo`, `impulses`, `presets`, `plugins`) after their folder
+  is gone, for example after an update or on another computer. Sounder then uses the same sounds of
+  the program that runs and tells you. The next save keeps the new place.
 - The first fields are `format: "sounder-project"` and `version: 1`. A newer
   Sounder reads older versions. An older Sounder does not open a newer version.
 - A project file with a number that is not finite (`NaN`, `inf` or `-inf`)
@@ -7900,7 +7917,7 @@ Other:
 | Clicks or gaps in the sound, "Underruns" goes up. | The engine is too slow for the block size. Look at the CPU load. Click "Fix…" at the top right, or "Underruns". Use a larger block size. Use the default number of worker threads (Settings → Audio → "Use N"). On a busy system, try 0. Remove effects from tracks. |
 | The window does not open ("cannot open the window"). | Sounder needs an X11 or Wayland session. Use `--console` without a display. |
 | The file dialog does not open. | The XDG desktop portal is missing. Install `xdg-desktop-portal`, or drop the files on the window. |
-| "Demo files not found". | The `demo` folder is not next to the program. Extract the full package, or start with `--no-demo`. |
+| "Sounder does not find the demo" (or other parts). | The folders of the program are not next to it. Extract the full package again. On Linux, run its script `scripts/install-desktop.sh` (see [Install](#install)). |
 | A loop is out of time after a tempo change. | Clips without warp play at their original speed. Turn on "Warp" for the clip and set its original tempo. |
 | "Cannot open the window of …". | On Linux, plugin windows need an X server. In a Wayland session, install XWayland. Without it, use the knobs in the device panel. |
 | The window of a plugin stays empty or black. | The plugin draws with OpenGL: update the graphics driver. If the plugin crashes, turn on "Run in own process" in its right-click menu. |

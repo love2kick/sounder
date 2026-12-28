@@ -1,5 +1,6 @@
 //! From the text of a file to the project.
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,7 +21,7 @@ use super::file_types::{
     TrackFile, TransportFile,
 };
 use super::migrate::migrate;
-use super::paths::{plugin_paths, rack_paths, resolve_path};
+use super::paths::{change_impulse_files, change_rack_files, plugin_paths, resolve_path};
 use super::{FORMAT_NAME, FORMAT_VERSION, ProjectFileError};
 
 /// The sample rate of a placeholder sampler sample. A load replaces the sample.
@@ -41,6 +42,8 @@ pub struct LoadedProject {
     /// The number of new scenes at the bottom, for clips that the file keeps after its last
     /// scene (see [`Project::from_parts`]).
     pub added_scenes: usize,
+    /// The number of paths that the search of [`ProjectFile::into_project_with`] changed.
+    pub moved_files: usize,
     /// The transport settings.
     pub transport: TransportFile,
     /// The audio files of the timeline clips and the clip slots, each one time.
@@ -92,8 +95,20 @@ impl ProjectFile {
     /// The audio clips and the sampler samples get placeholder audio. The
     /// result lists the files to import.
     pub fn into_project(self, base: Option<&Path>) -> LoadedProject {
+        self.into_project_with(base, &Path::to_path_buf)
+    }
+
+    /// Make the project like [`Self::into_project`]. `find` gets the full path of each audio
+    /// file and gives the path to use: the same path, or the new place of a file that moved.
+    pub fn into_project_with(
+        mut self,
+        base: Option<&Path>,
+        find: &dyn Fn(&Path) -> PathBuf,
+    ) -> LoadedProject {
         let mut reader = Reader {
             base,
+            find,
+            moved: Cell::new(0),
             files: Vec::new(),
             samples: Vec::new(),
         };
@@ -109,6 +124,11 @@ impl ProjectFile {
                 .filter_map(|t| t.instrument.as_mut())
                 .map(|i| &mut i.waves),
         );
+        let find = |file: &Path| reader.path(file);
+        for item in &mut self.returns {
+            change_impulse_files(&mut item.devices, &find);
+        }
+        change_impulse_files(&mut self.master_devices, &find);
         let scene_count = self.scenes.len();
         let mut project = Project::from_parts(ProjectParts {
             tracks,
@@ -139,6 +159,7 @@ impl ProjectFile {
         LoadedProject {
             added_scenes: project.scenes().len() - scene_count,
             project,
+            moved_files: reader.moved.get(),
             transport: self.transport,
             files: reader.files,
             samples: reader.samples,
@@ -154,6 +175,10 @@ impl ProjectFile {
 struct Reader<'a> {
     /// The project folder.
     base: Option<&'a Path>,
+    /// Gives the path to use for a full path.
+    find: &'a dyn Fn(&Path) -> PathBuf,
+    /// The number of paths that `find` changed.
+    moved: Cell<usize>,
     /// See [`LoadedProject::files`].
     files: Vec<PathBuf>,
     /// See [`LoadedProject::samples`].
@@ -161,11 +186,22 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
+    /// Give the path to use for a path of the file.
+    fn path(&self, file: &Path) -> PathBuf {
+        let file = resolve_path(file, self.base);
+        let found = (self.find)(&file);
+        if found != file {
+            self.moved.set(self.moved.get() + 1);
+        }
+        found
+    }
+
     fn tracks(&mut self, tracks: Vec<TrackFile>) -> Vec<TrackModel> {
         tracks.into_iter().map(|track| self.track(track)).collect()
     }
 
-    fn track(&mut self, track: TrackFile) -> TrackModel {
+    fn track(&mut self, mut track: TrackFile) -> TrackModel {
+        change_impulse_files(&mut track.devices, &|file| self.path(file));
         let clips = self.clips(track.clips);
         let takes = track.takes.into_iter().map(|lane| TakeLane {
             name: lane.name,
@@ -262,7 +298,7 @@ impl Reader<'_> {
 
     /// Give the source file and a clip with placeholder audio.
     fn audio(&mut self, audio: AudioRef) -> (PathBuf, ClipModel) {
-        let file = resolve_path(&audio.file, self.base);
+        let file = self.path(&audio.file);
         if !self.files.contains(&file) {
             self.files.push(file.clone());
         }
@@ -275,13 +311,11 @@ impl Reader<'_> {
     }
 
     /// Give the instrument of `track`. Its samples have placeholder audio.
-    fn instrument(&mut self, instrument: InstrumentFile, track: TrackId) -> InstrumentModel {
-        let base = self.base;
-        let path = |file: &Path| resolve_path(file, base);
+    fn instrument(&mut self, mut instrument: InstrumentFile, track: TrackId) -> InstrumentModel {
         let mut samples = Vec::with_capacity(instrument.samples.len());
         for (index, file) in instrument.samples.into_iter().enumerate() {
             samples.push(file.map(|file| {
-                let file = path(&file);
+                let file = self.path(&file);
                 self.samples.push((track, index, file.clone()));
                 let audio = Arc::new(AudioBuffer::new(PLACEHOLDER_RATE, Vec::new()));
                 SamplerSample {
@@ -290,8 +324,13 @@ impl Reader<'_> {
                 }
             }));
         }
-        let mut rack = rack_paths(instrument.rack, path);
+        let path = |file: &Path| self.path(file);
+        for devices in &mut instrument.pad_chains {
+            change_impulse_files(devices, &path);
+        }
+        let mut rack = instrument.rack;
         if let Some(rack) = &mut rack {
+            change_rack_files(rack, &path);
             rack.normalize_patches();
         }
         InstrumentModel {

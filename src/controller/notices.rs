@@ -32,6 +32,11 @@ impl Controller {
         self.notice(NoticeKind::Info, text);
     }
 
+    /// Add an error message about the start, for example a missing folder of the program.
+    pub fn start_problem(&mut self, text: String) {
+        self.notice(NoticeKind::Error, text);
+    }
+
     /// Give the messages for the user since the last call.
     pub fn take_notices(&mut self) -> Vec<Notice> {
         std::mem::take(&mut self.notices)

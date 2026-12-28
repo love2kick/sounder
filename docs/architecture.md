@@ -2141,6 +2141,12 @@ audio thread does not use it: it has the processor. The tests in
   (`ImportKind::Open`) and puts the audio into all clips and slots of the
   file. The frame values change by the rate ratio if the device sample rate
   is not the rate in the file.
+- A factory sound has the path of its file like each other sound: no format version knows the
+  installation. If the file is gone, `program_folder::present` looks for the end of the path
+  (`demo/…`, `impulses/…`, `presets/…`, `plugins/…`) in the folders of the program that runs.
+  `ProjectFile::into_project_with` uses it for clips, samples, zones and impulses, `presets::read`
+  and `kit::read_kit` for presets and kits. An installed program gives its folders through the link
+  `current`, so a saved path stays correct after an update.
 - Unsaved changes: each `&mut` method of `Project` gives the project a new
   revision number (`Project::revision`, from one global counter, so an undo
   copy keeps its number). The check compares a key of the revision, the
@@ -2489,7 +2495,7 @@ Start, files and settings of the program, in `src/`.
 | `src/cpu.rs` | Check of the CPU level at the start |
 | `src/choices.rs`, `src/monitor_choices.rs` | An instrument or effect to add; the monitor choices of the settings |
 | `src/midi_io.rs` | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree |
+| `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree. Finds a factory sound again after its old folder is gone |
 | `src/demo.rs` | Finds the demo folder |
 | `src/project_io/` | Autosave lock, backups, collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
 | `src/project_io.rs` | Data folder, autosave path, templates, recent projects |
@@ -2903,7 +2909,7 @@ The device panel and the panels of the devices.
 | `scripts/third-party-licenses.py`, `scripts/licenses/` | The licenses of the crates, fonts and sounds in the package, and the standard license texts |
 | `scripts/release.sh` | The steps of the release workflow: tag and notes, checksums, draft release |
 | `scripts/macos-app.sh` | Makes `Sounder.app` from the package folder |
-| `scripts/install-desktop.sh` | Puts Sounder into the application menu of the user (Linux), or removes it |
+| `scripts/install-desktop.sh` | Installs the package for the user (Linux): the copy, the menu entry, the update and the removal |
 | `scripts/make-icon.py` | Makes all files of the program icon |
 | `assets/icon/` | The program icon: SVG, PNG, `.ico`, `.icns` |
 | `assets/linux/`, `assets/macos/` | Menu entry and file type for Linux, `Info.plist` for macOS |

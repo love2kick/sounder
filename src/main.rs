@@ -145,6 +145,9 @@ fn run() -> anyhow::Result<()> {
         .context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer, Some(cache_dir));
     controller.use_plugin_folders(settings.plugin_folders.clone());
+    if let Some(message) = program_folder::missing_message() {
+        controller.start_problem(message);
+    }
     let window = cli.opens_window();
     if window {
         // The window opens at once with the cached plugins. The scan runs meanwhile.

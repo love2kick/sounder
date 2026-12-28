@@ -1,6 +1,7 @@
 //! The paths of the files next to the project.
 
 use super::*;
+use crate::rack::{RackChain, RackModel};
 
 /// D96: a file in a folder next to the project folder keeps a path with
 /// `..`: the project opens after a move of both folders.
@@ -138,4 +139,75 @@ fn clip_without_file_gives_warning() {
     let (file, warnings) = ProjectFile::new(&project, transport(), None);
     assert_eq!(warnings.len(), 1);
     assert!(file.tracks[0].clips.is_empty());
+}
+
+#[test]
+fn a_search_gives_the_new_place_of_each_audio_file() {
+    let (old, new) = (absolute("/old/hall.wav"), absolute("/new/hall.wav"));
+    let reverb = |id| DeviceModel {
+        old_ranges: false,
+        modulation: Vec::new(),
+        modulator: None,
+        sidechain: None,
+        id: DeviceId(id),
+        kind: DeviceKind::Convolution,
+        params: Vec::new(),
+        bypass: false,
+        plugin: None,
+        rack: None,
+        impulse: Some(old.clone()),
+        patch: None,
+    };
+    let mut project = Project::new();
+    let track = project.add_track("t");
+    let clip = ClipModel {
+        source: ClipSource::placeholder(48_000),
+        sample_rate: 48_000,
+        params: ClipParams::full(10, 0.0, 48_000.0),
+    };
+    let content = TimelineContent::Audio(AudioTimelineClip::new(clip));
+    project
+        .add_clip(track, "hall", Some(old.clone()), content)
+        .unwrap();
+    let mut chain = RackChain::new("a");
+    chain.devices.push(reverb(3));
+    let rack = RackModel {
+        chains: vec![chain],
+        ..RackModel::default()
+    };
+    let mut device = reverb(1);
+    device.rack = Some(Box::new(rack.clone()));
+    let audio = Arc::new(AudioBuffer::new(48_000, Vec::new()));
+    let pads = InstrumentModel {
+        kind: InstrumentKind::Drums,
+        params: Vec::new(),
+        samples: vec![Some(SamplerSample::new(audio, Some(old.clone())))],
+        plugin: None,
+        rack: Some(Box::new(rack)),
+        pad_chains: vec![vec![reverb(4)]],
+        zones: Vec::new(),
+        mods: Default::default(),
+        waves: Default::default(),
+        route: Default::default(),
+        patch: None,
+        compare: None,
+    };
+    let model = project.track_mut(track).unwrap();
+    model.devices.push(device);
+    model.instrument = Some(pads);
+    let (mut file, _) = ProjectFile::new(&project, transport(), None);
+    file.master_devices.push(reverb(5));
+
+    let same = file.clone().into_project(None);
+    assert_eq!(same.moved_files, 0);
+    assert_eq!(same.files, [old]);
+    let loaded = file.into_project_with(None, &|_| new.clone());
+    assert_eq!(loaded.moved_files, 7);
+    assert_eq!(loaded.files, std::slice::from_ref(&new));
+    assert_eq!(loaded.samples[0].2, new);
+    let text = format!("{:?}", loaded.project);
+    assert!(
+        text.contains("hall.wav") && !text.contains("/old/"),
+        "{text}"
+    );
 }

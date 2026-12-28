@@ -31,7 +31,10 @@ through the Model Context Protocol (MCP).
 *The demo song "Neon Sakura Overdrive" plays in the Arrangement view.*
 
 **Download:** the packages for Linux, macOS and Windows are on the page
-[Releases](https://github.com/love2kick/sounder/releases). How to install:
+[Releases](https://github.com/love2kick/sounder/releases). On Linux, extract the package and run
+`scripts/install-desktop.sh` in its folder: the script installs Sounder for your user account and
+adds it to the application menu (in 0.6.2 it adds only the menu entry: keep the extracted
+folder). The details for all systems are in the
 [user guide, section 1](docs/user-guide.md#1-install). You can also [build Sounder](#build-and-run) from the
 source code.
 

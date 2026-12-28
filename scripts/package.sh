@@ -8,8 +8,8 @@
 # on Windows a .zip file.
 # Extract it and start ./sounder in the extracted folder: the program finds
 # the demo, plugins and presets folders next to itself. On macOS the package
-# has Sounder.app with these folders inside, on Linux also a script for the
-# application menu (scripts/install-desktop.sh).
+# has Sounder.app with these folders inside, on Linux also the installation
+# script (scripts/install-desktop.sh).
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -73,6 +73,10 @@ case "$os" in
         cp -R assets/linux "$stage/assets/linux"
         mkdir "$stage/scripts"
         cp scripts/install-desktop.sh "$stage/scripts/"
+        # The parts that install-desktop.sh copies: not the files that a user puts there.
+        printf 'sounder %s\npackage.txt\n' "$version" >"$out/package.txt"
+        ls "$stage" >>"$out/package.txt"
+        mv "$out/package.txt" "$stage/"
         ;;
     macos) scripts/macos-app.sh "$stage" "$version" ;;
 esac

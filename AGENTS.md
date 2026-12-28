@@ -62,7 +62,7 @@ Other folders: `presets/` (factory presets), `demo/` (demo songs and their
 MCP build scripts), `impulses/` (reverb impulses), `assets/` (program icon,
 menu entry for Linux, `Info.plist` for macOS), `scripts/` (package, licenses,
 release, plugin builds, icon), `tests/mcp/` (MCP end-to-end tests),
-`tests/packaging.rs` (package scripts), `tests/docs_images.rs` (picture
+`tests/packaging.rs` (package scripts), `tests/install.rs` (installation on Linux), `tests/docs_images.rs` (picture
 links), `docs/`, `patches/` (our replacement of a library crate).
 
 The full file tables are in [docs/architecture.md](docs/architecture.md#project-structure).
