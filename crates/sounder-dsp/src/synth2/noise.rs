@@ -204,6 +204,60 @@ fn breath(random: &mut Random, count: usize) -> Vec<f32> {
         .collect()
 }
 
+/// The noise source of a voice.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Noise {
+    seed: u32,
+    pink: [f32; 3],
+}
+
+impl Noise {
+    pub(super) fn new(seed: u32) -> Self {
+        Self {
+            seed: seed.max(1),
+            pink: [0.0; 3],
+        }
+    }
+
+    /// Give a white noise sample from -1 to 1.
+    #[inline]
+    pub(super) fn white(&mut self) -> f32 {
+        let mut x = self.seed;
+        x ^= x << 13;
+        x ^= x >> 17;
+        x ^= x << 5;
+        self.seed = x;
+        (x as f32 / u32::MAX as f32) * 2.0 - 1.0
+    }
+
+    /// Give a pink noise sample (the "economy" filter of P. Kellet).
+    #[inline]
+    pub(super) fn pink(&mut self) -> f32 {
+        let w = self.white();
+        let b = &mut self.pink;
+        b[0] = 0.997_65 * b[0] + w * 0.099_046;
+        b[1] = 0.963 * b[1] + w * 0.296_516_4;
+        b[2] = 0.57 * b[2] + w * 1.052_691_3;
+        (b[0] + b[1] + b[2] + w * 0.184_8) * 0.25
+    }
+}
+
+/// Give the next sample of a noise loop at `place` and move the place by `step` samples.
+#[inline]
+pub(super) fn noise_loop(place: &mut f32, table: &[f32], step: f32) -> f32 {
+    let index = (*place as usize).min(LENGTH - 1);
+    let t = *place - index as f32;
+    let a = table[index];
+    let b = table[(index + 1) % LENGTH];
+    let next = *place + step;
+    *place = if next >= LENGTH as f32 {
+        next - LENGTH as f32
+    } else {
+        next
+    };
+    a + (b - a) * t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

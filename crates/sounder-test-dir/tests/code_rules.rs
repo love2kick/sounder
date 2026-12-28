@@ -36,18 +36,10 @@ const TABLE: &str = "one table of presets, no logic";
 
 /// The files over [`FILE_LIMIT`]: path, lines of code, reason. A number only gets smaller.
 const LARGE_FILES: &[(&str, usize, &str)] = &[
-    ("crates/sounder-dsp/src/drums.rs", 825, TO_SPLIT),
-    (
-        "crates/sounder-dsp/src/effects/distortion.rs",
-        1101,
-        TO_SPLIT,
-    ),
-    ("crates/sounder-dsp/src/synth2.rs", 2966, TO_SPLIT),
     ("crates/sounder-fm6/src/lib.rs", 1004, TO_SPLIT),
     ("crates/sounder-model/src/project.rs", 1931, TO_SPLIT),
     ("crates/sounder-model/src/project_file.rs", 1037, TO_SPLIT),
     ("crates/sounder-mono/src/lib.rs", 1103, TO_SPLIT),
-    ("crates/sounder-patch/src/runtime/modules.rs", 931, TO_SPLIT),
     ("crates/sounder-plugin/src/host.rs", 1612, TO_SPLIT),
     ("crates/sounder-plugin/src/isolation.rs", 1031, TO_SPLIT),
     ("crates/sounder-supernova/src/lib.rs", 1813, TO_SPLIT),

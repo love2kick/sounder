@@ -1,7 +1,10 @@
 //! Tests of the synth version 2.
 
 use sounder_core::midi::BEND_MAX;
+use sounder_modkit::Route;
 
+use super::frame::{QUIET, Values};
+use super::param_table::TARGET_FILTER1_CUTOFF;
 use super::*;
 use crate::analysis::{magnitude, peak, rms, zero_crossing_pitch};
 use crate::param::defaults;

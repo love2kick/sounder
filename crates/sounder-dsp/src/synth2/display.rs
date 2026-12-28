@@ -6,11 +6,12 @@
 
 use sounder_core::wave::TableData;
 
+use super::osc::Wave;
 use super::warp::{Remap, TableRef, Warp, Warper, WaveRead};
 use super::{
     AMOUNT, FILTER_BALANCE, FILTER_ROUTING, FILTER_TYPE, FILTER1, FILTER2, FilterKind, LFO_PARAMS,
     LFO_RATE, LFO_SHAPE, LFO_SYNC, LFO1, PARAMS, RESONANCE, SHAPE, SLOT_ON1, SLOTS, SOURCE, TABLE,
-    TARGET, TARGETS, USER_TABLE, WARP1_AMOUNT, WARP1_MODE, WARP2_AMOUNT, WARP2_MODE, WAVE, Wave,
+    TARGET, TARGETS, USER_TABLE, WARP1_AMOUNT, WARP1_MODE, WARP2_AMOUNT, WARP2_MODE, WAVE,
     osc_param, slot_param, warp_param,
 };
 use crate::lfo::{self, Lfo, LfoShape};

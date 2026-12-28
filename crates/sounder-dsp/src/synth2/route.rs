@@ -24,8 +24,9 @@ use std::hash::{Hash, Hasher};
 
 use sounder_core::route::{FILTERS, INSERTS, MAX_LINKS, NODES, Node, OSCILLATORS, RoutePatch};
 
+use super::filters::{FilterChannel, More};
 use super::insert::{self, InsertSide};
-use super::{FilterChannel, More, VoiceControl, VoiceMore};
+use super::voice::{VoiceControl, VoiceMore};
 use crate::approx;
 use crate::filter::{DRAWN_BANDS, drawn_gains};
 

@@ -20,12 +20,13 @@
 //!   the switch does not change a note that sounds. A note that starts in a voice
 //!   that still sounds (mono) moves the phases, so the wave goes on.
 
+use super::frame::Frame;
+use super::osc::OscControl;
+use super::osc_run::{CopyMod, FM_DEPTH, NOISE_INCREMENT, next_sub};
 use super::route::VoiceState;
-use super::warp::{NOISE_SOURCE, TableRef, WaveRead};
-use super::{
-    CopyMod, FM_DEPTH, Frame, MAX_UNISON, NOISE_INCREMENT, OSCILLATORS, OscControl, SynthVoice,
-    Warper, next_sub,
-};
+use super::voice::SynthVoice;
+use super::warp::{NOISE_SOURCE, TableRef, Warper, WaveRead};
+use super::{MAX_UNISON, OSCILLATORS};
 use sounder_core::route::Node;
 
 /// The number of tap pairs of the half-band filter: the filter has
