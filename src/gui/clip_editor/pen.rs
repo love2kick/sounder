@@ -10,7 +10,9 @@ use eframe::egui::{Pos2, Response, Ui};
 use sounder_core::time::TimeSignature;
 use sounder_model::{FULL_CHANCE, MidiClip, Note};
 
-use super::{ClipEditorUi, Grid, add_note};
+use super::ClipEditorUi;
+use super::note_commands::add_note;
+use super::note_grid::Grid;
 use crate::controller::ClipRef;
 use crate::gui::actions::Action;
 

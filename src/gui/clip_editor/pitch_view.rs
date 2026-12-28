@@ -4,7 +4,9 @@
 use eframe::egui::{self, Id, Rect, Sense, Ui, Vec2};
 use sounder_model::MidiClip;
 
-use super::{ClipEditorUi, MAX_ROW, Rows};
+use super::ClipEditorUi;
+use super::note_grid::Rows;
+use super::note_view::MAX_ROW;
 use crate::gui::info::Hint;
 use crate::gui::theme::Palette;
 

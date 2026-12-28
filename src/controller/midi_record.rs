@@ -984,4 +984,20 @@ impl Controller {
 }
 
 #[cfg(test)]
+impl Controller {
+    /// Act as the engine: `track` played `event` while the transport stopped.
+    pub(crate) fn play_step_for_tests(&mut self, track: TrackId, event: MidiEvent) {
+        let event = RecordedEvent {
+            tick: 0.0,
+            event,
+            overdub: None,
+            captured: false,
+            step: true,
+            slot: false,
+        };
+        self.add_recorded(track, event);
+    }
+}
+
+#[cfg(test)]
 mod tests;

@@ -4,7 +4,8 @@
 use sounder_model::{MidiClip, Note, humanize_notes, quantize_notes};
 
 use super::edits::{NoteEdit, edit_notes};
-use super::{ClipEditorUi, midi_tools, replace_notes};
+use super::note_commands::replace_notes;
+use super::{ClipEditorUi, midi_tools};
 use crate::controller::{ClipRef, NoteTool};
 use crate::gui::actions::{Action, MidiClipAction};
 

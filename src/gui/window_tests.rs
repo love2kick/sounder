@@ -88,6 +88,7 @@ mod multiband_panel;
 mod names;
 mod notes;
 mod notes_editor;
+mod notes_input;
 mod overload;
 mod pad_editor;
 mod pad_handles;
