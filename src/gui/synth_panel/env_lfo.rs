@@ -31,6 +31,7 @@ where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
+    /// Show the page of the envelopes: for each one its shape and its knobs.
     pub(super) fn env_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
             for (n, (name, first, count)) in [
@@ -60,6 +61,7 @@ where
         });
     }
 
+    /// Show the page of the LFOs: for each one its cycle and its knobs.
     pub(super) fn lfo_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let tempo = self.controller.settings().tempo;
         ui.horizontal_top(|ui| {

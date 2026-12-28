@@ -26,7 +26,7 @@ pub struct Voices {
     /// Tells if the transport plays: a free LFO shows its dot then too.
     playing: bool,
     /// The tempo in beats a minute, for the synced LFOs.
-    pub(super) tempo: f64,
+    tempo: f64,
 }
 
 impl Voices {

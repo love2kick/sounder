@@ -24,7 +24,7 @@ mod route_list;
 
 /// Show the Mod page: the route list and the editors of the LFOs, envelopes
 /// and lanes of the Mod kit. The source rail is at its left.
-pub fn mod_page(ui: &mut Ui, kit: &KitView<'_>, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, kit: &KitView<'_>, actions: &mut Vec<Action>) {
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.label(RichText::new("Routes").small().strong());

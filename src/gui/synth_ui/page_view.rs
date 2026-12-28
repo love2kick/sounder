@@ -1,19 +1,17 @@
 //! One page of a synth plugin: its blocks with their titles, displays and knobs.
 
 use eframe::egui::{self, Id, RichText, Ui, vec2};
-use sounder_dsp::ParamInfo;
-use sounder_engine::TrackId;
-use sounder_ui::knob::KNOB_CELL;
+use sounder_ui::knob::{KNOB_CELL, KnobStyle};
 
-use super::block_display::display;
+use super::block_display::BlockDisplay;
 use super::tabs::one_page_button;
-use crate::controller::{Controller, LearnTarget};
+use crate::controller::LearnTarget;
 use crate::gui::actions::Action;
 use crate::gui::params::Knobs;
 use crate::gui::synth_displays::DISPLAY_HEIGHT;
-use crate::gui::synth_layouts::{Block, Display, Page, block_params_of};
+use crate::gui::synth_layouts::{Block, Display, Page};
 use crate::gui::synth_skin::Hero;
-use crate::gui::synth_voices::Voices;
+use crate::gui::synth_view::SynthView;
 use crate::gui::{step_sequencer, synth_hero, synth_skin};
 
 /// The most knob columns of a block: two rows of an FM6 operator.
@@ -21,11 +19,8 @@ const MAX_COLUMNS: usize = 11;
 
 /// The parts of a synth plugin panel that its pages need.
 pub(super) struct PageView<'a, 'k, L, A> {
-    pub(super) controller: &'a Controller,
-    pub(super) track: TrackId,
-    pub(super) infos: &'a [ParamInfo],
+    pub(super) synth: SynthView<'a>,
     pub(super) knobs: &'a Knobs<'k, L, A>,
-    pub(super) voices: &'a Voices,
     /// A frame around each block in place of the separator.
     pub(super) frames: bool,
     /// The one-page form: the display of a block goes into a free knob cell.
@@ -39,6 +34,20 @@ const ONE_PAGE_ROWS: usize = 3;
 
 /// The height in points that the open sequencer of Mono needs under the knobs.
 const SEQUENCER_HEIGHT: f32 = 175.0;
+
+/// A block of the page with its parameters and its place in the grid.
+struct ShownBlock<'a> {
+    block: &'a Block,
+    /// The title with the selected FM6 operator.
+    title: String,
+    /// The words that all parameter names start with, or the title.
+    section: String,
+    params: Vec<usize>,
+    /// The number of knob columns.
+    columns: usize,
+    /// Tells if the last row has a cell without a knob.
+    has_free_cell: bool,
+}
 
 impl<L, A> PageView<'_, '_, L, A>
 where
@@ -102,14 +111,14 @@ where
     /// sequencer folds it into one row; a click on `SEQ` opens it in place
     /// of the modules. Give `true` when the user clicks `Mod ▸`.
     fn hardware(&self, ui: &mut Ui, shown: &Page, more: bool, actions: &mut Vec<Action>) -> bool {
-        let id = Id::unique(("mono sequencer open", self.track.0));
+        let id = Id::unique(("mono sequencer open", self.synth.track.0));
         let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
         let rows_height = (KNOB_CELL.y * self.knobs.scale() + 2.0) * ONE_PAGE_ROWS as f32 + 24.0;
         let room = ui.available_height() >= rows_height + SEQUENCER_HEIGHT;
         let mut mod_page = false;
         if room || !open {
             egui::ScrollArea::horizontal()
-                .id_salt(("mono modules", self.track.0))
+                .id_salt(("mono modules", self.synth.track.0))
                 .max_width(synth_hero::visible_width(ui))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
@@ -122,7 +131,13 @@ where
                 });
         }
         ui.horizontal(|ui| {
-            if step_sequencer::strip(ui, self.controller, self.track, open || room, actions) {
+            if step_sequencer::strip(
+                ui,
+                self.synth.controller,
+                self.synth.track,
+                open || room,
+                actions,
+            ) {
                 open = !open;
             }
             if more {
@@ -134,7 +149,7 @@ where
             }
         });
         if room || open {
-            step_sequencer::show(ui, self.controller, self.track, actions);
+            step_sequencer::show(ui, self.synth.controller, self.synth.track, actions);
         }
         ui.data_mut(|d| d.insert_temp(id, open));
         mod_page
@@ -142,9 +157,23 @@ where
 
     /// Show one block: its title, its display and its knobs.
     fn block(&self, ui: &mut Ui, block: &Block, actions: &mut Vec<Action>) {
-        let (infos, knobs) = (self.infos, self.knobs);
-        let op = synth_hero::operator(ui.ctx(), self.track);
-        let params = block_params_of(block, infos, op);
+        let shown = self.shown_block(ui, block);
+        if let Display::Unison(_) = block.display {
+            self.unison_block(ui, &shown, actions);
+            return;
+        }
+        ui.vertical(|ui| {
+            self.title(ui, &shown.title);
+            self.picture(ui, &shown, actions);
+            self.block_knobs(ui, &shown, actions);
+        });
+    }
+
+    /// Give `block` with its parameters and its columns.
+    fn shown_block<'b>(&self, ui: &Ui, block: &'b Block) -> ShownBlock<'b> {
+        let infos = self.synth.infos;
+        let op = synth_hero::operator(ui.ctx(), self.synth.track);
+        let params = block.params_of(infos, op);
         let title = block.title.replace('#', &op.to_string());
         // The table view is tall: its knobs go in one row. The one page of
         // Mono has three rows.
@@ -154,91 +183,93 @@ where
             _ => 2,
         };
         // A wide step menu takes more columns (see `params::step_span`).
-        let spans: usize = params.iter().map(|&i| knobs.span(ui, i)).sum();
+        let spans: usize = params.iter().map(|&i| self.knobs.span(ui, i)).sum();
         let columns = spans.div_ceil(rows).clamp(1, MAX_COLUMNS);
         let names: Vec<&str> = params.iter().map(|&i| infos[i].name).collect();
         let prefix = common_words(&names);
-        let section = if prefix.is_empty() {
-            title.as_str()
-        } else {
-            prefix.as_str()
-        };
-        if let Display::Unison { .. } = block.display {
-            self.unison_block(ui, block, &title, &params, section, actions);
-            return;
-        }
-        let cell = KNOB_CELL * knobs.scale();
-        ui.vertical(|ui| {
-            let text = if self.hero == Some(Hero::OnePage) {
-                RichText::new(title.to_uppercase())
-                    .small()
-                    .strong()
-                    .monospace()
+        ShownBlock {
+            block,
+            section: if prefix.is_empty() {
+                title.clone()
             } else {
-                RichText::new(&title).small().strong()
-            };
-            // No wrap: a block right of the view has no width left.
-            ui.add(egui::Label::new(text).extend());
-            // One page: a small display in the free cell after the knobs.
-            let small = self.one_page
-                && matches!(
-                    block.display,
-                    Display::Wave { .. } | Display::Mix { .. } | Display::Lfo { .. }
-                )
-                && spans < rows * columns;
-            if let Some(width) = picture_width(&block.display) {
-                // The picture is as high as a display and the knobs, or as the knobs.
-                let display = if self.one_page { 0.0 } else { DISPLAY_HEIGHT };
-                let size = vec2(width, display + cell.y * 2.0 + 2.0);
-                self.display(ui, block, size, actions);
-            } else if !self.one_page {
-                let width = (cell.x + 4.0) * columns.max(2) as f32;
-                self.display(ui, block, vec2(width, DISPLAY_HEIGHT), actions);
-            }
-            let mut shown = params.clone();
-            if small {
-                shown.push(DISPLAY_CELL);
-            }
-            knobs.rows(ui, &shown, columns, 2.0, |ui, index| {
+                prefix
+            },
+            title,
+            params,
+            columns,
+            has_free_cell: spans < rows * columns,
+        }
+    }
+
+    /// Show the title of a block.
+    fn title(&self, ui: &mut Ui, title: &str) {
+        let text = if self.hero == Some(Hero::OnePage) {
+            RichText::new(title.to_uppercase())
+                .small()
+                .strong()
+                .monospace()
+        } else {
+            RichText::new(title).small().strong()
+        };
+        // No wrap: a block right of the view has no width left.
+        ui.add(egui::Label::new(text).extend());
+    }
+
+    /// Show the display of a block over its knobs. One page has a room only
+    /// for a display without knobs.
+    fn picture(&self, ui: &mut Ui, shown: &ShownBlock<'_>, actions: &mut Vec<Action>) {
+        let cell = KNOB_CELL * self.knobs.scale();
+        if let Some(width) = picture_width(&shown.block.display) {
+            // The picture is as high as a display and the knobs, or as the knobs.
+            let display = if self.one_page { 0.0 } else { DISPLAY_HEIGHT };
+            let size = vec2(width, display + cell.y * 2.0 + 2.0);
+            self.display(ui, shown.block, size, actions);
+        } else if !self.one_page {
+            let width = (cell.x + 4.0) * shown.columns.max(2) as f32;
+            self.display(ui, shown.block, vec2(width, DISPLAY_HEIGHT), actions);
+        }
+    }
+
+    /// Show the knobs of a block. One page shows a small display in the free
+    /// cell after the knobs.
+    fn block_knobs(&self, ui: &mut Ui, shown: &ShownBlock<'_>, actions: &mut Vec<Action>) {
+        let cell = KNOB_CELL * self.knobs.scale();
+        let is_small = matches!(
+            shown.block.display,
+            Display::Wave { .. } | Display::Mix { .. } | Display::Lfo(_)
+        );
+        let mut cells = shown.params.clone();
+        if self.one_page && is_small && shown.has_free_cell {
+            cells.push(DISPLAY_CELL);
+        }
+        self.knobs
+            .rows(ui, &cells, shown.columns, 2.0, |ui, index| {
                 if index == DISPLAY_CELL {
                     ui.allocate_ui(cell, |ui| {
                         ui.add_space(cell.y * 0.2);
-                        self.display(ui, block, vec2(cell.x, cell.y * 0.6), actions);
+                        let size = vec2(cell.x, cell.y * 0.6);
+                        self.display(ui, shown.block, size, actions);
                     });
                 } else {
-                    knobs.control(ui, index, section, actions);
+                    self.knobs.control(ui, index, &shown.section, actions);
                 }
             });
-        });
     }
 
     /// Show the hero block of Supernova: its title, the unison display and
     /// the hero knobs at the right of it.
-    fn unison_block(
-        &self,
-        ui: &mut Ui,
-        block: &Block,
-        title: &str,
-        params: &[usize],
-        section: &str,
-        actions: &mut Vec<Action>,
-    ) {
-        let hero = self
-            .knobs
-            .styled(sounder_ui::knob::KnobStyle::Ring, synth_skin::HERO_DENSITY);
+    fn unison_block(&self, ui: &mut Ui, shown: &ShownBlock<'_>, actions: &mut Vec<Action>) {
+        let hero = self.knobs.styled(KnobStyle::Ring, synth_skin::HERO_DENSITY);
         let cell = KNOB_CELL * synth_skin::HERO_DENSITY;
-        let columns = params.len().div_ceil(2).max(1);
+        let columns = shown.params.len().div_ceil(2).max(1);
+        let title = format!("{} · UNISON", shown.title.to_uppercase());
         ui.vertical(|ui| {
-            ui.label(
-                RichText::new(format!("{} · UNISON", title.to_uppercase()))
-                    .small()
-                    .strong(),
-            );
+            ui.label(RichText::new(title).small().strong());
             ui.horizontal_top(|ui| {
                 let size = vec2(UNISON_WIDTH, cell.y * 2.0 + 2.0);
-                self.display(ui, block, size, actions);
-                hero.rows(ui, params, columns, 2.0, |ui, index| {
-                    hero.control(ui, index, section, actions);
+                self.display(ui, shown.block, size, actions);
+                hero.rows(ui, &shown.params, columns, 2.0, |ui, index| {
+                    hero.control(ui, index, &shown.section, actions);
                 });
             });
         });
@@ -246,17 +277,13 @@ where
 
     /// Show the display of `block` in `size`.
     fn display(&self, ui: &mut Ui, block: &Block, size: egui::Vec2, actions: &mut Vec<Action>) {
-        display(
-            ui,
-            self.controller,
-            self.track,
+        let display = BlockDisplay {
+            synth: self.synth,
+            knobs: self.knobs,
             block,
             size,
-            self.infos,
-            self.knobs,
-            self.voices,
-            actions,
-        );
+        };
+        display.show(ui, actions);
     }
 }
 
@@ -279,7 +306,7 @@ const DISPLAY_CELL: usize = usize::MAX;
 
 /// Give the words that all `names` start with (more than one name), for
 /// short knob labels: `Filter` for `Filter attack` and `Filter decay`.
-pub(super) fn common_words(names: &[&str]) -> String {
+fn common_words(names: &[&str]) -> String {
     let [first, rest @ ..] = names else {
         return String::new();
     };
@@ -299,3 +326,6 @@ pub(super) fn common_words(names: &[&str]) -> String {
     }
     words.join(" ")
 }
+
+#[cfg(test)]
+mod tests;

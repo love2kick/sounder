@@ -1,15 +1,16 @@
 //! The pages Osc and Wave: the pictures of the oscillators, the user tables and the warps.
 
 use eframe::egui::{self, Id, RichText, Sense, Ui, vec2};
-use sounder_core::wave::WavePatch;
+use sounder_core::wave::{TableData, WavePatch};
 use sounder_dsp::synth2 as s2;
 
 use super::Panel;
 use crate::controller::LearnTarget;
 use crate::controller::mods::ModOwner;
-use crate::gui::actions::{Action, DialogAction, InstrumentAction, ShowAction, SynthAction};
+use crate::gui::actions::{Action, InstrumentAction};
 use crate::gui::info::Hint;
 use crate::gui::synth_displays::{self, COLUMN, DISPLAY_HEIGHT, DISPLAY_POINTS};
+use crate::gui::table_buttons::{self, TableHints};
 use crate::gui::{small_font, wave_editor};
 
 /// The height of the 3D view and the cycle of the Wave page in points.
@@ -18,11 +19,19 @@ const VIEW_HEIGHT: f32 = 56.0;
 /// The frames of the 3D view of the Wave page.
 const VIEW_SLICES: usize = 24;
 
+/// The hints of the buttons of a user table.
+const HINTS: TableHints = TableHints {
+    import: "Import a WAV wavetable: frames of 256 to 4096 samples (also with the clm chunk of Serum), one cycle, or a sample cut into 64 frames at its pitch",
+    clip: "Make the table from an audio clip of the project: 64 frames cut at its pitch",
+    edit: "Open the wavetable editor: draw frames, formulas, harmonics, morph and the remap curve",
+};
+
 impl<L, A> Panel<'_, L, A>
 where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
+    /// Show the page of the oscillators: for each one its wave and its knobs.
     pub(super) fn osc_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         let waves = self.controller.waves(ModOwner::Track(self.track)).ok();
         let waves = waves.as_deref();
@@ -95,43 +104,9 @@ where
         ui.horizontal(|ui| {
             ui.set_max_width(COLUMN * 4.0);
             ui.label(RichText::new(name).small().strong());
-            if ui
-                .small_button("Import…")
-                .hint("Import a WAV wavetable: frames of 256 to 4096 samples (also with the clm chunk of Serum), one cycle, or a sample cut into 64 frames at its pitch")
-                .clicked()
-            {
-                actions.push(DialogAction::Wavetable(self.track, osc).into());
-            }
-            ui.menu_button(RichText::new("Clip").small(), |ui| {
-                let clips = self.controller.audio_clips();
-                if clips.is_empty() {
-                    ui.label("The project has no audio clips");
-                }
-                for (clip, track, name) in clips {
-                    if ui.button(format!("{name} (track {track})")).clicked() {
-                        actions.push(SynthAction::WavetableFromClip(self.track, osc, clip).into());
-                        ui.close();
-                    }
-                }
-            })
-            .response
-            .hint("Make the table from an audio clip of the project: 64 frames cut at its pitch");
-            wave_editor::factory_menu(ui, self.track, osc, actions);
-            if ui
-                .small_button("Edit…")
-                .hint("Open the wavetable editor: draw frames, formulas, harmonics, morph and the remap curve")
-                .clicked()
-            {
-                actions.push(ShowAction::WaveEditor(self.track, osc).into());
-            }
-            if table.is_some()
-                && ui
-                    .small_button("✕")
-                    .hint("Remove the user table")
-                    .clicked()
-            {
-                actions.push(SynthAction::ClearWavetable(self.track, osc).into());
-            }
+            let place = (self.track, osc);
+            let has_table = table.is_some();
+            table_buttons::show(ui, self.controller, place, &HINTS, has_table, actions);
         });
     }
 
@@ -196,27 +171,13 @@ where
         let table = shared.map(|t| &**t);
         let (wave, table_step) = (s2::osc_param(osc, s2::WAVE), s2::osc_param(osc, s2::TABLE));
         let key = wave_editor::view_key([self.values[wave], self.values[table_step]], shared);
-        let slices = || {
-            let mut values = self.values.to_vec();
-            for mode in [s2::WARP1_MODE, s2::WARP2_MODE] {
-                values[s2::warp_param(osc, mode)] = 0.0;
-            }
-            (0..VIEW_SLICES)
-                .map(|n| {
-                    values[s2::osc_param(osc, s2::SHAPE)] = n as f32 / (VIEW_SLICES - 1) as f32;
-                    let mut samples = vec![0.0; DISPLAY_POINTS / 2];
-                    s2::wave_cycle_with(&values, osc, table, &[], &mut samples);
-                    samples
-                })
-                .collect()
-        };
         let shape = self.values[s2::osc_param(osc, s2::SHAPE)];
         let response = wave_editor::table_view(
             ui,
             vec2(COLUMN * 2.0, VIEW_HEIGHT),
             Id::unique(("synth2 table view", self.track.0, osc)),
             key,
-            &slices,
+            &|| self.table_slices(osc, table),
             Some(shape),
             &[],
         )
@@ -234,5 +195,21 @@ where
             ui.visuals().text_color(),
         );
         self.drag_shape(osc, &response, COLUMN * 2.0, actions);
+    }
+
+    /// Give the cycles of oscillator `osc` over its shape without the warps, for the 3D view.
+    fn table_slices(&self, osc: usize, table: Option<&TableData>) -> Vec<Vec<f32>> {
+        let mut values = self.values.to_vec();
+        for mode in [s2::WARP1_MODE, s2::WARP2_MODE] {
+            values[s2::warp_param(osc, mode)] = 0.0;
+        }
+        (0..VIEW_SLICES)
+            .map(|n| {
+                values[s2::osc_param(osc, s2::SHAPE)] = n as f32 / (VIEW_SLICES - 1) as f32;
+                let mut samples = vec![0.0; DISPLAY_POINTS / 2];
+                s2::wave_cycle_with(&values, osc, table, &[], &mut samples);
+                samples
+            })
+            .collect()
     }
 }

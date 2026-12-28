@@ -1,7 +1,10 @@
 //! The common parts of the editors: their size, the grid with its menu, and the sync menu.
 
-use eframe::egui::{ComboBox, Id, Pos2, Rect, Stroke, Ui, pos2};
+use std::ops::RangeInclusive;
+
+use eframe::egui::{ComboBox, DragValue, Id, Pos2, Rect, Stroke, Ui, pos2};
 use sounder_modkit::curve::snap;
+use sounder_ui::cell;
 
 use crate::gui::info::Hint;
 
@@ -71,6 +74,26 @@ pub(super) fn sync_menu(
                 }
             }
         });
+}
+
+/// Show the setting `name` with its `value`. Give the new value after a change.
+pub(super) fn number(
+    ui: &mut Ui,
+    name: &str,
+    value: f32,
+    range: RangeInclusive<f32>,
+    suffix: &str,
+) -> Option<f32> {
+    ui.label(name);
+    let mut value = value;
+    let drag = DragValue::new(&mut value)
+        .range(range)
+        .speed(0.005)
+        .fixed_decimals(3)
+        .suffix(suffix);
+    // `30.000 s`.
+    let changed = cell::drag_box(ui, drag, 8).changed();
+    changed.then_some(value)
 }
 
 /// Paint the background of an editor: the frame, the middle line and the grid.

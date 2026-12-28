@@ -120,58 +120,13 @@ fn card_body(
     actions: &mut Vec<Action>,
 ) -> bool {
     if routes.len() > 1 {
-        ui.horizontal_wrapped(|ui| {
-            for route in routes {
-                let text = RichText::new(route.source.as_ref()).small();
-                let button = egui::Button::selectable(route.id == open.route, text)
-                    .stroke(egui::Stroke::new(1.0, route.color));
-                if ui.add(button).hint("Show this modulation").clicked() {
-                    open.route = route.id;
-                }
-            }
-        });
+        route_buttons(ui, open, routes);
     }
     let Some(route) = routes.iter().find(|r| r.id == open.route) else {
         return false;
     };
-    ui.horizontal(|ui| {
-        let (swatch, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
-        ui.painter().rect_filled(swatch, 2.0, route.color);
-        // The gaps of the ring, for a source with the second mark.
-        for n in 0..route.mark {
-            let x = swatch.left() + swatch.width() * (n + 1) as f32 / (route.mark + 1) as f32;
-            let gap = egui::Stroke::new(2.0, ui.visuals().window_fill);
-            ui.painter().vline(x, swatch.y_range(), gap);
-        }
-        let title = RichText::new(format!("{} → {}", route.source, card.name)).strong();
-        ui.add(egui::Label::new(title).truncate());
-    });
-    let amount = ui
-        .horizontal(|ui| {
-            ui.label("Depth");
-            let mut amount = route.amount;
-            // The slider takes the room between the label and the value cell.
-            ui.spacing_mut().slider_width =
-                (ui.available_width() - cell::box_width(ui, SIGNED_PERCENT_CHARS) - 8.0).max(60.0);
-            let slider = cell::slider_cell(
-                ui,
-                &mut amount,
-                -1.0..=1.0,
-                &signed_percent(route.amount),
-                SIGNED_PERCENT_CHARS,
-            )
-            .hint(
-                "How far the source moves the knob: a part of the range of the knob. \
-                 Negative values move the other way. Double-click: 0.",
-            );
-            if slider.double_clicked() {
-                Some(0.0)
-            } else {
-                slider.changed().then_some(amount)
-            }
-        })
-        .inner;
-    if let Some(amount) = amount {
+    title(ui, route, card.name);
+    if let Some(amount) = depth_slider(ui, route.amount) {
         route.push(Edit::Amount(amount), kit, actions);
         if let Some(last) = &mut open.depth {
             *last = ui.input(|i| i.time);
@@ -183,21 +138,76 @@ fn card_body(
         .hint("The lowest and the highest value that this modulation gives");
     switches(ui, route, kit, actions);
     depth_hint(ui, open.depth.is_some(), card.is_control);
-    let mut stays = true;
-    ui.horizontal(|ui| {
-        if card.is_control && edit_button(ui, route, kit, actions) {
-            stays = false;
-        }
-        if ui
+    let row = ui.horizontal(|ui| {
+        let edits = card.is_control && edit_button(ui, route, kit, actions);
+        let removes = ui
             .button("Remove")
             .hint("Remove this modulation from the knob")
-            .clicked()
-        {
+            .clicked();
+        if removes {
             route.push(Edit::Remove, kit, actions);
-            stays = false;
+        }
+        edits || removes
+    });
+    !row.inner
+}
+
+/// Show a button for each source of the knob: a click shows its route.
+fn route_buttons(ui: &mut Ui, open: &mut Open, routes: &[CardRoute]) {
+    ui.horizontal_wrapped(|ui| {
+        for route in routes {
+            let text = RichText::new(route.source.as_ref()).small();
+            let button = egui::Button::selectable(route.id == open.route, text)
+                .stroke(egui::Stroke::new(1.0, route.color));
+            if ui.add(button).hint("Show this modulation").clicked() {
+                open.route = route.id;
+            }
         }
     });
-    stays
+}
+
+/// Show the mark of the source of `route` and `LFO 1 → Cutoff` for the control `name`.
+fn title(ui: &mut Ui, route: &CardRoute, name: &str) {
+    ui.horizontal(|ui| {
+        let (swatch, _) = ui.allocate_exact_size(vec2(10.0, 10.0), egui::Sense::hover());
+        ui.painter().rect_filled(swatch, 2.0, route.color);
+        // The gaps of the ring, for a source with the second mark.
+        for n in 0..route.mark {
+            let x = swatch.left() + swatch.width() * (n + 1) as f32 / (route.mark + 1) as f32;
+            let gap = egui::Stroke::new(2.0, ui.visuals().window_fill);
+            ui.painter().vline(x, swatch.y_range(), gap);
+        }
+        let title = RichText::new(format!("{} → {name}", route.source)).strong();
+        ui.add(egui::Label::new(title).truncate());
+    });
+}
+
+/// Show the slider of the depth `amount`. Give the new depth after a change.
+fn depth_slider(ui: &mut Ui, amount: f32) -> Option<f32> {
+    let row = ui.horizontal(|ui| {
+        ui.label("Depth");
+        let mut new = amount;
+        // The slider takes the room between the label and the value cell.
+        ui.spacing_mut().slider_width =
+            (ui.available_width() - cell::box_width(ui, SIGNED_PERCENT_CHARS) - 8.0).max(60.0);
+        let slider = cell::slider_cell(
+            ui,
+            &mut new,
+            -1.0..=1.0,
+            &signed_percent(amount),
+            SIGNED_PERCENT_CHARS,
+        )
+        .hint(
+            "How far the source moves the knob: a part of the range of the knob. \
+             Negative values move the other way. Double-click: 0.",
+        );
+        if slider.double_clicked() {
+            Some(0.0)
+        } else {
+            slider.changed().then_some(new)
+        }
+    });
+    row.inner
 }
 
 /// Show the polarity and the on switch of `route`.

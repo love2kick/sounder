@@ -1,6 +1,7 @@
 //! The Filter page: the curve of both filters with its handle and the editors of the drawn responses.
 
-use eframe::egui::{self, Button, Id, Rect, RichText, Ui, pos2, vec2};
+use eframe::egui::{self, Button, Id, Painter, Rect, RichText, Stroke, Ui, pos2, vec2};
+use sounder_dsp::filter::{DRAWN_RANGE_DB, DrawnCoefficients, drawn_gains};
 use sounder_dsp::synth2 as s2;
 
 use super::Panel;
@@ -19,6 +20,7 @@ where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
+    /// Show the page of the filters: the curve, the drawn responses and the knobs.
     pub(super) fn filter_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
             self.filter_plot(ui, actions);
@@ -90,32 +92,8 @@ where
         } else {
             points
         };
-        let visuals = ui.visuals();
-        let grid = egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
-        let band = egui::Stroke::new(1.0, sounder_ui::widgets::dim_color(visuals));
-        let center = egui::Stroke::new(1.0, visuals.widgets.active.bg_stroke.color);
-        let bands = sounder_dsp::filter::DrawnCoefficients::new(
-            1_000.0,
-            &sounder_dsp::filter::drawn_gains(&shown),
-            48_000.0,
-        );
-        let background = |painter: &egui::Painter, rect: Rect| {
-            point_editor::grid(painter, rect, 8, 4, grid);
-            painter.line_segment([rect.center_top(), rect.center_bottom()], center);
-            let line: Vec<egui::Pos2> = (0..=64)
-                .map(|n| {
-                    let x = n as f32 / 64.0;
-                    let db = bands.response_db(1_000.0 * 2_f32.powf(8.0 * x - 4.0), 48_000.0);
-                    let y =
-                        (0.5 + db / (2.0 * sounder_dsp::filter::DRAWN_RANGE_DB)).clamp(0.0, 1.0);
-                    pos2(
-                        rect.left() + x * rect.width(),
-                        rect.bottom() - y * rect.height(),
-                    )
-                })
-                .collect();
-            painter.add(egui::Shape::line(line, band));
-        };
+        let bands = BandLine::of(ui, &shown);
+        let background = |painter: &Painter, rect: Rect| bands.paint(painter, rect);
         let id = Id::unique(("synth2 drawn curve", self.track.0, filter));
         let hint = "Drag to add or move a point, right-click a point to remove it. Left to right: 4 octaves below the cutoff to 4 octaves above it (the line in the middle). Bottom to top: -24 dB to +24 dB. The thin line is the response that plays.";
         let size = vec2(DRAWN_EDITOR[0], DRAWN_EDITOR[1]);
@@ -173,5 +151,46 @@ where
             *cutoff = (*cutoff * 2_f32.powf(octaves)).clamp(20.0, 20_000.0);
         }
         Some(values)
+    }
+}
+
+/// The background of the editor of a drawn response: the grid, the cutoff in
+/// the middle and the response of the eight bands that play.
+struct BandLine {
+    bands: DrawnCoefficients,
+    grid: Stroke,
+    center: Stroke,
+    line: Stroke,
+}
+
+impl BandLine {
+    /// Take the bands of the response `points` and the colors of `ui`.
+    fn of(ui: &Ui, points: &[[f32; 2]]) -> Self {
+        let visuals = ui.visuals();
+        Self {
+            bands: DrawnCoefficients::new(1_000.0, &drawn_gains(points), 48_000.0),
+            grid: Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color),
+            center: Stroke::new(1.0, visuals.widgets.active.bg_stroke.color),
+            line: Stroke::new(1.0, sounder_ui::widgets::dim_color(visuals)),
+        }
+    }
+
+    /// Paint the background in `rect`.
+    fn paint(&self, painter: &Painter, rect: Rect) {
+        point_editor::grid(painter, rect, 8, 4, self.grid);
+        painter.line_segment([rect.center_top(), rect.center_bottom()], self.center);
+        let line: Vec<egui::Pos2> = (0..=64)
+            .map(|n| {
+                let x = n as f32 / 64.0;
+                let hz = 1_000.0 * 2_f32.powf(8.0 * x - 4.0);
+                let db = self.bands.response_db(hz, 48_000.0);
+                let y = (0.5 + db / (2.0 * DRAWN_RANGE_DB)).clamp(0.0, 1.0);
+                pos2(
+                    rect.left() + x * rect.width(),
+                    rect.bottom() - y * rect.height(),
+                )
+            })
+            .collect();
+        painter.add(egui::Shape::line(line, self.line));
     }
 }

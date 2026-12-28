@@ -9,7 +9,7 @@
 
 mod layout;
 
-pub use self::layout::{Block, Display, Page, SynthLayout, block_params_of};
+pub use self::layout::{Block, Display, FilterNames, LfoNames, Page, SynthLayout, UnisonNames};
 
 /// The attack, decay, sustain and release names of the amp envelope.
 const AMP: [&str; 4] = ["Amp attack", "Amp decay", "Amp sustain", "Amp release"];
@@ -30,13 +30,13 @@ const SUPERNOVA: SynthLayout = SynthLayout {
             blocks: &[
                 Block {
                     title: "Osc 1",
-                    display: Display::Unison {
+                    display: Display::Unison(UnisonNames {
                         wave: "Osc 1 wave",
                         detune: "Osc 1 control 1",
                         mix: "Osc 1 control 2",
                         unison: "Unison",
                         spread: "Unison detune",
-                    },
+                    }),
                     params: &[
                         "Osc 1 wave",
                         "Osc 1 control 1",
@@ -90,13 +90,13 @@ const SUPERNOVA: SynthLayout = SynthLayout {
             blocks: &[
                 Block {
                     title: "Filter",
-                    display: Display::Filter {
+                    display: Display::Filter(FilterNames {
                         kind: "Filter type",
                         slope: Some("Filter slope"),
                         cutoff: "Cutoff",
                         resonance: "Resonance",
                         envelope: Some(("Filter env", FILTER_ENV)),
-                    },
+                    }),
                     params: &[
                         "Filter type",
                         "Filter slope",
@@ -146,11 +146,11 @@ const SUPERNOVA: SynthLayout = SynthLayout {
             blocks: &[
                 Block {
                     title: "LFO 1",
-                    display: Display::Lfo {
+                    display: Display::Lfo(LfoNames {
                         shape: Some("LFO 1 shape"),
                         rate: "LFO 1 rate",
                         sync: Some("LFO 1 sync"),
-                    },
+                    }),
                     params: &[
                         "LFO 1 shape",
                         "LFO 1 rate",
@@ -163,11 +163,11 @@ const SUPERNOVA: SynthLayout = SynthLayout {
                 },
                 Block {
                     title: "LFO 2",
-                    display: Display::Lfo {
+                    display: Display::Lfo(LfoNames {
                         shape: None,
                         rate: "LFO 2 rate",
                         sync: Some("LFO 2 sync"),
-                    },
+                    }),
                     params: &[
                         "LFO 2 rate",
                         "LFO 2 sync",
@@ -340,11 +340,11 @@ const MONO: SynthLayout = SynthLayout {
             },
             Block {
                 title: "LFO 1",
-                display: Display::Lfo {
+                display: Display::Lfo(LfoNames {
                     shape: Some("LFO 1 shape"),
                     rate: "LFO 1 rate",
                     sync: Some("LFO 1 sync"),
-                },
+                }),
                 params: &[
                     "LFO 1 shape",
                     "LFO 1 rate",
@@ -358,11 +358,11 @@ const MONO: SynthLayout = SynthLayout {
             },
             Block {
                 title: "LFO 2",
-                display: Display::Lfo {
+                display: Display::Lfo(LfoNames {
                     shape: Some("LFO 2 shape"),
                     rate: "LFO 2 rate",
                     sync: Some("LFO 2 sync"),
-                },
+                }),
                 params: &[
                     "LFO 2 shape",
                     "LFO 2 rate",
@@ -421,11 +421,11 @@ const SKETCH: SynthLayout = SynthLayout {
             },
             Block {
                 title: "LFO",
-                display: Display::Lfo {
+                display: Display::Lfo(LfoNames {
                     shape: Some("LFO shape"),
                     rate: "LFO rate",
                     sync: Some("LFO sync"),
-                },
+                }),
                 params: &[
                     "LFO shape",
                     "LFO rate",
@@ -528,11 +528,11 @@ const FM6: SynthLayout = SynthLayout {
             name: "LFO",
             blocks: &[Block {
                 title: "LFO",
-                display: Display::Lfo {
+                display: Display::Lfo(LfoNames {
                     shape: Some("LFO wave"),
                     rate: "LFO speed",
                     sync: None,
-                },
+                }),
                 params: &[
                     "LFO wave",
                     "LFO speed",
@@ -608,13 +608,13 @@ const WORKSTATION: SynthLayout = SynthLayout {
             blocks: &[
                 Block {
                     title: "Filter",
-                    display: Display::Filter {
+                    display: Display::Filter(FilterNames {
                         kind: "Filter type",
                         slope: None,
                         cutoff: "Cutoff",
                         resonance: "Resonance",
                         envelope: Some(("Filter env amount", FILTER_ENV)),
-                    },
+                    }),
                     params: &[
                         "Filter type",
                         "Cutoff",
@@ -656,11 +656,11 @@ const WORKSTATION: SynthLayout = SynthLayout {
             blocks: &[
                 Block {
                     title: "LFO",
-                    display: Display::Lfo {
+                    display: Display::Lfo(LfoNames {
                         shape: Some("LFO wave"),
                         rate: "LFO rate",
                         sync: None,
-                    },
+                    }),
                     params: &[
                         "LFO wave",
                         "LFO rate",

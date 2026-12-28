@@ -1335,7 +1335,7 @@ and panics. `assets/macos/Info.plist` declares the file type.
   `exp2`, `tan_pi`, `sin_cycles` and `tanh` of the voices. The wavetables
   (`wavetable`) come from harmonic spectra with an inverse FFT, with ten
   band-limited copies of each wave.
-- The synth panel (`src/gui/synth_panel.rs`) reads the pictures from
+- The synth panel (`src/gui/synth_panel.rs` and `src/gui/synth_panel/`) reads the pictures from
   `synth2::display` (wave cycle, filter response, LFO shape, used matrix
   slots) in the UI thread. The scope and the spectrum of the filter page come
   from the instrument scope queue (`Command::SetInstrumentScope`,
@@ -1971,7 +1971,7 @@ audio thread does not use it: it has the processor. The tests in
   `crates/sounder-model/src/project/modulators.rs` gives the lowest free number of the kind and the lowest free color place of
   the channel (with its racks and pad chains) when a device, a rack or an instrument goes in and when a file opens.
   It never changes a mark that no older modulator has. `DeviceModel::name` gives "LFO 2" to all views.
-  `mod_colors::chain` gives the color. `mod_card::set_marks` gives sources with one color on a knob different rings.
+  `mod_colors::chain` gives the color. `knob_routes::set_marks` gives sources with one color on a knob different rings.
 - The on switch of a modulator is its bypass: the audio goes through it anyway. The
   10 ms fade of the bypass multiplies the output (`ModOutput::active`), so the targets do not
   jump. After the fade the modulator does not run (`DeviceChain::has_running_modulator`), and
@@ -2581,7 +2581,10 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/mod_colors.rs` | The colors of the modulation sources: the Mod kit and the chain modulators |
 | `src/controller/modulation_route.rs` | One target of a modulator: polarity, start amount, live value, and why a control takes no modulator |
 | `src/gui/mod_steps.rs` | The bars, the hints and the depth drag of the modulation on lists and switches |
-| `src/gui/mod_card.rs` | The rings, the depth mode and the modulation card of a knob, for the routes of the Mod kit and the targets of the chain modulators |
+| `src/gui/mod_kit.rs`, `src/gui/mod_connect.rs` | The Mod kit of an instrument for its panel; a new route from a source to a knob |
+| `src/gui/mod_page.rs`, `src/gui/mod_page/{route_list,lfo_editor,env_editor,lane_editor,editor_parts}.rs` | The Mod page: the route list and the editors of the modulators |
+| `src/gui/knob_routes.rs` | The routes on a knob, of the Mod kit and of the chain modulators: the rings, the texts and the edits |
+| `src/gui/mod_card.rs`, `src/gui/mod_card/{state,card}.rs` | The rings and the depth mode of a knob; the open card; the modulation card |
 | `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
 | `crates/sounder-ui/src/spectrum.rs` | The spectrum behind the curve of a device (FFT) |
 | `crates/sounder-ui/src/analyzer.rs` | The analysis of the spectrum analyzer device: curves, averages, hold and the lines of the spectrogram |
@@ -2627,7 +2630,12 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
 | `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |
 | `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
-| `src/gui/synth_panel.rs` | Panel of the synth: pages, pictures, modulation rings and badges, matrix table, scope, preset header with A/B compare |
+| `src/gui/synth_layouts.rs`, `src/gui/synth_layouts/layout.rs` | The layouts of the synth plugin panels: the tables, and the types of a page, a block and a display |
+| `src/gui/synth_voices.rs`, `src/gui/synth_view.rs` | The notes that sound, for the live marks; the synth that a picture reads |
+| `src/gui/synth_displays.rs`, `src/gui/synth_displays/{waves,filter_view}.rs` | The displays of the synth panels: envelope, LFO, wave and filter with their live marks |
+| `src/gui/synth_ui.rs`, `src/gui/synth_ui/{tabs,page_view,block_display,table,lfos}.rs` | The panel of a synth plugin from its layout: the tabs, the blocks of a page, the display of a block, the wavetable, the LFOs of the synth |
+| `src/gui/synth_panel.rs`, `src/gui/synth_panel/{osc,filter,env_lfo,matrix,fx,route,scope}.rs` | The panel of Synth v2: the tabs, the rings of the slots, and one file for the pages of each subject |
+| `src/gui/table_buttons.rs` | The buttons of the user table of an oscillator |
 | `src/gui/info.rs`     | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/again.rs`    | "Again": the last command for another clip, track or device |
 | `src/gui/monitor.rs`  | The buttons "Dim", "Mono" and "Ref", the listening time and the window "Reference" |

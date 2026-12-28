@@ -9,19 +9,18 @@
 //! - Workstation: the LCD strip ([`lcd`]), the program and combi list, the
 //!   zone map and the part strips of the timbres ([`rompler`]).
 //!
-//! The parts read the values through `value` (by parameter index) and send
+//! The parts read the synth from a [`SynthView`] and send
 //! the changes as [`InstrumentAction::Params`] with plain values.
 
 use eframe::egui::{
     self, Align2, Color32, FontId, Id, Rect, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
-use sounder_dsp::ParamInfo;
 use sounder_engine::TrackId;
 use sounder_plugin::Owner;
 
 use super::actions::{Action, InstrumentAction};
 use super::synth_displays::named_wave;
-use crate::controller::Controller;
+use super::synth_view::SynthView;
 use crate::gui::info::Hint;
 
 /// The number of operators of FM6.
@@ -44,19 +43,10 @@ pub fn set_operator(ctx: &egui::Context, track: TrackId, op: usize) {
     ctx.data_mut(|d| d.insert_temp(operator_id(track), op.clamp(1, OPERATORS)));
 }
 
-/// Give the parameter index of `name` in `infos`.
-fn find(infos: &[ParamInfo], name: &str) -> Option<usize> {
-    infos.iter().position(|info| info.name == name)
-}
-
 /// Show the operator buttons `1` to `8` of FM6 (a click selects one) and
 /// the frequency and level of the selected operator in large numbers.
-pub fn operator_header(
-    ui: &mut Ui,
-    track: TrackId,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-) {
+pub fn operator_header(ui: &mut Ui, synth: &SynthView<'_>) {
+    let track = synth.track;
     let selected = operator(ui.ctx(), track);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
@@ -72,8 +62,9 @@ pub fn operator_header(
             }
         }
     });
-    let field = |name: &str| find(infos, &format!("Op {selected} {name}"));
-    let shown = |name: &str| field(name).map_or_else(String::new, |i| infos[i].format(value(i)));
+    let value = |index: usize| synth.value(index);
+    let field = |name: &str| synth.find(&format!("Op {selected} {name}"));
+    let shown = |name: &str| field(name).map_or_else(String::new, |i| synth.text(i));
     let ratio = match (field("mode"), field("coarse"), field("fine")) {
         (Some(mode), Some(coarse), Some(fine)) if value(mode) < 0.5 => {
             let coarse = value(coarse).max(0.0);
@@ -118,20 +109,14 @@ const SIDE_SAWS: i32 = 3;
 /// the side saws, the cycle of the wave behind, and a dot under each line
 /// that lights while a note sounds. A click or a drag sets the detune (the
 /// distance from the middle) and the mix (the height).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the display reads the synth, its parameters and its voices"
-)]
 pub fn unison(
     ui: &mut Ui,
-    track: TrackId,
+    synth: &SynthView<'_>,
     size: egui::Vec2,
     p: &UnisonParams,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-    sounding: bool,
     actions: &mut Vec<Action>,
 ) {
+    let (track, infos) = (synth.track, synth.infos);
     let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
     response.widget_info(|| {
         egui::WidgetInfo::labeled(egui::accesskit::Role::Image, true, "Unison spread")
@@ -141,11 +126,10 @@ pub fn unison(
     let line = visuals.selection.stroke.color;
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 3.0, visuals.extreme_bg_color);
-    let step = value(p.wave).max(0.0).round() as usize;
-    let wave = infos[p.wave].steps.get(step).copied().unwrap_or_default();
-    let normalized = |i: usize| infos[i].to_normalized(value(i)).clamp(0.0, 1.0);
+    let wave = synth.step_name(p.wave);
+    let normalized = |i: usize| synth.normalized(i).clamp(0.0, 1.0);
     let (detune, mix) = (normalized(p.detune), normalized(p.mix));
-    let voices = value(p.unison).max(0.0).round() as usize + 1;
+    let voices = synth.value(p.unison).max(0.0).round() as usize + 1;
     let spread = normalized(p.spread);
     painter.text(
         rect.left_top() + vec2(6.0, 4.0),
@@ -153,9 +137,9 @@ pub fn unison(
         format!(
             "{} ×{voices}  DET {}  MIX {}  SPR {}",
             wave.to_uppercase(),
-            infos[p.detune].format(value(p.detune)),
-            infos[p.mix].format(value(p.mix)),
-            infos[p.spread].format(value(p.spread)),
+            synth.text(p.detune),
+            synth.text(p.mix),
+            synth.text(p.spread),
         ),
         super::small_mono(ui.style()),
         visuals.text_color(),
@@ -195,7 +179,7 @@ pub fn unison(
         };
         area.center().x + saw_offset + voice_offset
     };
-    let dot = if sounding {
+    let dot = if synth.voices.newest().is_some() {
         line
     } else {
         sounder_ui::widgets::dim_color(visuals)
@@ -247,25 +231,14 @@ const LCD_HEIGHT: f32 = 20.0;
 
 /// Show the LCD strip of the Workstation of `track`: the preset, the mode
 /// with the parts that play, the zones and the voices that sound.
-pub fn lcd(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: TrackId,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-    sounding: usize,
-) {
+pub fn lcd(ui: &mut Ui, synth: &SynthView<'_>) {
+    let (controller, track) = (synth.controller, synth.track);
     let (fill, text) = LCD[usize::from(!ui.visuals().dark_mode)];
     let preset = controller
         .preset_name(Owner::Instrument(track))
         .unwrap_or("EDIT")
         .to_uppercase();
-    let step_name = |name: &str| {
-        find(infos, name).map_or("", |i| {
-            let step = value(i).max(0.0).round() as usize;
-            infos[i].steps.get(step).copied().unwrap_or_default()
-        })
-    };
+    let step_name = |name: &str| synth.find(name).map_or("", |index| synth.step_name(index));
     let mode = if step_name("Mode") == "Combi" {
         let parts = (1..=8)
             .filter(|t| step_name(&format!("T{t} program")) != "Off")
@@ -275,7 +248,7 @@ pub fn lcd(
         "PROGRAM".to_owned()
     };
     let zones = controller.zone_map(track).map_or(0, |map| map.zones.len());
-    let voices = step_name("Voices");
+    let (sounding, voices) = (synth.voices.held(), step_name("Voices"));
     let line = format!("{preset:<24} {mode:<16} ZONES {zones:<4} VOICES {sounding}/{voices}");
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(vec2(width, LCD_HEIGHT), Sense::hover());
@@ -307,21 +280,15 @@ const STRIP: [f32; 2] = [18.0, 128.0];
 
 /// Show the home page of Workstation: the program or combi list at the
 /// left, the zone map in the middle and the part strips at the right.
-pub fn rompler(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: TrackId,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-    actions: &mut Vec<Action>,
-) {
+pub fn rompler(ui: &mut Ui, synth: &SynthView<'_>, actions: &mut Vec<Action>) {
+    let (controller, track) = (synth.controller, synth.track);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(LIST_WIDTH);
             let id = Id::unique(("workstation list", track.0));
             let mut combis = ui
                 .data(|d| d.get_temp::<bool>(id))
-                .unwrap_or_else(|| find(infos, "Mode").is_some_and(|i| value(i) >= 0.5));
+                .unwrap_or_else(|| synth.find("Mode").is_some_and(|i| synth.value(i) >= 0.5));
             ui.horizontal(|ui| {
                 for (on, name) in [(false, "PROG"), (true, "COMBI")] {
                     if ui
@@ -356,7 +323,7 @@ pub fn rompler(
             super::zones_page::show(ui, controller, track, actions);
         });
         ui.separator();
-        part_strips(ui, track, infos, value, actions);
+        part_strips(ui, synth, actions);
     });
 }
 
@@ -364,16 +331,12 @@ pub fn rompler(
 /// vertical bar, the pan and the key range as horizontal bars. A click or a
 /// drag on the level bar sets the level, on the pan bar the pan. A part
 /// without a program is weak.
-fn part_strips(
-    ui: &mut Ui,
-    track: TrackId,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-    actions: &mut Vec<Action>,
-) {
+fn part_strips(ui: &mut Ui, synth: &SynthView<'_>, actions: &mut Vec<Action>) {
+    let (track, infos) = (synth.track, synth.infos);
+    let value = |index: usize| synth.value(index);
     ui.spacing_mut().item_spacing.x = 3.0;
     for t in 1..=8 {
-        let field = |name: &str| find(infos, &format!("T{t} {name}"));
+        let field = |name: &str| synth.find(&format!("T{t} {name}"));
         let (Some(program), Some(level), Some(pan), Some(low), Some(high)) = (
             field("program"),
             field("level"),
@@ -385,8 +348,7 @@ fn part_strips(
         };
         let (rect, _) = ui.allocate_exact_size(vec2(STRIP[0], STRIP[1]), Sense::hover());
         let visuals = ui.visuals().clone();
-        let step = value(program).max(0.0).round() as usize;
-        let program_name = infos[program].steps.get(step).copied().unwrap_or_default();
+        let program_name = synth.step_name(program);
         let off = program_name == "Off";
         let line = if off {
             sounder_ui::widgets::dim_color(&visuals)
@@ -414,9 +376,9 @@ fn part_strips(
             )
             .hint(format!(
                 "T{t}: {program_name}. Level {}: click or drag up and down",
-                infos[level].format(value(level))
+                synth.text(level)
             ));
-        let position = infos[level].to_normalized(value(level)).clamp(0.0, 1.0);
+        let position = synth.normalized(level).clamp(0.0, 1.0);
         painter.rect_filled(level_rect, 2.0, visuals.extreme_bg_color);
         painter.rect_filled(
             Rect::from_min_max(
@@ -442,10 +404,10 @@ fn part_strips(
             )
             .hint(format!(
                 "T{t} pan {}: click or drag left and right",
-                infos[pan].format(value(pan))
+                synth.text(pan)
             ));
         painter.rect_filled(pan_rect, 1.0, visuals.extreme_bg_color);
-        let pan_x = pan_rect.left() + infos[pan].to_normalized(value(pan)) * pan_rect.width();
+        let pan_x = pan_rect.left() + synth.normalized(pan) * pan_rect.width();
         painter.vline(
             pan_rect.center().x,
             pan_rect.y_range(),

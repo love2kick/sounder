@@ -360,17 +360,17 @@ fn body(
         )
         .with_kit(kit.as_ref())
         .with_skin(skin);
-        super::synth_ui::plugin_panel(
-            ui,
+        let panel = super::synth_ui::PluginPanel {
             controller,
-            id,
+            track: id,
             layout,
             infos,
-            &knobs,
-            kit.as_ref(),
+            values: &values,
+            knobs: &knobs,
+            kit: kit.as_ref(),
             skin,
-            actions,
-        );
+        };
+        panel.show(ui, actions);
         return;
     }
     let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {

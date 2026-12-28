@@ -1,10 +1,9 @@
 //! The editor of an envelope of the kit: the shape and the settings.
 
-use eframe::egui::{DragValue, Pos2, Sense, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Pos2, Sense, Shape, Stroke, Ui, pos2, vec2};
 use sounder_modkit::Source;
-use sounder_ui::cell;
 
-use super::editor_parts::{EDITOR_SIZE, editor_frame};
+use super::editor_parts::{EDITOR_SIZE, editor_frame, number};
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 use crate::gui::mod_colors;
@@ -12,6 +11,12 @@ use crate::gui::mod_kit::{KitView, env_level};
 
 /// Show the editor of kit envelope `n`: the shape and the settings.
 pub(super) fn env_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Action>) {
+    picture(ui, view, n);
+    settings(ui, view, n, actions);
+}
+
+/// Show the shape of kit envelope `n`.
+fn picture(ui: &mut Ui, view: &KitView<'_>, n: usize) {
     let env = view.mods().envelopes[n];
     let (rect, response) =
         ui.allocate_exact_size(vec2(EDITOR_SIZE[0], EDITOR_SIZE[1]), Sense::hover());
@@ -42,6 +47,11 @@ pub(super) fn env_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mu
         [pos2(x, rect.top()), pos2(x, rect.bottom())],
         Stroke::new(1.0, sounder_ui::widgets::dim_color(ui.visuals())),
     );
+}
+
+/// Show the times, the sustain level and the curves of kit envelope `n`.
+fn settings(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mut Vec<Action>) {
+    let env = view.mods().envelopes[n];
     ui.horizontal_wrapped(|ui| {
         let fields: [(&str, f32, f32, &str); 9] = [
             ("Delay", env.delay, 30.0, " s"),
@@ -55,16 +65,8 @@ pub(super) fn env_editor(ui: &mut Ui, view: &KitView<'_>, n: usize, actions: &mu
             ("R curve", env.release_curve, 1.0, ""),
         ];
         for (field, (name, value, max, suffix)) in fields.into_iter().enumerate() {
-            ui.label(name);
             let min = if field >= 6 { -1.0 } else { 0.0 };
-            let mut value = value;
-            let drag = DragValue::new(&mut value)
-                .range(min..=max)
-                .speed(0.005)
-                .fixed_decimals(3)
-                .suffix(suffix);
-            // `30.000 s`.
-            if cell::drag_box(ui, drag, 8).changed() {
+            if let Some(value) = number(ui, name, value, min..=max, suffix) {
                 view.edit(actions, |m| {
                     let e = &mut m.envelopes[n];
                     *[

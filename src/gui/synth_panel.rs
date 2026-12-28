@@ -166,68 +166,15 @@ pub fn show(
         modulations: s2::modulations(values).collect(),
         voices,
     };
-    let page_id = page_id(track);
-    let mut page = synth_ui::page(ui, page_id);
-    if let Some(index) = knob_link::wanted_instrument(ui.ctx(), track)
-        && let Some(wanted) = page_of(index)
-    {
-        page = wanted;
-        match wanted {
-            FX_PAGE => {
-                if let Some(fx) = fx_of(index) {
-                    ui.data_mut(|d| d.insert_temp(fx_id(track), fx));
-                }
-            }
-            ROUTE_PAGE => {
-                let insert = (index - s2::INSERT1) / s2::INSERT_PARAMS;
-                route_page::select(ui, track, Node::Insert(insert as u8));
-            }
-            _ => {}
-        }
-    }
-    if let Some(kit) = &kit
-        && let Some(source) = source_rail::take_edit(ui, kit.owner)
-    {
-        page = match source {
-            Source::Lfo(n) if usize::from(n) < kit.place.kit.first_lfo => LFO_PAGE,
-            Source::Env(n) if usize::from(n) < kit.place.kit.first_envelope => ENV_PAGE,
-            _ => MOD_PAGE,
-        };
-    }
+    let id = page_id(track);
+    let mut page = panel.wanted_page(ui, synth_ui::page(ui, id));
     // The matrix page is wide and has its own source menus: no rail.
     let rail = kit.as_ref().filter(|_| page != MATRIX_PAGE);
     source_rail::with_rail(ui, rail, actions, |ui, actions, narrow| {
-        ui.horizontal(|ui| {
-            let groups: Vec<Vec<(usize, &str)>> = TAB_GROUPS
-                .iter()
-                .map(|group| group.iter().map(|&n| (n, PAGES[n])).collect())
-                .collect();
-            synth_ui::module_tabs(ui, &mut page, &groups);
-            let room = if page == WAVE_PAGE { QUALITY_ROOM } else { 0.0 };
-            synth_ui::signal_path(ui, &SIGNAL_PATH, module_of(page), room);
-            if let Some(kit) = rail.filter(|_| narrow) {
-                ui.separator();
-                source_rail::sources_button(ui, kit, actions);
-            }
-            if page == WAVE_PAGE {
-                panel.warp_quality(ui, actions);
-            }
-        });
-        match page {
-            0 => panel.osc_page(ui, actions),
-            1 => panel.mix_page(ui, actions),
-            2 => panel.filter_page(ui, actions),
-            ENV_PAGE => panel.env_page(ui, actions),
-            LFO_PAGE => panel.lfo_page(ui, actions),
-            MATRIX_PAGE => panel.matrix_page(ui, actions),
-            FX_PAGE => panel.fx_page(ui, actions),
-            MOD_PAGE => panel.mod_page(ui, actions),
-            WAVE_PAGE => panel.wave_page(ui, actions),
-            ROUTE_PAGE => panel.route_page(ui, actions),
-            _ => panel.voice_page(ui, actions),
-        }
+        panel.first_row(ui, &mut page, rail.filter(|_| narrow), actions);
+        panel.page(ui, page, actions);
     });
-    synth_ui::keep_page(ui, page_id, page);
+    synth_ui::keep_page(ui, id, page);
 }
 
 /// Show page `page` (an index of [`PAGES`]) of the synth panel of `track`.
@@ -257,6 +204,92 @@ where
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
+    /// Give the page to show: the page with the knob or the source that the
+    /// user asked for since the last frame, else `current`.
+    fn wanted_page(&self, ui: &Ui, current: usize) -> usize {
+        let mut page = current;
+        if let Some(index) = knob_link::wanted_instrument(ui.ctx(), self.track)
+            && let Some(wanted) = page_of(index)
+        {
+            page = wanted;
+            self.select_part(ui, wanted, index);
+        }
+        if let Some(kit) = self.kit
+            && let Some(source) = source_rail::take_edit(ui, kit.owner)
+        {
+            page = match source {
+                Source::Lfo(n) if usize::from(n) < kit.place.kit.first_lfo => LFO_PAGE,
+                Source::Env(n) if usize::from(n) < kit.place.kit.first_envelope => ENV_PAGE,
+                _ => MOD_PAGE,
+            };
+        }
+        page
+    }
+
+    /// Select the effect or the insert of `page` that has the knob of parameter `index`.
+    fn select_part(&self, ui: &Ui, page: usize, index: usize) {
+        match page {
+            FX_PAGE => {
+                if let Some(fx) = fx_of(index) {
+                    ui.data_mut(|d| d.insert_temp(fx_id(self.track), fx));
+                }
+            }
+            ROUTE_PAGE => {
+                let insert = (index - s2::INSERT1) / s2::INSERT_PARAMS;
+                route_page::select(ui, self.track, Node::Insert(insert as u8));
+            }
+            _ => {}
+        }
+    }
+
+    /// Show the row of the tabs with the signal path, and the sources button
+    /// of `kit` while the panel is too narrow for the rail.
+    fn first_row(
+        &self,
+        ui: &mut Ui,
+        page: &mut usize,
+        kit: Option<&KitView<'_>>,
+        actions: &mut Vec<Action>,
+    ) {
+        ui.horizontal(|ui| {
+            let groups: Vec<Vec<(usize, &str)>> = TAB_GROUPS
+                .iter()
+                .map(|group| group.iter().map(|&n| (n, PAGES[n])).collect())
+                .collect();
+            synth_ui::module_tabs(ui, page, &groups);
+            let room = if *page == WAVE_PAGE {
+                QUALITY_ROOM
+            } else {
+                0.0
+            };
+            synth_ui::signal_path(ui, &SIGNAL_PATH, module_of(*page), room);
+            if let Some(kit) = kit {
+                ui.separator();
+                source_rail::sources_button(ui, kit, actions);
+            }
+            if *page == WAVE_PAGE {
+                self.warp_quality(ui, actions);
+            }
+        });
+    }
+
+    /// Show page `page` (an index of [`PAGES`]).
+    fn page(&self, ui: &mut Ui, page: usize, actions: &mut Vec<Action>) {
+        match page {
+            0 => self.osc_page(ui, actions),
+            1 => self.mix_page(ui, actions),
+            2 => self.filter_page(ui, actions),
+            ENV_PAGE => self.env_page(ui, actions),
+            LFO_PAGE => self.lfo_page(ui, actions),
+            MATRIX_PAGE => self.matrix_page(ui, actions),
+            FX_PAGE => self.fx_page(ui, actions),
+            MOD_PAGE => self.mod_page(ui, actions),
+            WAVE_PAGE => self.wave_page(ui, actions),
+            ROUTE_PAGE => self.route_page(ui, actions),
+            _ => self.voice_page(ui, actions),
+        }
+    }
+
     /// Show the knob of parameter `index` with the rings of its slots
     /// outside the rings of its routes ([`Knobs::control`] paints those).
     fn knob(&self, ui: &mut Ui, index: usize, section: &str, actions: &mut Vec<Action>) {
@@ -313,6 +346,7 @@ where
         });
     }
 
+    /// Show the page of the mixer and the unison voices.
     fn mix_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
             let mixer = (s2::HARD_SYNC..=s2::NOISE_TYPE).chain([
@@ -334,10 +368,11 @@ where
     /// Show the routes of the Mod kit and the editors of its modulators.
     fn mod_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         if let Some(kit) = self.kit {
-            mod_page::mod_page(ui, kit, actions);
+            mod_page::show(ui, kit, actions);
         }
     }
 
+    /// Show the page of the voice, the output and the macros.
     fn voice_page(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
         ui.horizontal_top(|ui| {
             self.section(ui, "Voice", s2::VOICE_MODE..=s2::TRANSPOSE, 3, actions);

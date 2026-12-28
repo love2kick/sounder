@@ -30,6 +30,22 @@ pub struct Block {
     pub params: &'static [&'static str],
 }
 
+impl Block {
+    /// Give the parameter indices of the knobs (see [`Block::params`]) with
+    /// the selected FM6 operator `op` in place of `#`.
+    pub fn params_of(&self, infos: &[ParamInfo], op: usize) -> Vec<usize> {
+        self.params
+            .iter()
+            .map(|pattern| pattern.replace('#', &op.to_string()))
+            .flat_map(|pattern| {
+                (0..infos.len())
+                    .filter(|&i| matches(&pattern, infos[i].name))
+                    .collect::<Vec<_>>()
+            })
+            .collect()
+    }
+}
+
 /// The display of a block. The parameters are names.
 pub enum Display {
     /// No display.
@@ -46,26 +62,12 @@ pub enum Display {
         levels: &'static [(&'static str, &'static str)],
         width: Option<&'static str>,
     },
-    /// The filter curve: the type (steps with "low", "band", "high" or
-    /// "notch" in the names), the slope (a step name with "24" is steep),
-    /// the cutoff in Hz, the resonance (0 to 1), and the envelope amount in
-    /// octaves with the attack, decay, sustain and release of its envelope.
-    Filter {
-        kind: &'static str,
-        slope: Option<&'static str>,
-        cutoff: &'static str,
-        resonance: &'static str,
-        envelope: Option<(&'static str, [&'static str; 4])>,
-    },
+    /// The filter curve.
+    Filter(FilterNames),
     /// An envelope: the attack, decay, sustain and release parameters.
     Envelope([&'static str; 4]),
-    /// An LFO: the shape (the LFO shapes of Sounder, `None` for a sine),
-    /// the free rate in Hz and the sync step parameter (the sync names of Sounder).
-    Lfo {
-        shape: Option<&'static str>,
-        rate: &'static str,
-        sync: Option<&'static str>,
-    },
+    /// The cycle of an LFO.
+    Lfo(LfoNames),
     /// The wavetable of a synth plugin with a user table (Supernova): the
     /// 3D view of the table of the step parameter `table` (the built-in
     /// tables, then "User") with the position parameter `position`, and the
@@ -82,16 +84,9 @@ pub enum Display {
     /// of its note lane in the Mod kit.
     Sequencer,
     /// The unison spread of Supernova (see [`crate::gui::synth_hero::unison`]),
-    /// the hero of its first page: the wave, the detune and the mix of the
-    /// side saws, the unison voices and their detune. The knobs of the
-    /// block are the hero knobs: larger and at the right of the display.
-    Unison {
-        wave: &'static str,
-        detune: &'static str,
-        mix: &'static str,
-        unison: &'static str,
-        spread: &'static str,
-    },
+    /// the hero of its first page. The knobs of the block are the hero knobs:
+    /// larger and at the right of the display.
+    Unison(UnisonNames),
     /// The operator buttons of FM6 and the ratio and level of the selected
     /// operator (see [`crate::gui::synth_hero::operator_header`]).
     FmOperator,
@@ -102,6 +97,48 @@ pub enum Display {
     /// The home page of Workstation: the program list, the zone map and
     /// the part strips (see [`crate::gui::synth_hero::rompler`]).
     Rompler,
+}
+
+/// The parameter names of a filter display.
+#[derive(Clone, Copy)]
+pub struct FilterNames {
+    /// The type: steps with "low", "band", "high" or "notch" in the names.
+    pub kind: &'static str,
+    /// The slope: a step name with "24" is steep.
+    pub slope: Option<&'static str>,
+    /// The cutoff in Hz.
+    pub cutoff: &'static str,
+    /// The resonance (0 to 1).
+    pub resonance: &'static str,
+    /// The envelope amount in octaves with the attack, decay, sustain and
+    /// release of its envelope.
+    pub envelope: Option<(&'static str, [&'static str; 4])>,
+}
+
+/// The parameter names of an LFO display.
+#[derive(Clone, Copy)]
+pub struct LfoNames {
+    /// The shape: the LFO shapes of Sounder, `None` for a sine.
+    pub shape: Option<&'static str>,
+    /// The free rate in Hz.
+    pub rate: &'static str,
+    /// The sync step: the sync names of Sounder.
+    pub sync: Option<&'static str>,
+}
+
+/// The parameter names of the unison display of Supernova.
+#[derive(Clone, Copy)]
+pub struct UnisonNames {
+    /// The wave of oscillator 1.
+    pub wave: &'static str,
+    /// The detune of the side saws.
+    pub detune: &'static str,
+    /// The mix of the side saws.
+    pub mix: &'static str,
+    /// The unison voices.
+    pub unison: &'static str,
+    /// The detune of the unison voices.
+    pub spread: &'static str,
 }
 
 #[cfg(test)]
@@ -134,23 +171,8 @@ impl Display {
     }
 }
 
-/// Give the parameter indices of the knobs of `block` (see
-/// [`Block::params`]) with the selected FM6 operator `op` in place of `#`.
-pub fn block_params_of(block: &Block, infos: &[ParamInfo], op: usize) -> Vec<usize> {
-    block
-        .params
-        .iter()
-        .map(|pattern| pattern.replace('#', &op.to_string()))
-        .flat_map(|pattern| {
-            (0..infos.len())
-                .filter(|&i| matches(&pattern, infos[i].name))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
 /// Tell if a parameter `name` matches a name `pattern` of a block (see [`Block::params`]).
-pub fn matches(pattern: &str, name: &str) -> bool {
+pub(super) fn matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix(" *") {
         Some(prefix) => name.starts_with(prefix),
         None => name == pattern,

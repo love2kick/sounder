@@ -6,8 +6,6 @@ use std::sync::Arc;
 
 use eframe::egui::{self, CursorIcon, Id, Sense, Ui, Vec2};
 use egui::cache::{ComputerMut, FrameCache};
-use sounder_dsp::ParamInfo;
-use sounder_engine::TrackId;
 use sounder_sketch::index::{ATTACK, CUTOFF, DECAY, ENV_AMOUNT, RELEASE, RESONANCE, SUSTAIN};
 use sounder_sketch::response::response_db;
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, MAX_HZ, MIN_HZ};
@@ -16,8 +14,7 @@ use super::actions::{Action, InstrumentAction};
 use super::info::Hint;
 use super::picture::{self, FilterSpot, Spot};
 use super::synth_displays::moved_curve;
-use super::synth_voices::Voices;
-use crate::controller::Controller;
+use super::synth_view::SynthView;
 
 /// The levels in dB at the top and at the bottom.
 const RANGE: (f32, f32) = (30.0, -48.0);
@@ -49,23 +46,10 @@ fn column(hz: f32, columns: usize) -> usize {
     ((part * columns as f32) as usize).min(columns - 1)
 }
 
-/// Show the filter of the Sketch of `track` in `size`. `value` gives the value
-/// of a parameter.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the picture reads the synth, its parameters and its voices"
-)]
-pub fn show(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: TrackId,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-    voices: &Voices,
-    size: Vec2,
-    actions: &mut Vec<Action>,
-) {
-    let rate = controller.sample_rate().unwrap_or(48_000) as f32;
+/// Show the filter of the Sketch `synth` in `size`.
+pub fn show(ui: &mut Ui, synth: &SynthView<'_>, size: Vec2, actions: &mut Vec<Action>) {
+    let value = |index: usize| synth.value(index);
+    let rate = synth.controller.sample_rate().unwrap_or(48_000) as f32;
     let (cutoff, resonance) = (value(CUTOFF), value(RESONANCE));
     let columns = size.x.max(1.0) as usize;
     let key = (
@@ -78,7 +62,7 @@ pub fn show(
         let cache = memory.caches.cache::<FrameCache<Curve, Curves>>();
         Arc::clone(cache.get(key))
     });
-    let spectrum = controller.instrument_spectrum(track);
+    let spectrum = synth.controller.instrument_spectrum(synth.track);
     let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
     let plot = FrequencyPlot {
         sense: Sense::hover(),
@@ -95,23 +79,17 @@ pub fn show(
          Thin line: the filter that the envelope of the newest voice moves now.",
     );
     let times = [ATTACK, DECAY, RELEASE].map(value);
-    if let Some(level) = voices.newest_level(times, value(SUSTAIN)) {
+    if let Some(level) = synth.voices.newest_level(times, value(SUSTAIN)) {
         let moved = (cutoff * (level * value(ENV_AMOUNT)).exp2()).clamp(MIN_HZ, MAX_HZ);
         moved_curve(ui, &axes, &|hz| response_db(hz, moved, resonance, rate));
     }
-    handle(ui, &axes, track, infos, value, actions);
+    handle(ui, &axes, synth, actions);
 }
 
 /// Show the handle for the cutoff (left and right) and the resonance (up and down).
-fn handle(
-    ui: &Ui,
-    axes: &FrequencyAxes,
-    track: TrackId,
-    infos: &[ParamInfo],
-    value: &dyn Fn(usize) -> f32,
-    actions: &mut Vec<Action>,
-) {
-    let (cutoff, resonance, rect) = (value(CUTOFF), value(RESONANCE), axes.rect);
+fn handle(ui: &Ui, axes: &FrequencyAxes, synth: &SynthView<'_>, actions: &mut Vec<Action>) {
+    let (track, infos, rect) = (synth.track, synth.infos, axes.rect);
+    let (cutoff, resonance) = (synth.value(CUTOFF), synth.value(RESONANCE));
     let at = FilterSpot::place(axes, (cutoff, resonance));
     let spot = Spot {
         name: "Filter handle",
@@ -137,8 +115,7 @@ fn handle(
         );
     }
     if shown.hot {
-        let text = |index: usize| infos[index].format(value(index));
-        let text = format!("{} · {}", text(CUTOFF), text(RESONANCE));
+        let text = format!("{} · {}", synth.text(CUTOFF), synth.text(RESONANCE));
         picture::tag(ui, rect, shown.grip, text);
     }
     shown.response.hint(
