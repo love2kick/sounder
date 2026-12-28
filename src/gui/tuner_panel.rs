@@ -12,14 +12,15 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit};
 use super::lfo_picture;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
 use super::theme::Palette;
-use super::{history_picture, label_mono, large_view, picture, scope_choice, small_mono};
+use super::{history_picture, label_mono, panel_window, picture, scope_choice, small_mono};
 use crate::controller::Controller;
 use crate::controller::analyzers::tuner::{HISTORY_SECONDS, Tuned, Tuner};
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 340.0;
+const WIDTH: f32 = 340.0;
 
 /// The height of the row of buttons in points.
 const BUTTON_HEIGHT: f32 = 20.0;
@@ -41,19 +42,18 @@ const REFERENCES: [(f32, &str, &str); 4] = [
     (442.0, "442", "A4 = 442 Hz: many orchestras"),
 ];
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [800.0, 560.0], 300.0).quiet();
+
 /// Show the panel of a tuner. In the large view (`large`) the picture fills the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "Tuner panel", "Reset value");
     let panel = Panel {
         parts: &parts,
@@ -63,7 +63,7 @@ pub fn show(
     let shown = ui.vertical(|ui| {
         parts.with_knobs(|knobs| panel.show(ui, vec2(width, height), knobs, actions));
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }

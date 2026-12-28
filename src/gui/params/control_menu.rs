@@ -1,6 +1,6 @@
 //! The right-click menu of a control.
 
-use eframe::egui::{self, Id, RichText, Ui};
+use eframe::egui::{Button, Id, RichText, Stroke, Ui};
 use sounder_dsp::ParamInfo;
 use sounder_engine::DeviceId;
 use sounder_model::{MacroTarget, RackOwner};
@@ -9,7 +9,16 @@ use super::learn::learned_cc;
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::{Action, MidiAction, ModulationAction, RackAction};
 use crate::gui::info::Hint;
-use crate::gui::{mod_card, mod_colors, mod_steps};
+use crate::gui::{automation_chooser, mod_card, mod_colors, mod_steps};
+
+/// The control whose menu shows.
+pub(super) struct Subject<'a> {
+    pub controller: &'a Controller,
+    pub id: Id,
+    pub info: &'a ParamInfo,
+    /// The MIDI learn target, or `None` for a parameter that cannot be learned.
+    pub learn: Option<LearnTarget>,
+}
 
 /// Show the menu item that opens the card of a control with `routes`.
 pub(super) fn card_item(ui: &mut Ui, id: Id, info: &ParamInfo, routes: &[mod_card::CardRoute]) {
@@ -27,18 +36,12 @@ pub(super) fn card_item(ui: &mut Ui, id: Id, info: &ParamInfo, routes: &[mod_car
     }
 }
 
-/// Show the menu items that move the control `id` with a modulator of the device
+/// Show the menu items that move a control with a modulator of the device
 /// chain: "Modulate with" lists the modulators of the channel, and "New LFO on
 /// this knob" adds one. Both open the depth mode of the control, like a drop.
-fn modulation_items(
-    ui: &mut Ui,
-    controller: &Controller,
-    id: Id,
-    info: &ParamInfo,
-    learn: Option<LearnTarget>,
-    actions: &mut Vec<Action>,
-) {
-    let found = match learn {
+fn modulation_items(ui: &mut Ui, subject: &Subject<'_>, actions: &mut Vec<Action>) {
+    let controller = subject.controller;
+    let found = match subject.learn {
         Some(learn) => controller
             .modulation_target(learn)
             .map(|(channel, target)| (learn, channel, target)),
@@ -58,22 +61,14 @@ fn modulation_items(
         ui.menu_button("Modulate with", |ui| {
             let routes = controller.modulations_on(learn);
             for device in modulators {
-                let color = mod_colors::chain(ui.visuals(), controller, device);
                 let moves = routes.iter().any(|route| route.source == device);
-                let item = egui::Button::selectable(moves, controller.device_label(device))
-                    .stroke(egui::Stroke::new(1.0, color));
-                let hint = if moves {
-                    "The modulator moves this control: show its depth"
-                } else {
-                    "Move this control with the modulator, then drag it up or down to set the depth"
-                };
-                if ui.add(item).hint(hint).clicked() {
+                if modulator_item(ui, subject, device, moves) {
                     if !moves {
                         let amount = controller.start_amount(channel, target);
                         actions.push(ModulationAction::Amount(device, target, Some(amount)).into());
                     }
                     let route = mod_card::RouteId::Chain(device, target);
-                    mod_card::open(ui.ctx(), id, route, true);
+                    mod_card::open(ui.ctx(), subject.id, route, true);
                     ui.close();
                 }
             }
@@ -81,7 +76,7 @@ fn modulation_items(
         .response
         .hint("The modulators in the device chain of this track");
     }
-    let new = egui::Button::new(mod_steps::new_lfo_text(info));
+    let new = Button::new(mod_steps::new_lfo_text(subject.info));
     let new = ui.add_enabled(found.is_ok(), new);
     let clicked = new.clicked();
     let new = new.hint(
@@ -94,7 +89,7 @@ fn modulation_items(
             let device = controller.project().next_device_id();
             actions.push(ModulationAction::AddLfoOn(learn).into());
             let route = mod_card::RouteId::Chain(device, target);
-            mod_card::open(ui.ctx(), id, route, true);
+            mod_card::open(ui.ctx(), subject.id, route, true);
             ui.close();
         }
         Ok(_) => {}
@@ -104,20 +99,33 @@ fn modulation_items(
     }
 }
 
+/// Show the item of a modulator. `moves` tells if it moves the control now. Give `true` after a
+/// click.
+fn modulator_item(ui: &mut Ui, subject: &Subject<'_>, device: DeviceId, moves: bool) -> bool {
+    let controller = subject.controller;
+    let color = mod_colors::chain(ui.visuals(), controller, device);
+    let item =
+        Button::selectable(moves, controller.device_label(device)).stroke(Stroke::new(1.0, color));
+    let hint = if moves {
+        "The modulator moves this control: show its depth"
+    } else {
+        "Move this control with the modulator, then drag it up or down to set the depth"
+    };
+    ui.add(item).hint(hint).clicked()
+}
+
 /// Show the right-click menu of a control: type a value, reset, the modulators
 /// of the chain, automation, MIDI learn.
 pub(super) fn control_menu(
     ui: &mut Ui,
-    controller: &Controller,
-    id: Id,
-    info: &ParamInfo,
-    learn: Option<LearnTarget>,
+    subject: &Subject<'_>,
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
 ) {
+    let (controller, info) = (subject.controller, subject.info);
     ui.label(RichText::new(info.name).strong());
     if info.steps.is_empty() && ui.button("Type a value…").clicked() {
-        ui.data_mut(|d| d.insert_temp(id.with("text"), String::new()));
+        ui.data_mut(|d| d.insert_temp(subject.id.with("text"), String::new()));
         ui.close();
     }
     if ui
@@ -128,12 +136,17 @@ pub(super) fn control_menu(
         ui.close();
     }
     ui.separator();
-    modulation_items(ui, controller, id, info, learn, actions);
+    modulation_items(ui, subject, actions);
     ui.separator();
-    crate::gui::automation_chooser::menu_item(ui, controller, learn, actions);
-    let Some(learn) = learn else {
-        return;
-    };
+    automation_chooser::menu_item(ui, controller, subject.learn, actions);
+    if let Some(learn) = subject.learn {
+        midi_items(ui, controller, learn, actions);
+        key_items(ui, controller, learn, actions);
+    }
+}
+
+/// Show the MIDI items of a target: learn a controller, and remove the connection.
+fn midi_items(ui: &mut Ui, controller: &Controller, learn: LearnTarget, actions: &mut Vec<Action>) {
     if controller.learn_waiting() == Some(learn) {
         if ui.button("Cancel MIDI learn").clicked() {
             actions.push(MidiAction::CancelLearn.into());
@@ -155,7 +168,6 @@ pub(super) fn control_menu(
         actions.push(MidiAction::ForgetLearn(learn).into());
         ui.close();
     }
-    key_items(ui, controller, learn, actions);
 }
 
 /// Show the key mapping items of a target: map a computer key, and remove the mapping.

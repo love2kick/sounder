@@ -1,9 +1,7 @@
-//! The common parts of the device panels with a level history: the values, the
+//! The common parts of the device panels: the width, the height of the pictures, the values, the
 //! knobs, the handles and the resets of one device.
 //!
-//! The panels of the compressors ([`super::compressor_panel`]), of the gate,
-//! the limiter and the clipper ([`super::level_panel`]), of the saturator
-//! ([`super::saturator_panel`]) and of the redux ([`super::redux_panel`]) use it.
+//! All device panels use it, but the equalizer ([`super::eq_panel`]).
 
 use eframe::egui::{self, Button, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2, vec2};
 use sounder_dsp::ParamInfo;
@@ -13,8 +11,8 @@ use sounder_ui::wheel;
 
 use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
-use super::large_view;
-use super::params::{Knobs, MacroSource, ParamTarget};
+use super::panel_window;
+use super::params::{Knobs, MacroSource, ParamTarget, Reasons};
 use super::picture::{self, Shown, Spot};
 use super::theme::Palette;
 use crate::controller::Controller;
@@ -23,13 +21,13 @@ use crate::controller::Controller;
 pub const KNOB_SCALE: f32 = 0.85;
 
 /// The space between two controls in points.
-const KNOB_GAP: f32 = 4.0;
+pub const KNOB_GAP: f32 = 4.0;
 
 /// The width of the line between two groups of controls in points.
 const MARK: f32 = 5.0;
 
 /// The lowest and the highest pictures in the device panel in points.
-const HEIGHTS: (f32, f32) = (80.0, 170.0);
+pub const HEIGHTS: (f32, f32) = (80.0, 170.0);
 
 /// The part of the range of a value for one point of the wheel: 5 % for 50 points.
 const PART_PER_POINT: f32 = 0.001;
@@ -39,6 +37,25 @@ const IS_BYPASSED: &str = "The device is off. Turn it on to listen to its side-c
 /// The knobs of a panel.
 pub type PanelKnobs<'a> =
     Knobs<'a, &'a dyn Fn(usize) -> Option<LearnTarget>, &'a dyn Fn(usize, f32) -> Action>;
+
+/// Give the width of a panel in points: `least` in the device box, all the room in the large view.
+pub fn panel_width(ui: &Ui, large: bool, least: f32) -> f32 {
+    if large {
+        ui.available_width().max(least)
+    } else {
+        least
+    }
+}
+
+/// What makes the knobs of a panel different from the common ones.
+pub struct KnobRules<'a> {
+    /// The salt of the IDs of the knobs.
+    pub salt: Id,
+    /// Gives the action that sets a parameter to a value.
+    pub action: &'a dyn Fn(usize, f32) -> Action,
+    /// Gives the reason why a knob is dim now.
+    pub reasons: Option<Reasons<'a>>,
+}
 
 /// The device of a panel with its values.
 pub struct Parts<'a> {
@@ -86,6 +103,16 @@ impl<'a> Parts<'a> {
     /// Give an ID for a part of the panel. The large view has its own IDs.
     pub fn part_id(&self, part: &str) -> Id {
         Id::unique((self.name, part, self.id.0, self.large))
+    }
+
+    /// Set the scale of the knobs for a panel that has all knobs in one row from the width
+    /// `full` in the large view. Give `true` if they are in one row now.
+    pub fn fit_one_row(&mut self, width: f32, full: f32) -> bool {
+        let one_row = self.large && width >= full;
+        if one_row {
+            self.scale = (KNOB_SCALE * width / full).min(1.0);
+        }
+        one_row
     }
 
     /// Give the height of a row of knobs in points.
@@ -192,28 +219,89 @@ impl<'a> Parts<'a> {
     pub fn large_button(&self, ui: &mut Ui) {
         if !self.large {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                large_view::button(ui, self.id);
+                panel_window::button(ui, self.id);
             });
         }
     }
 
     /// Make the knobs and give them to `show`.
     pub fn with_knobs(&self, show: impl FnOnce(&PanelKnobs<'_>)) {
+        self.knobs_with(None, show);
+    }
+
+    /// Make the knobs and give them to `show`. A knob with a reason is dim.
+    pub fn with_dim_knobs(&self, reasons: Reasons<'_>, show: impl FnOnce(&PanelKnobs<'_>)) {
+        self.knobs_with(Some(reasons), show);
+    }
+
+    fn knobs_with(&self, reasons: Option<Reasons<'_>>, show: impl FnOnce(&PanelKnobs<'_>)) {
+        let id = self.id;
+        let rules = KnobRules {
+            salt: self.part_id("knobs"),
+            action: &|index, value| Action::Device(DeviceAction::Param(id, index, value)),
+            reasons,
+        };
+        self.with_own_knobs(&rules, show);
+    }
+
+    /// Make the knobs with the rules of the panel and give them to `show`.
+    pub fn with_own_knobs(&self, rules: &KnobRules<'_>, show: impl FnOnce(&PanelKnobs<'_>)) {
         let id = self.id;
         let learn = |index| Some(LearnTarget::Device(id, index));
-        let action = |index, value| Action::Device(DeviceAction::Param(id, index, value));
         let target = ParamTarget {
             learn: &learn as &dyn Fn(usize) -> Option<LearnTarget>,
-            action: &action as &dyn Fn(usize, f32) -> Action,
+            action: rules.action,
             favorites_of: None,
             favorites: Vec::new(),
             mapping: (self.controller.rack_of_device(id))
                 .map(|owner| (owner, MacroSource::Device(id))),
         };
-        let salt = self.part_id("knobs");
-        let knobs = Knobs::new(self.controller, salt, self.infos, &self.values, &target)
-            .styled(sounder_ui::knob::KnobStyle::Ring, self.scale);
+        let mut knobs = Knobs::new(
+            self.controller,
+            rules.salt,
+            self.infos,
+            &self.values,
+            &target,
+        )
+        .styled(sounder_ui::knob::KnobStyle::Ring, self.scale);
+        if let Some(reasons) = rules.reasons {
+            knobs = knobs.with_reasons(reasons);
+        }
         show(&knobs);
+    }
+
+    /// Show two groups of knobs with their labels: one below the other, or in `one_row` with a
+    /// line between them. `hint` tells what the knob of a parameter does.
+    pub fn knob_rows(
+        &self,
+        ui: &mut Ui,
+        knobs: &PanelKnobs<'_>,
+        (groups, one_row): ([&[(usize, &str)]; 2], bool),
+        hint: impl Fn(usize) -> &'static str,
+        actions: &mut Vec<Action>,
+    ) {
+        let row = |ui: &mut Ui, list: &[(usize, &str)], actions: &mut Vec<Action>| {
+            for (index, label) in list {
+                if let Some(response) = knobs.control_labeled(ui, *index, label, actions) {
+                    response.hint(hint(*index));
+                }
+            }
+        };
+        if one_row {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = KNOB_GAP;
+                row(ui, groups[0], actions);
+                self.mark(ui);
+                row(ui, groups[1], actions);
+            });
+            return;
+        }
+        for list in groups {
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = KNOB_GAP;
+                row(ui, list, actions);
+            });
+        }
     }
 
     /// Show the knobs of `list` with their labels. `hint` tells what a knob

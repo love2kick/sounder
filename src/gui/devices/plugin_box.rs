@@ -1,75 +1,13 @@
-//! The parts of the box of a plugin: the menu of the plugins, the state and the presets.
+//! The parts of the title bar of a plugin: the window button, the state and the presets.
 
-use eframe::egui::{RichText, Ui};
-use sounder_model::PluginFormat;
+use eframe::egui::{Button, RichText, Ui};
+use sounder_model::{PluginFormat, PluginRef};
 use sounder_plugin::{Owner, PluginStatus};
 
 use crate::controller::Controller;
 use crate::gui::actions::{Action, AskNameAction, DialogAction, PluginAction, ShowAction};
 use crate::gui::info::Hint;
-use crate::gui::menus;
-
-/// Show the plugins of the catalog (effects, or `instruments`) as menu buttons, and a rescan button.
-///
-/// Only plugins whose name or vendor contains `filter` show. A click adds the
-/// action that `action` makes from the plugin ID.
-pub fn plugin_menu(
-    ui: &mut Ui,
-    controller: &Controller,
-    instruments: bool,
-    filter: &str,
-    action: impl Fn(String) -> Action,
-    actions: &mut Vec<Action>,
-) {
-    ui.label(RichText::new("Plugins").weak());
-    let catalog = controller.plugin_catalog();
-    let plugins: Vec<_> = if instruments {
-        catalog.instruments().collect()
-    } else {
-        catalog.effects().collect()
-    };
-    let plugins: Vec<_> = plugins
-        .into_iter()
-        .filter(|p| menus::matches(filter, &p.name) || menus::matches(filter, &p.vendor))
-        .collect();
-    if plugins.is_empty() {
-        ui.weak("No plugins found.");
-    }
-    for plugin in plugins {
-        let button = ui.button(&plugin.name).hint_with(|| {
-            format!(
-                "{} {}\n{}",
-                plugin.vendor,
-                plugin.version,
-                plugin.path.display()
-            )
-        });
-        if button.clicked() {
-            actions.push(action(plugin.id.clone()));
-            ui.close();
-        }
-    }
-    ui.separator();
-    let progress = controller
-        .plugin_scan_progress()
-        .map(|p| format!("Scanning… {} of {}", p.done + 1, p.total));
-    let text = match (controller.plugin_scan_running(), &progress) {
-        (true, Some(progress)) => progress.as_str(),
-        (true, None) => "Scanning…",
-        (false, _) => "Rescan plugins",
-    };
-    if ui
-        .add_enabled(
-            !controller.plugin_scan_running(),
-            eframe::egui::Button::new(text),
-        )
-        .why("A plugin scan runs. Wait for it to end")
-        .hint("Search the CLAP and VST3 folders again. Settings → Plugins lists the files that failed.")
-        .clicked()
-    {
-        actions.push(PluginAction::Rescan.into());
-    }
-}
+use crate::gui::synth_header;
 
 /// The parameter count from which a plugin box offers the "Parameters…" window.
 const PARAMS_WINDOW_MIN: usize = 64;
@@ -96,7 +34,7 @@ pub fn window_button(
     }
     let open = controller.plugin_window_open(owner);
     if ui
-        .add(eframe::egui::Button::new("Open window").selected(open))
+        .add(Button::new("Open window").selected(open))
         .hint(window_hint(open))
         .clicked()
     {
@@ -114,30 +52,9 @@ pub fn plugin_status(
 ) {
     window_button(ui, controller, owner, actions);
     if let Some(plugin) = controller.plugin_ref(owner) {
-        let (badge, hint) = match plugin.format {
-            PluginFormat::Clap => ("CLAP", "A CLAP plugin"),
-            PluginFormat::Vst3 => ("VST3", "A VST3 plugin"),
-        };
-        ui.label(RichText::new(badge).small().weak()).hint(hint);
-        if plugin.params.len() > PARAMS_WINDOW_MIN
-            && ui
-                .small_button("Parameters…")
-                .hint("Show all parameters with a search field")
-                .clicked()
-        {
-            actions.push(ShowAction::PluginParams(owner).into());
-        }
+        format_badge(ui, plugin, owner, actions);
     }
-    let crashes = controller.plugin_crashes(owner);
-    if crashes > 0 {
-        ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {crashes}"))
-            .hint_with(|| {
-                format!(
-                    "The plugin process stopped {crashes} {} since Sounder started.",
-                    if crashes == 1 { "time" } else { "times" }
-                )
-            });
-    }
+    crash_count(ui, controller.plugin_crashes(owner));
     match controller.plugin_status(owner) {
         Some(PluginStatus::Missing(_)) if controller.plugin_scan_running() => {
             ui.weak("waiting for the scan").hint(
@@ -147,44 +64,19 @@ pub fn plugin_status(
         }
         Some(PluginStatus::Missing(reason)) => {
             ui.colored_label(ui.visuals().error_fg_color, "missing")
-                .hint_with(|| format!(
-                    "{reason}\nThe project keeps the plugin state. Install the plugin, or add its folder in Settings → Plugins."
-                ));
+                .hint_with(|| {
+                    format!(
+                        "{reason}\nThe project keeps the plugin state. Install the plugin, or \
+                         add its folder in Settings → Plugins."
+                    )
+                });
         }
-        Some(PluginStatus::Crashed(reason)) => {
-            ui.colored_label(ui.visuals().error_fg_color, "crashed")
-                .hint_with(|| format!("{reason}\nThe project keeps the last state of the plugin."));
-            if ui
-                .button("Restart")
-                .hint("Start the plugin process again with the last state")
-                .clicked()
-            {
-                actions.push(PluginAction::Restart(owner).into());
-            }
-            if ui
-                .button("Restart with defaults")
-                .hint(
-                    "Start the plugin again with the default values and without its state. \
-                     Use this when the last values crash the plugin again.",
-                )
-                .clicked()
-            {
-                actions.push(PluginAction::RestartDefaults(owner).into());
-            }
-        }
+        Some(PluginStatus::Crashed(reason)) => crashed(ui, owner, &reason, actions),
         Some(PluginStatus::Running) => {
             if let Some(dropouts) = controller.plugin_dropouts(owner) {
-                let text = if dropouts == 0 {
-                    "own process".to_owned()
-                } else {
-                    format!("own process · {dropouts} dropouts")
-                };
-                ui.weak(text).hint(
-                    "The plugin runs in its own process: a crash does not stop Sounder. \
-                     A dropout is a block that came too late.",
-                );
+                process_mark(ui, dropouts);
             }
-            if !crate::gui::synth_header::has_header(controller, owner) {
+            if !synth_header::has_header(controller, owner) {
                 preset_bar(ui, controller, owner, actions);
             }
         }
@@ -192,9 +84,147 @@ pub fn plugin_status(
     }
 }
 
+/// Show the format of a plugin, and the button of the parameter window for many parameters.
+fn format_badge(ui: &mut Ui, plugin: &PluginRef, owner: Owner, actions: &mut Vec<Action>) {
+    let (badge, hint) = match plugin.format {
+        PluginFormat::Clap => ("CLAP", "A CLAP plugin"),
+        PluginFormat::Vst3 => ("VST3", "A VST3 plugin"),
+    };
+    ui.label(RichText::new(badge).small().weak()).hint(hint);
+    if plugin.params.len() > PARAMS_WINDOW_MIN
+        && ui
+            .small_button("Parameters…")
+            .hint("Show all parameters with a search field")
+            .clicked()
+    {
+        actions.push(ShowAction::PluginParams(owner).into());
+    }
+}
+
+/// Show how many times the process of a plugin stopped, if it did.
+fn crash_count(ui: &mut Ui, crashes: u32) {
+    if crashes > 0 {
+        ui.colored_label(ui.visuals().warn_fg_color, format!("⚠ {crashes}"))
+            .hint_with(|| {
+                format!(
+                    "The plugin process stopped {crashes} {} since Sounder started.",
+                    if crashes == 1 { "time" } else { "times" }
+                )
+            });
+    }
+}
+
+/// Show the reason of a crash and the two buttons that start the plugin again.
+fn crashed(ui: &mut Ui, owner: Owner, reason: &str, actions: &mut Vec<Action>) {
+    ui.colored_label(ui.visuals().error_fg_color, "crashed")
+        .hint_with(|| format!("{reason}\nThe project keeps the last state of the plugin."));
+    if ui
+        .button("Restart")
+        .hint("Start the plugin process again with the last state")
+        .clicked()
+    {
+        actions.push(PluginAction::Restart(owner).into());
+    }
+    if ui
+        .button("Restart with defaults")
+        .hint(
+            "Start the plugin again with the default values and without its state. \
+             Use this when the last values crash the plugin again.",
+        )
+        .clicked()
+    {
+        actions.push(PluginAction::RestartDefaults(owner).into());
+    }
+}
+
+/// Show that a plugin runs in its own process, and its late blocks.
+fn process_mark(ui: &mut Ui, dropouts: u64) {
+    let text = if dropouts == 0 {
+        "own process".to_owned()
+    } else {
+        format!("own process · {dropouts} dropouts")
+    };
+    ui.weak(text).hint(
+        "The plugin runs in its own process: a crash does not stop Sounder. \
+         A dropout is a block that came too late.",
+    );
+}
+
 /// Show the preset menu of a device (a running plugin or a built-in device),
-/// the previous and next buttons and "Save".
+/// the previous and next buttons, "Save" and the buttons of the preset files.
 pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
+    preset_menu(ui, controller, owner, actions);
+    action_button(
+        ui,
+        "◀",
+        "Previous preset",
+        PluginAction::StepPreset(owner, -1),
+        actions,
+    );
+    action_button(
+        ui,
+        "▶",
+        "Next preset",
+        PluginAction::StepPreset(owner, 1),
+        actions,
+    );
+    action_button(
+        ui,
+        "Save…",
+        "Save the state of the device as a user preset",
+        AskNameAction::Preset(owner),
+        actions,
+    );
+    let plugin = controller.plugin_ref(owner);
+    if plugin.is_some_and(|p| p.format == PluginFormat::Vst3) {
+        action_button(
+            ui,
+            "Load .vstpreset…",
+            "Load a VST3 preset file into the plugin (one undo step)",
+            DialogAction::VstPreset(owner, false),
+            actions,
+        );
+        action_button(
+            ui,
+            "Save .vstpreset…",
+            "Save the state of the plugin as a VST3 preset file",
+            DialogAction::VstPreset(owner, true),
+            actions,
+        );
+    }
+    if controller.is_fm6(owner) {
+        action_button(
+            ui,
+            "Import .syx…",
+            "Import a SysEx voice or a bank of 32 voices as user presets",
+            DialogAction::Sysex(owner, false),
+            actions,
+        );
+        action_button(
+            ui,
+            "Export .syx…",
+            "Save the current voice as a SysEx file",
+            DialogAction::Sysex(owner, true),
+            actions,
+        );
+    }
+}
+
+/// Show a small button with a hint. A click adds `action`.
+fn action_button(
+    ui: &mut Ui,
+    text: &str,
+    hint: &str,
+    action: impl Into<Action>,
+    actions: &mut Vec<Action>,
+) {
+    if ui.small_button(text).hint(hint).clicked() {
+        actions.push(action.into());
+    }
+}
+
+/// Show the menu of the presets of a device: the factory presets, then the ones of the user.
+fn preset_menu(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &mut Vec<Action>) {
     let current = controller.preset_name(owner).unwrap_or("Presets");
     ui.menu_button(current, |ui| {
         let list = controller.presets(owner);
@@ -215,52 +245,4 @@ pub fn preset_bar(ui: &mut Ui, controller: &Controller, owner: Owner, actions: &
     })
     .response
     .hint("Load a preset of the device");
-    if ui.small_button("◀").hint("Previous preset").clicked() {
-        actions.push(PluginAction::StepPreset(owner, -1).into());
-    }
-    if ui.small_button("▶").hint("Next preset").clicked() {
-        actions.push(PluginAction::StepPreset(owner, 1).into());
-    }
-    if ui
-        .small_button("Save…")
-        .hint("Save the state of the device as a user preset")
-        .clicked()
-    {
-        actions.push(AskNameAction::Preset(owner).into());
-    }
-    if controller
-        .plugin_ref(owner)
-        .is_some_and(|p| p.format == PluginFormat::Vst3)
-    {
-        if ui
-            .small_button("Load .vstpreset…")
-            .hint("Load a VST3 preset file into the plugin (one undo step)")
-            .clicked()
-        {
-            actions.push(DialogAction::VstPreset(owner, false).into());
-        }
-        if ui
-            .small_button("Save .vstpreset…")
-            .hint("Save the state of the plugin as a VST3 preset file")
-            .clicked()
-        {
-            actions.push(DialogAction::VstPreset(owner, true).into());
-        }
-    }
-    if controller.is_fm6(owner) {
-        if ui
-            .small_button("Import .syx…")
-            .hint("Import a SysEx voice or a bank of 32 voices as user presets")
-            .clicked()
-        {
-            actions.push(DialogAction::Sysex(owner, false).into());
-        }
-        if ui
-            .small_button("Export .syx…")
-            .hint("Save the current voice as a SysEx file")
-            .clicked()
-        {
-            actions.push(DialogAction::Sysex(owner, true).into());
-        }
-    }
 }

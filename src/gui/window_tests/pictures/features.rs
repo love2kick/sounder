@@ -379,7 +379,7 @@ pub(super) const PICTURES: &[Picture] = &[
 
 /// Open the large view of a device while the song plays, and give its window.
 fn large(harness: &mut Window, id: DeviceId) -> Rect {
-    large_view::open_device(&harness.ctx, id);
+    panel_window::open_device(&harness.ctx, id);
     play_from(harness, 25, 4.0);
     let area = harness
         .ctx

@@ -55,24 +55,24 @@ impl Panel<'_> {
     /// Give the places of the values of now. The picture can still be an older one.
     fn places(&self, picture: Option<&ImpulsePicture>) -> Places {
         let source = picture.map_or(1.0, |picture| picture.source_seconds);
-        let whole = source * self.values[STRETCH];
+        let whole = source * self.parts.values[STRETCH];
         Places {
             source,
             whole,
-            start: whole * self.values[START],
+            start: whole * self.parts.values[START],
             end: whole * self.end(),
         }
     }
 
     /// The end of the part that sounds, as a part of the impulse.
     fn end(&self) -> f32 {
-        (self.values[START] + self.values[LENGTH]).min(1.0)
+        (self.parts.values[START] + self.parts.values[LENGTH]).min(1.0)
     }
 
     /// Give the time axis in seconds. While a button of the mouse is down the
     /// axis stays, so a handle follows the pointer.
     fn span(&self, ui: &Ui, places: &Places) -> f32 {
-        let id = self.part_id("span");
+        let id = self.parts.part_id("span");
         let is_down = ui.input(|i| i.pointer.any_down());
         if is_down && let Some(span) = ui.data(|d| d.get_temp::<f32>(id)) {
             return span;
@@ -85,7 +85,7 @@ impl Panel<'_> {
     /// Show the impulse with the handles "S" (start), "E" (end), "I" and "O"
     /// (fade in and out) and "T" (stretch).
     pub(super) fn time_picture(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
-        let picture = self.controller.impulse_picture(self.id);
+        let picture = self.parts.controller.impulse_picture(self.parts.id);
         let places = self.places(picture.as_deref());
         let plot = TimePlot {
             size,
@@ -104,8 +104,8 @@ impl Panel<'_> {
         if ui.is_rect_visible(axes.rect) {
             self.paint_impulse(ui, &axes, picture.as_ref());
         }
-        let place = Place::Replace(Owner::Device(self.id));
-        browser::accept_drop(ui, &response, self.controller, place, actions);
+        let place = Place::Replace(Owner::Device(self.parts.id));
+        browser::accept_drop(ui, &response, self.parts.controller, place, actions);
         self.turn_stretch(ui, &response, actions);
         response.context_menu(|ui| self.menu(ui, actions));
         response.hint(
@@ -150,8 +150,8 @@ impl Panel<'_> {
         let middle = rect.center().y;
         let length = places.end - places.start;
         let fade = |index: usize| {
-            let time = time_text(self.values[index] * length);
-            format!("{} ({time})", self.text(index))
+            let time = time_text(self.parts.values[index] * length);
+            format!("{} ({time})", self.parts.text(index))
         };
         let handle = |name, text, index, time, y, value, help| Handle {
             spot: Spot {
@@ -172,14 +172,14 @@ impl Panel<'_> {
                 STRETCH,
                 places.whole,
                 bottom,
-                format!("{} ({})", self.text(STRETCH), time_text(places.whole)),
+                format!("{} ({})", self.parts.text(STRETCH), time_text(places.whole)),
                 "a longer and darker, or a shorter and brighter space",
             ),
             handle(
                 "Fade in handle",
                 "I",
                 FADE_IN,
-                places.start + self.values[FADE_IN] * length,
+                places.start + self.parts.values[FADE_IN] * length,
                 top,
                 fade(FADE_IN),
                 "the length of the fade",
@@ -188,7 +188,7 @@ impl Panel<'_> {
                 "Fade out handle",
                 "O",
                 FADE_OUT,
-                places.end - self.values[FADE_OUT] * length,
+                places.end - self.parts.values[FADE_OUT] * length,
                 top,
                 fade(FADE_OUT),
                 "the length of the fade",
@@ -199,7 +199,7 @@ impl Panel<'_> {
                 START,
                 places.start,
                 middle,
-                format!("{} ({})", self.text(START), time_text(places.start)),
+                format!("{} ({})", self.parts.text(START), time_text(places.start)),
                 "the start, the end stays",
             ),
             handle(
@@ -208,7 +208,7 @@ impl Panel<'_> {
                 LENGTH,
                 places.end,
                 middle,
-                format!("length {} ({})", self.text(LENGTH), time_text(length)),
+                format!("length {} ({})", self.parts.text(LENGTH), time_text(length)),
                 "the end",
             ),
         ]
@@ -221,29 +221,29 @@ impl Panel<'_> {
         match index {
             START => {
                 let end = self.end();
-                let start = part.clamp(0.0, end - self.infos[LENGTH].min);
+                let start = part.clamp(0.0, end - self.parts.infos[LENGTH].min);
                 // An end at the limit stays there also with the same length.
                 let length = if end >= 1.0 {
-                    self.values[LENGTH].max(1.0 - start)
+                    self.parts.values[LENGTH].max(1.0 - start)
                 } else {
                     end - start
                 };
                 self.set_both([(START, start), (LENGTH, length)])
             }
-            LENGTH if part >= WHOLE => self.set(LENGTH, 1.0),
-            LENGTH => self.set(LENGTH, part - self.values[START]),
-            FADE_IN => self.set(FADE_IN, (seconds - places.start) / length),
-            FADE_OUT => self.set(FADE_OUT, (places.end - seconds) / length),
-            _ => self.set(STRETCH, seconds / places.source),
+            LENGTH if part >= WHOLE => self.parts.set(LENGTH, 1.0),
+            LENGTH => self.parts.set(LENGTH, part - self.parts.values[START]),
+            FADE_IN => self.parts.set(FADE_IN, (seconds - places.start) / length),
+            FADE_OUT => self.parts.set(FADE_OUT, (places.end - seconds) / length),
+            _ => self.parts.set(STRETCH, seconds / places.source),
         }
     }
 
     /// Change the stretch with the wheel over `response`.
     fn turn_stretch(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
-        let wheel = wheel::turn_points(ui, response, self.part_id("wheel"));
+        let wheel = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
         if wheel != 0.0 {
             let factor = (wheel * STRETCH_PER_POINT).exp2();
-            actions.push(self.set(STRETCH, self.values[STRETCH] * factor));
+            actions.push(self.parts.set(STRETCH, self.parts.values[STRETCH] * factor));
         }
     }
 
@@ -256,7 +256,7 @@ impl Panel<'_> {
         let line = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
         painter.hline(rect.x_range(), rect.center().y, line);
         let Some(picture) = picture else {
-            let text = if self.device.impulse.is_some() {
+            let text = if self.parts.device.impulse.is_some() {
                 "The impulse file is not loaded"
             } else {
                 "Loading"
@@ -274,7 +274,9 @@ impl Panel<'_> {
         for time in [picture.range.0, picture.range.1] {
             painter.vline(axes.x(time), rect.y_range(), Stroke::new(1.0, ink));
         }
-        picture::live_bars(ui, self.controller, self.id, rect, |db| axes.y(db));
+        picture::live_bars(ui, self.parts.controller, self.parts.id, rect, |db| {
+            axes.y(db)
+        });
     }
 }
 

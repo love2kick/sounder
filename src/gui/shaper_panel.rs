@@ -18,8 +18,9 @@ use sounder_ui::wheel;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
-use super::{history_picture, knob_link, large_view, picture};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, knob_link, panel_window, picture};
 use crate::controller::Controller;
 
 mod curve;
@@ -29,7 +30,7 @@ mod sound;
 use points::Grid;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 710.0;
+const WIDTH: f32 = 710.0;
 
 /// The width of the picture of the sound in points.
 const SOUND_WIDTH: f32 = 74.0;
@@ -83,19 +84,18 @@ impl Tab {
     }
 }
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [1000.0, 440.0], 300.0).quiet();
+
 /// Show the panel of a time shaper. In the large view (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let name = "time shaper panel";
     let parts = Parts::new(controller, device, large, name, "Reset value");
     let signature = controller.play_signature();
@@ -141,7 +141,7 @@ pub fn show(
     if ui.is_rect_visible(rect) {
         history_picture::watch(ui, controller, device.id);
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         panel.keys(ui, actions);
     }
 }

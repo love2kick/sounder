@@ -5,10 +5,10 @@ use sounder_dsp::effects::echo;
 
 use super::hints::control_hint;
 use super::note::Note;
-use super::{Panel, PanelKnobs, ROW};
+use super::{Panel, ROW};
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
-use crate::gui::large_view;
+use crate::gui::panel_parts::PanelKnobs;
 
 /// The width of the menu of the note values in points.
 const NOTE_WIDTH: f32 = 92.0;
@@ -53,15 +53,11 @@ impl Panel<'_> {
                         "Tape" => to_digital(0.0),
                         "Digital" => to_digital(1.0),
                         "3" => self.toggle("Triplet", index),
-                        _ => self.toggle(self.infos[index].name, index),
+                        _ => self.toggle(self.parts.infos[index].name, index),
                     });
                 }
             }
-            if !self.large {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    large_view::button(ui, self.id);
-                });
-            }
+            self.parts.large_button(ui);
         });
     }
 
@@ -74,7 +70,7 @@ impl Panel<'_> {
         let shown = ui.add_enabled_ui(reason.is_none(), |ui| {
             // The box adds its icon and its margins to the width of the text.
             ui.set_width(NOTE_WIDTH);
-            ComboBox::from_id_salt(self.part_id("note"))
+            ComboBox::from_id_salt(self.parts.part_id("note"))
                 .width(NOTE_WIDTH)
                 .height(320.0)
                 .truncate()
@@ -114,7 +110,7 @@ impl Panel<'_> {
             self.notes(ui, "Sync off", actions);
             ui.separator();
             for (name, value) in [("Tape", 0.0), ("Digital", 1.0)] {
-                let is_now = self.values[echo::CHARACTER] == value;
+                let is_now = self.parts.values[echo::CHARACTER] == value;
                 if ui.radio(is_now, name).clicked() {
                     actions.extend(self.edit("Character", vec![(echo::CHARACTER, value)]));
                     ui.close();
@@ -123,7 +119,7 @@ impl Panel<'_> {
         });
         ui.separator();
         for index in [echo::PING_PONG, echo::REVERSE, echo::FREEZE] {
-            let name = self.infos[index].name;
+            let name = self.parts.infos[index].name;
             let mut on = self.is_on(index);
             let is_enabled = self.reason(index).is_none();
             let item = ui.add_enabled(is_enabled, egui::Checkbox::new(&mut on, name));
@@ -133,7 +129,7 @@ impl Panel<'_> {
             }
         }
         ui.separator();
-        let is_apart = is_free && self.values[echo::RIGHT_TIME] != 1.0;
+        let is_apart = is_free && self.parts.values[echo::RIGHT_TIME] != 1.0;
         let link = Button::new("Link the right time");
         if ui.add_enabled(is_apart, link).clicked() {
             actions.extend(self.reset(echo::RIGHT_TIME));

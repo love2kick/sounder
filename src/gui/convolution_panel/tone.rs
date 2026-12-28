@@ -20,7 +20,7 @@ const RANGE_DB: (f32, f32) = (15.0, -33.0);
 impl Panel<'_> {
     /// Show the gain of the wet sound over the frequency.
     pub(super) fn tone_picture(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
-        let curve = Response::new(&self.values, self.rate);
+        let curve = Response::new(&self.parts.values, self.rate);
         let curve = |hz: f32| curve.db(hz);
         let plot = FrequencyPlot {
             sense: Sense::click(),
@@ -61,7 +61,7 @@ impl Panel<'_> {
         ] {
             let is_off = self.is_default(index);
             let y = axes.rect.bottom() - GRIP.y / 2.0;
-            let at = pos2(axes.x(self.values[index]), y);
+            let at = pos2(axes.x(self.parts.values[index]), y);
             let spot = Spot {
                 name,
                 text,
@@ -72,14 +72,14 @@ impl Panel<'_> {
             };
             let shown = self.handle(ui, axes.rect, &spot, at, actions);
             if let Some(place) = shown.place {
-                actions.push(self.set(index, axes.hz(place.x)));
+                actions.push(self.parts.set(index, axes.hz(place.x)));
             }
             let value = if is_off {
                 "off".to_owned()
             } else {
-                self.text(index)
+                self.parts.text(index)
             };
-            let name = self.infos[index].name;
+            let name = self.parts.infos[index].name;
             if shown.hot {
                 tags.push((shown.grip, format!("{name} {value}")));
             }
@@ -104,7 +104,7 @@ impl Panel<'_> {
             (LOW_FREQ, LOW_GAIN, "Low shelf handle", "L"),
             (HIGH_FREQ, HIGH_GAIN, "High shelf handle", "H"),
         ] {
-            let at = axes.point(self.values[freq], self.values[gain]);
+            let at = axes.point(self.parts.values[freq], self.parts.values[gain]);
             let spot = Spot {
                 name,
                 text,
@@ -119,8 +119,8 @@ impl Panel<'_> {
                 let db = axes.top_db + (axes.bottom_db - axes.top_db) * part;
                 actions.push(self.set_both([(freq, axes.hz(place.x)), (gain, db)]));
             }
-            let [hz, db] = [freq, gain].map(|index| self.text(index));
-            let name = self.infos[gain].name;
+            let [hz, db] = [freq, gain].map(|index| self.parts.text(index));
+            let name = self.parts.infos[gain].name;
             if shown.hot {
                 tags.push((shown.grip, format!("{name} {db} · {hz}")));
             }

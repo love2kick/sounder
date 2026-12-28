@@ -1,6 +1,6 @@
 //! The picture of the loop filter, with the handles of its two cuts.
 
-use eframe::egui::{self, Align2, CursorIcon, Pos2, Sense, Shape, Stroke, Ui, Vec2, pos2};
+use eframe::egui::{self, Align2, CursorIcon, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2, pos2};
 use sounder_dsp::effects::echo;
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 use sounder_ui::handle::GRIP;
@@ -46,41 +46,54 @@ impl Panel<'_> {
             (echo::LOW_CUT, "Low cut handle", "<"),
             (echo::HIGH_CUT, "High cut handle", ">"),
         ] {
-            let info = &self.infos[index];
-            let value = self.values[index];
-            let edge = if index == echo::LOW_CUT {
-                info.min
-            } else {
-                info.max
-            };
-            let at = pos2(axes.x(value), axes.rect.bottom() - GRIP.y / 2.0);
-            let spot = Spot {
-                name,
-                text,
-                at,
-                index,
-                is_off: value == edge || self.is_on(echo::FREEZE),
-                cursor: CursorIcon::ResizeHorizontal,
-            };
-            let shown = self.handle(ui, axes.rect, &spot, at, actions);
-            if let Some(place) = shown.place {
-                actions.push(self.set(index, axes.hz(place.x)));
-            }
-            let text = format!("{} {}", info.name, self.text(index));
-            if shown.hot {
-                tags.push((shown.grip, text.clone()));
-            }
-            shown.response.hint_with(|| {
-                self.or_frozen(format!(
-                    "{text}: it acts on each turn through the loop\nDrag: frequency. Shift: \
-                     fine. Double-click: {}.",
-                    info.format(info.default)
-                ))
-            });
+            let cut = (index, name, text);
+            self.cut_handle(ui, &axes, cut, &mut tags, actions);
         }
         for (grip, text) in tags {
             picture::tag(ui, axes.rect, grip, text);
         }
+    }
+
+    /// Show the handle of a cut: the parameter, the name and the text of the handle.
+    fn cut_handle(
+        &self,
+        ui: &Ui,
+        axes: &FrequencyAxes,
+        (index, name, text): (usize, &'static str, &'static str),
+        tags: &mut Vec<(Rect, String)>,
+        actions: &mut Vec<Action>,
+    ) {
+        let info = &self.parts.infos[index];
+        let value = self.parts.values[index];
+        let edge = if index == echo::LOW_CUT {
+            info.min
+        } else {
+            info.max
+        };
+        let at = pos2(axes.x(value), axes.rect.bottom() - GRIP.y / 2.0);
+        let spot = Spot {
+            name,
+            text,
+            at,
+            index,
+            is_off: value == edge || self.is_on(echo::FREEZE),
+            cursor: CursorIcon::ResizeHorizontal,
+        };
+        let shown = self.handle(ui, axes.rect, &spot, at, actions);
+        if let Some(place) = shown.place {
+            actions.push(self.parts.set(index, axes.hz(place.x)));
+        }
+        let text = format!("{} {}", info.name, self.parts.text(index));
+        if shown.hot {
+            tags.push((shown.grip, text.clone()));
+        }
+        shown.response.hint_with(|| {
+            self.or_frozen(format!(
+                "{text}: it acts on each turn through the loop\nDrag: frequency. Shift: \
+                 fine. Double-click: {}.",
+                info.format(info.default)
+            ))
+        });
     }
 
     /// Paint the thin curve of four turns and the numbers of the repeats.

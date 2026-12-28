@@ -17,15 +17,16 @@ use sounder_model::DeviceModel;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
-use super::{history_picture, large_view, picture};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, panel_window, picture};
 use crate::controller::Controller;
 
 mod bands;
 mod sources;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 750.0;
+const WIDTH: f32 = 750.0;
 
 /// The width of the card with the modulator and the carrier in points.
 const CARD: f32 = 190.0;
@@ -70,19 +71,18 @@ const KNOBS: [&[(usize, &str)]; 4] = [
     &[(GAIN, "Gain"), (MIX, "Mix")],
 ];
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [1000.0, 460.0], 320.0).quiet();
+
 /// Show the panel of a vocoder. In the large view (`large`) the picture fills the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "vocoder panel", "Reset value");
     let now = (controller.level_history(device.id))
         .filter(|history| history.now().is_some())
@@ -135,7 +135,7 @@ pub fn show(
     if ui.is_rect_visible(rect) {
         history_picture::watch(ui, controller, device.id);
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         panel.keys(ui, actions);
     }
 }

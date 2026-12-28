@@ -21,38 +21,37 @@
 //! response curve of the EQ and the filter (see [`super::curves`]). The first
 //! EQ or filter of the channel that is on also shows the spectrum of its output.
 
-use eframe::egui::{Frame, Response, ScrollArea, Stroke, Ui, Vec2};
-use sounder_engine::{ChannelTarget, DeviceId, TrackId};
-use sounder_model::{DeviceModel, Project};
 use std::collections::HashMap;
 
+use eframe::egui::{Context, Ui, Vec2};
+use sounder_engine::{ChannelTarget, DeviceId, TrackId};
+
+use self::chain::Chain;
+use self::chain_strip::chain_strip;
+use self::channels::default_channel;
+use self::keys::selection_keys;
 use super::actions::Action;
-use super::browser::{self, BrowserDrag};
-use super::{curves, instrument, menus};
-use crate::browser::BrowserItem;
+use super::{curves, mod_card};
 use crate::controller::Controller;
 
+mod chain;
 mod chain_strip;
 mod channels;
 mod device_box;
 mod drops;
 mod keys;
 mod plugin_box;
+mod plugin_menu;
 mod title;
+mod title_bar;
 
-use self::chain_strip::chain_strip;
 pub use self::channels::channel_name;
-use self::channels::default_channel;
 pub(crate) use self::device_box::device_box;
-pub use self::device_box::{collapse_toggle, output_meter};
 pub use self::drops::accept_device_drop;
-use self::drops::{add_target, drop_target};
-use self::keys::selection_keys;
-pub use self::plugin_box::{plugin_menu, plugin_status, preset_bar, window_button, window_hint};
+pub use self::plugin_box::{plugin_status, preset_bar, window_button, window_hint};
+pub use self::plugin_menu::plugin_menu;
 pub use self::title::{bar_title, clip_bar_title, clip_title, color_bar, drum_owner, title};
-
-/// The space between two device boxes at the place of a drop, in points.
-const DROP_GAP: f32 = 6.0;
+pub use self::title_bar::{collapse_toggle, output_meter};
 
 /// The payload of a device drag: the dragged device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -145,6 +144,34 @@ impl DevicePanelUi {
         self.selected.is_some()
     }
 
+    /// Keep the selection right for the devices of now: a removed device is not selected, and a
+    /// new device and the source of a modulation that the user opens are.
+    fn update_selection(&mut self, ctx: &Context, chain: &Chain<'_>) {
+        let devices = chain.devices;
+        self.selected = self.selected.filter(|selected| match *selected {
+            Selected::Device(id) => devices.iter().any(|d| d.id == id),
+            Selected::Instrument(track) => {
+                let project = chain.controller.project();
+                chain.target == ChannelTarget::Track(track)
+                    && project.track(track).is_some_and(|t| t.instrument.is_some())
+            }
+        });
+        // A device that came new in this channel (from a menu, the browser or an
+        // agent) is selected, and the chain scrolls to it.
+        if self.shown == Some(chain.target)
+            && let Some(new) = devices.iter().rev().find(|d| !self.known.contains(&d.id))
+            // "New LFO on this knob": the knob with the card stays in view.
+            && !mod_card::edits_device(ctx, new.id)
+        {
+            self.selected = Some(Selected::Device(new.id));
+            self.scroll = true;
+        }
+        self.known = devices.iter().map(|d| d.id).collect();
+        if let Some(device) = mod_card::take_device(ctx) {
+            self.select_device(chain.target, device);
+        }
+    }
+
     /// Clear the device selection: the Delete key and the copy keys go to the views again.
     pub fn deselect(&mut self) {
         self.selected = None;
@@ -159,13 +186,6 @@ fn resolve_channel(controller: &Controller, panel: &mut DevicePanelUi) -> Channe
     target
 }
 
-/// The smallest width of a device box in points: the title row fits.
-const MIN_BOX_WIDTH: f32 = 140.0;
-
-/// The width of the scroll bars of the chain in points: thick enough to see
-/// and to grab (the default solid bar is 6 points).
-const CHAIN_BAR_WIDTH: f32 = 10.0;
-
 /// Show the panel. Add the actions of the user to `actions`.
 ///
 /// The title row of the detail area shows the channel menu (see [`title`]).
@@ -177,173 +197,25 @@ pub fn show(
     keys: bool,
     actions: &mut Vec<Action>,
 ) {
-    let project = controller.project();
     let target = resolve_channel(controller, panel);
-    let devices = project.devices(target).unwrap_or_default();
-    panel.selected = panel
-        .selected
-        .filter(|selected| is_in_channel(project, target, devices, *selected));
-    // A device that came new in this channel (from a menu, the browser or an
-    // agent) is selected, and the chain scrolls to it.
-    if panel.shown == Some(target)
-        && let Some(new) = devices.iter().rev().find(|d| !panel.known.contains(&d.id))
-        // "New LFO on this knob": the knob with the card stays in view.
-        && !super::mod_card::edits_device(ui.ctx(), new.id)
-    {
-        panel.selected = Some(Selected::Device(new.id));
-        panel.scroll = true;
-    }
-    panel.known = devices.iter().map(|d| d.id).collect();
-    if let Some(device) = super::mod_card::take_device(ui.ctx()) {
-        panel.select_device(target, device);
-    }
-    selection_keys(ui, controller, panel, target, devices, actions);
+    let devices = controller.project().devices(target).unwrap_or_default();
+    let chain = Chain {
+        controller,
+        target,
+        devices,
+        keys,
+    };
+    panel.update_selection(ui.ctx(), &chain);
+    selection_keys(ui, &chain, panel, actions);
     // A visible tuner or spectrum analyzer comes first: else the first EQ or filter.
     let curve = devices
         .iter()
         .find(|d| curves::has_curve(d.kind) && !d.bypass);
     super::scope_choice::offer(ui.ctx(), curve.map(|d| d.id));
-
     if devices.len() > 1 {
-        chain_strip(ui, controller, panel, target, devices, actions);
+        chain_strip(ui, &chain, panel, actions);
     }
-
-    // The chain scrolls inside the panel: the panel keeps the height that the user set.
-    // Solid scroll bars show that more of the chain is below or to the right.
-    ui.spacing_mut().scroll = eframe::egui::style::ScrollStyle {
-        bar_width: CHAIN_BAR_WIDTH,
-        ..eframe::egui::style::ScrollStyle::solid()
-    };
-    let mut area = ScrollArea::both()
-        .id_salt("device_chain")
-        .auto_shrink([false, false])
-        .max_height(ui.available_height());
-    if panel.shown != Some(target) {
-        area = area.scroll_offset(panel.offsets.get(&target).copied().unwrap_or_default());
-    }
-    let output = area.show(ui, |ui| {
-        ui.horizontal_top(|ui| {
-            let gap = panel.gap.take();
-            // The MIDI effects come first, then the instrument, then the audio effects.
-            let midi_count = devices.iter().take_while(|d| d.kind.is_midi()).count();
-            for (position, device) in devices.iter().enumerate() {
-                if position == midi_count {
-                    instrument_box(ui, controller, panel, target, midi_count, keys, actions);
-                }
-                if gap == Some(position) {
-                    ui.add_space(DROP_GAP);
-                }
-                let selected = panel.selected == Some(Selected::Device(device.id));
-                let response = device_frame(ui, ("device box", device.id.0), selected, |ui| {
-                    device_box(ui, controller, device, actions);
-                });
-                if selected && std::mem::take(&mut panel.scroll) {
-                    response.scroll_to_me(None);
-                }
-                if response.clicked() || response.drag_started() {
-                    panel.selected = Some(Selected::Device(device.id));
-                }
-                drop_target(ui, &response, controller, panel, target, position, actions);
-                response.context_menu(|ui| {
-                    menus::device_menu(
-                        ui,
-                        controller,
-                        target,
-                        device,
-                        position,
-                        devices.len(),
-                        actions,
-                    );
-                });
-            }
-            if midi_count == devices.len() {
-                instrument_box(ui, controller, panel, target, midi_count, keys, actions);
-            }
-            if gap == Some(devices.len()) {
-                ui.add_space(DROP_GAP);
-            }
-            add_target(ui, controller, target, devices.is_empty(), actions);
-        });
-    });
-    panel.offsets.insert(target, output.state.clamped_offset());
-    panel.shown = Some(target);
-}
-
-/// Tell if the selection is a device of the channel, or the instrument of the channel.
-fn is_in_channel(
-    project: &Project,
-    target: ChannelTarget,
-    devices: &[DeviceModel],
-    selected: Selected,
-) -> bool {
-    match selected {
-        Selected::Device(id) => devices.iter().any(|d| d.id == id),
-        Selected::Instrument(track) => {
-            target == ChannelTarget::Track(track)
-                && project.track(track).is_some_and(|t| t.instrument.is_some())
-        }
-    }
-}
-
-/// Show the instrument box of a MIDI track. Other channels show nothing.
-///
-/// A dropped device goes to `position`: after the MIDI effects.
-fn instrument_box(
-    ui: &mut Ui,
-    controller: &Controller,
-    panel: &mut DevicePanelUi,
-    target: ChannelTarget,
-    position: usize,
-    keys: bool,
-    actions: &mut Vec<Action>,
-) {
-    let ChannelTarget::Track(id) = target else {
-        return;
-    };
-    let Some(track) = controller.project().track(id).filter(|t| t.is_midi()) else {
-        return;
-    };
-    let selected = panel.selected == Some(Selected::Instrument(id));
-    let response = device_frame(ui, ("instrument box", id.0), selected, |ui| {
-        instrument::show(ui, controller, track, keys, &panel.favorites, actions);
-    });
-    if response.clicked() && track.instrument.is_some() {
-        panel.selected = Some(Selected::Instrument(id));
-    }
-    // A browser item on the instrument replaces it, or loads into it (a preset, a kit, a sample).
-    let item_on_instrument = response
-        .dnd_hover_payload::<BrowserDrag>()
-        .is_some_and(|drag| !matches!(drag.0, BrowserItem::Effect(_)));
-    if item_on_instrument {
-        browser::accept_instrument_drop(ui, &response, controller, id, actions);
-    } else {
-        drop_target(ui, &response, controller, panel, target, position, actions);
-    }
-    response.context_menu(|ui| {
-        menus::instrument_menu(ui, controller, track, actions);
-    });
-}
-
-/// Show a device box with a frame in the selection color for a selected
-/// box. Give the response of its background for the clicks, the drops and
-/// the right-click menu.
-fn device_frame(
-    ui: &mut Ui,
-    id_salt: impl eframe::egui::AsIdSalt,
-    selected: bool,
-    contents: impl FnOnce(&mut Ui),
-) -> Response {
-    menus::clickable(ui, id_salt, |ui| {
-        let mut frame = Frame::group(ui.style());
-        if selected {
-            frame = frame.stroke(Stroke::new(2.0, ui.visuals().selection.stroke.color));
-        }
-        frame.show(ui, |ui| {
-            // A folded box keeps room for its title row and its buttons.
-            ui.set_min_width(MIN_BOX_WIDTH);
-            ui.vertical(contents);
-        });
-    })
+    chain.show(ui, panel, actions);
 }
 
 #[cfg(test)]

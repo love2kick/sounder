@@ -30,11 +30,11 @@ impl Panel<'_> {
             let wheel = wheel::turn_points(ui, &response, response.id);
             if response.double_clicked() {
                 let list = [place.drive, place.shape, place.bias];
-                let changes = list.map(|index| (index, self.infos[index].default));
+                let changes = list.map(|index| (index, self.parts.infos[index].default));
                 actions.push(self.edit("Reset curve", changes.to_vec()));
             } else if wheel != 0.0 {
-                let shape = self.values[place.shape] + wheel * SHAPE_PER_POINT;
-                actions.push(self.set(place.shape, shape));
+                let shape = self.parts.values[place.shape] + wheel * SHAPE_PER_POINT;
+                actions.push(self.parts.set(place.shape, shape));
             } else if response.dragged() {
                 let step = handle::drag_step(ui, &response);
                 if step != Vec2::ZERO {
@@ -43,10 +43,10 @@ impl Panel<'_> {
                         (place.bias, step.x * BIAS_PER_DRAG),
                     ]
                     .map(|(index, change)| {
-                        let value = self.values[index] + change;
-                        (index, self.infos[index].clamp(value))
+                        let value = self.parts.values[index] + change;
+                        (index, self.parts.infos[index].clamp(value))
                     });
-                    actions.push(DeviceAction::Params(self.id, changes.to_vec()).into());
+                    actions.push(DeviceAction::Params(self.parts.id, changes.to_vec()).into());
                 }
             }
         }
@@ -79,8 +79,8 @@ impl Panel<'_> {
         } else {
             ui.visuals().selection.stroke.color
         };
-        let level = (self.controller.scope() == Some(self.id))
-            .then(|| self.controller.distortion_level((self.id, n)))
+        let level = (self.parts.controller.scope() == Some(self.parts.id))
+            .then(|| self.parts.controller.distortion_level((self.parts.id, n)))
             .flatten();
         // The level is after the drive, the axis is before it.
         let reach = (level.filter(|_| !is_off))

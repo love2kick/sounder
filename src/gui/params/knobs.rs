@@ -1,6 +1,6 @@
 //! The controls of one device: their look, their sizes and their rows.
 
-use eframe::egui::{self, Id, Response, RichText, Ui};
+use eframe::egui::{self, Id, RichText, Ui};
 use sounder_dsp::ParamInfo;
 use sounder_ui::knob::{KNOB_CELL, KnobStyle};
 
@@ -10,7 +10,8 @@ use super::step_text::step_span;
 use super::{Knobs, Look, ParamTarget};
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::Action;
-use crate::gui::info::Hint;
+use crate::gui::mod_kit::KitView;
+use crate::gui::synth_skin::{Hero, SynthSkin, Tabs};
 
 /// The size of an envelope graph in points.
 const ENVELOPE_SIZE: [f32; 2] = [120.0, 36.0];
@@ -51,13 +52,13 @@ where
 
     /// Paint the knobs in the style of `skin` and scale the knob cells by
     /// its density (no change for `None`).
-    pub fn with_skin(mut self, skin: Option<&crate::gui::synth_skin::SynthSkin>) -> Self {
+    pub fn with_skin(mut self, skin: Option<&SynthSkin>) -> Self {
         if let Some(skin) = skin {
             self.look = Look {
                 style: skin.knob,
                 scale: skin.density,
-                narrow_steps: skin.tabs == crate::gui::synth_skin::Tabs::None,
-                switches: skin.home == Some(crate::gui::synth_skin::Hero::OnePage),
+                narrow_steps: skin.tabs == Tabs::None,
+                switches: skin.home == Some(Hero::OnePage),
                 bare: false,
             };
         }
@@ -147,7 +148,7 @@ where
 
     /// Show the rings of the Mod kit routes on the knobs, take the dropped
     /// and the armed sources of the rail and add the rings to the right-click menus.
-    pub fn with_kit(mut self, kit: Option<&'a crate::gui::mod_kit::KitView<'a>>) -> Self {
+    pub fn with_kit(mut self, kit: Option<&'a KitView<'a>>) -> Self {
         self.kit = kit;
         self
     }
@@ -156,55 +157,6 @@ where
     pub fn with_menu(mut self, menu: ExtraMenu<'a>) -> Self {
         self.extra_menu = Some(menu);
         self
-    }
-
-    /// Show the envelope graph with handles of the attack, decay, sustain and
-    /// release parameters `stages`. A parameter `<name> curve` next to the
-    /// attack parameter `<name> attack` gets the curve drag. Give the
-    /// response of the graph and the curve value (`None` without a curve).
-    pub fn envelope(
-        &self,
-        ui: &mut Ui,
-        size: egui::Vec2,
-        stages: [usize; 4],
-        actions: &mut Vec<Action>,
-    ) -> (Response, Option<f32>) {
-        let positions = stages.map(|i| self.infos[i].to_normalized(self.values[i]));
-        let attack = self.infos[stages[0]].name;
-        let curve = attack
-            .strip_suffix("attack")
-            .or_else(|| attack.strip_suffix("Attack"))
-            .and_then(|prefix| {
-                self.infos
-                    .iter()
-                    .position(|p| p.name.eq_ignore_ascii_case(&format!("{prefix}curve")))
-            });
-        let curve_value = curve.map(|i| self.values[i]);
-        let (response, edit) =
-            sounder_ui::graphs::envelope_editor(ui, size, positions, curve_value);
-        let response = response.hint(if curve.is_some() {
-            "Drag the points: the peak for the attack, the corner for the decay and the sustain, \
-             the end for the release. Drag up or down inside the shape for the curve."
-        } else {
-            "Drag the points: the peak for the attack, the corner for the decay and the sustain, \
-             the end for the release."
-        });
-        match edit {
-            Some(sounder_ui::graphs::EnvelopeEdit::Stage(stage, position)) => {
-                let index = stages[stage];
-                actions.push((self.target.action)(
-                    index,
-                    self.infos[index].from_normalized(position),
-                ));
-            }
-            Some(sounder_ui::graphs::EnvelopeEdit::Curve(value)) => {
-                if let Some(index) = curve {
-                    actions.push((self.target.action)(index, value));
-                }
-            }
-            None => {}
-        }
-        (response, curve_value)
     }
 
     /// Show one section: the header (if `header`) and a grid of knobs in `columns` columns.

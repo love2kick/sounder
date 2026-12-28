@@ -14,15 +14,16 @@ use sounder_model::DeviceModel;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{Parts, menu_item};
-use super::{large_view, picture};
+use super::panel_parts::{Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{panel_window, picture};
 use crate::controller::Controller;
 
 mod steps;
 mod tones;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 500.0;
+const WIDTH: f32 = 500.0;
 
 /// The part of the width that the picture of the steps takes.
 const STEPS_PART: f32 = 0.45;
@@ -44,20 +45,19 @@ const KNOBS: [&[(usize, &str)]; 3] = [
     &[(DITHER, "Dither"), (MIX, "Mix")],
 ];
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 480.0], 320.0);
+
 /// Show the panel of a redux. In the large view (`large`) the pictures fill
 /// the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let panel = Panel {
         parts: Parts::new(controller, device, large, "redux panel", "Reset value"),
         sample_rate: controller.sample_rate().unwrap_or(48_000) as f32,
@@ -82,7 +82,7 @@ pub fn show(
             });
         });
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }

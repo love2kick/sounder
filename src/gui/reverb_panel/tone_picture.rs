@@ -32,7 +32,7 @@ impl Panel<'_> {
         let unit = if self.is_classic() {
             self.length()
         } else {
-            self.values[reverb::DECAY]
+            self.parts.values[reverb::DECAY]
         };
         let factor = |hz: f32| OCTAVE * (self.response.decay_seconds(hz) / unit).log2();
         // The curve is smooth: some points and straight lines are enough.
@@ -76,7 +76,9 @@ impl Panel<'_> {
         }
         let mut tags = Vec::new();
         self.cut_handles(ui, &axes, &mut tags, actions);
-        self.shelf_handles(ui, &axes, factor, &mut tags, actions);
+        self.low_handle(ui, &axes, &mut tags, actions);
+        let level = factor(self.parts.values[reverb::HIGH_FREQ]);
+        self.damping_handle(ui, &axes, level, &mut tags, actions);
         for (grip, text) in tags {
             picture::tag(ui, axes.rect, grip, text);
         }
@@ -84,7 +86,7 @@ impl Panel<'_> {
 
     /// Paint the response of the two cuts as a dotted line.
     fn paint_cuts(&self, ui: &Ui, axes: &FrequencyAxes) {
-        let is_off = |index: usize| self.reset_value(index) == self.values[index];
+        let is_off = |index: usize| self.reset_value(index) == self.parts.values[index];
         if is_off(reverb::LOW_CUT) && is_off(reverb::HIGH_CUT) {
             return;
         }
@@ -101,7 +103,7 @@ impl Panel<'_> {
     }
 
     fn reset_value(&self, index: usize) -> f32 {
-        self.infos[index].default
+        self.parts.infos[index].default
     }
 
     /// Show the handles of the two cuts at the bottom of the picture.
@@ -117,9 +119,9 @@ impl Panel<'_> {
             (reverb::HIGH_CUT, "High cut handle", ">"),
         ];
         for (index, name, text) in cuts {
-            let is_off = self.values[index] == self.reset_value(index);
+            let is_off = self.parts.values[index] == self.reset_value(index);
             let at = pos2(
-                axes.x(self.values[index]),
+                axes.x(self.parts.values[index]),
                 axes.rect.bottom() - GRIP.y / 2.0,
             );
             let spot = Spot {
@@ -132,14 +134,14 @@ impl Panel<'_> {
             };
             let shown = self.handle(ui, axes.rect, &spot, at, actions);
             if let Some(place) = shown.place {
-                actions.push(self.set(index, axes.hz(place.x)));
+                actions.push(self.parts.set(index, axes.hz(place.x)));
             }
             let value = if is_off {
                 "off".to_owned()
             } else {
-                self.text(index)
+                self.parts.text(index)
             };
-            let name = self.infos[index].name;
+            let name = self.parts.infos[index].name;
             if shown.hot {
                 tags.push((shown.grip, format!("{name} {value}")));
             }
@@ -152,17 +154,19 @@ impl Panel<'_> {
         }
     }
 
-    /// Show the handles "L" (low decay) and "H" (damping).
-    fn shelf_handles(
+    /// Show the handle "L": the frequency and the decay of the low sound.
+    fn low_handle(
         &self,
         ui: &Ui,
         axes: &FrequencyAxes,
-        factor: impl Fn(f32) -> f32,
         tags: &mut Vec<(Rect, String)>,
         actions: &mut Vec<Action>,
     ) {
         let (freq, decay) = (reverb::LOW_FREQ, reverb::LOW_DECAY);
-        let at = axes.point(self.values[freq], OCTAVE * self.values[decay].log2());
+        let at = axes.point(
+            self.parts.values[freq],
+            OCTAVE * self.parts.values[decay].log2(),
+        );
         let spot = Spot {
             name: "Low decay handle",
             text: "L",
@@ -177,10 +181,11 @@ impl Panel<'_> {
                 (freq, axes.hz(place.x)),
                 (decay, 2.0_f32.powf(units(axes, place.y) / OCTAVE)),
             ];
-            let changes = changes.map(|(index, value)| (index, self.infos[index].clamp(value)));
-            actions.push(DeviceAction::Params(self.id, changes.to_vec()).into());
+            let changes =
+                changes.map(|(index, value)| (index, self.parts.infos[index].clamp(value)));
+            actions.push(DeviceAction::Params(self.parts.id, changes.to_vec()).into());
         }
-        let [hz, value] = [freq, decay].map(|index| self.text(index));
+        let [hz, value] = [freq, decay].map(|index| self.parts.text(index));
         if shown.hot {
             tags.push((shown.grip, format!("Low decay {value} · {hz}")));
         }
@@ -188,12 +193,23 @@ impl Panel<'_> {
             format!(
                 "Low decay {value} under {hz}\nDrag: frequency and decay of the low sound. \
                  Shift: fine steps. Double-click: {}.",
-                self.infos[decay].format(self.infos[decay].default)
+                self.parts.infos[decay].format(self.parts.infos[decay].default)
             )
         });
+    }
 
+    /// Show the handle "H" at `level` on the curve: the frequency and the damping of the high
+    /// sound.
+    fn damping_handle(
+        &self,
+        ui: &Ui,
+        axes: &FrequencyAxes,
+        level: f32,
+        tags: &mut Vec<(Rect, String)>,
+        actions: &mut Vec<Action>,
+    ) {
         let (freq, damping) = (reverb::HIGH_FREQ, reverb::DAMPING);
-        let at = axes.point(self.values[freq], factor(self.values[freq]));
+        let at = axes.point(self.parts.values[freq], level);
         let spot = Spot {
             name: "Damping handle",
             text: "H",
@@ -204,19 +220,17 @@ impl Panel<'_> {
         };
         let shown = self.handle(ui, axes.rect, &spot, at, actions);
         if let Some(place) = shown.place {
-            let hz = self.infos[freq].clamp(axes.hz(place.x));
-            let wanted = self.values[reverb::DECAY] * 2.0_f32.powf(units(axes, place.y) / OCTAVE);
+            let hz = self.parts.infos[freq].clamp(axes.hz(place.x));
+            let wanted =
+                self.parts.values[reverb::DECAY] * 2.0_f32.powf(units(axes, place.y) / OCTAVE);
             // The handle is on the curve: find the damping that brings the curve to it.
-            let moved = Self {
-                values: with_value(&self.values, freq, hz),
-                response: self.response.clone(),
-                ..*self
-            };
-            let value = moved.search(damping, |response| response.decay_seconds(hz) > wanted);
+            let values = with_value(&self.parts.values, freq, hz);
+            let under = |response: &reverb::Response| response.decay_seconds(hz) > wanted;
+            let value = self.search_from(values, damping, under);
             let changes = vec![(freq, hz), (damping, value)];
-            actions.push(DeviceAction::Params(self.id, changes).into());
+            actions.push(DeviceAction::Params(self.parts.id, changes).into());
         }
-        let [hz, value] = [freq, damping].map(|index| self.text(index));
+        let [hz, value] = [freq, damping].map(|index| self.parts.text(index));
         if shown.hot {
             tags.push((shown.grip, format!("Damping {value} · {hz}")));
         }
@@ -224,7 +238,7 @@ impl Panel<'_> {
             format!(
                 "Damping {value} above {hz}\nDrag: frequency and decay of the high sound. \
                  Shift: fine steps. Double-click: {}.",
-                self.infos[damping].format(self.infos[damping].default)
+                self.parts.infos[damping].format(self.parts.infos[damping].default)
             )
         });
     }

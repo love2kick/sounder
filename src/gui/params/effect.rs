@@ -13,6 +13,103 @@ pub(super) fn ceiling_is_true_peak(infos: &[ParamInfo], values: &[f32], index: u
             .is_some_and(|v| *v >= 0.5)
 }
 
+/// The parameters of a device with their values, for the rules.
+struct Values<'a> {
+    infos: &'a [ParamInfo],
+    values: &'a [f32],
+}
+
+impl<'a> Values<'a> {
+    /// Give the parameter with the name `wanted` and its value.
+    fn find(&self, wanted: &str) -> Option<(&'a ParamInfo, f32)> {
+        let index = self
+            .infos
+            .iter()
+            .position(|p| p.name.eq_ignore_ascii_case(wanted))?;
+        let info = &self.infos[index];
+        Some((
+            info,
+            self.values.get(index).copied().unwrap_or(info.default),
+        ))
+    }
+
+    /// Tell if the parameter with the name `wanted` starts with the step `Off` and has it now.
+    fn is_off(&self, wanted: &str) -> bool {
+        self.find(wanted)
+            .is_some_and(|(info, value)| info.steps.first() == Some(&"Off") && value < 0.5)
+    }
+
+    /// `<x> time` and `<x> rate` have no effect while `<x> sync` follows the tempo.
+    fn follows_tempo(&self, name: &str) -> bool {
+        ["time", "rate"].iter().any(|suffix| {
+            name.strip_suffix(suffix)
+                .and_then(|prefix| self.find(&format!("{prefix}sync")))
+                .is_some_and(|(sync, value)| !sync.steps.is_empty() && value >= 1.0)
+        })
+    }
+
+    /// `Delay` and `Fade in` have no effect without `Retrigger`.
+    fn has_no_start(&self, name: &str) -> bool {
+        matches!(name, "delay" | "fade in")
+            && self.find("retrigger").is_some_and(|(_, value)| value < 1.0)
+    }
+
+    /// `Time` has no effect in the unit `Note`, `Length` and `Gate` have none in `Time`.
+    fn has_other_unit(&self, name: &str) -> bool {
+        let unit = self
+            .find("unit")
+            .filter(|(info, _)| info.steps == ["Note", "Time"]);
+        unit.is_some_and(|(_, unit)| {
+            unit < 0.5 && name == "time" || unit >= 0.5 && matches!(name, "length" | "gate")
+        })
+    }
+
+    /// A detune has no effect with one voice.
+    fn has_one_voice(&self, name: &str) -> bool {
+        if !name.contains("detune") {
+            return false;
+        }
+        // `Table detune` follows `Table unison`, the other detunes follow `Unison`.
+        let own_unison = name
+            .strip_suffix("detune")
+            .and_then(|prefix| self.find(&format!("{prefix}unison")));
+        own_unison
+            .or_else(|| self.find("unison"))
+            .is_some_and(|(unison, value)| {
+                let voices = unison.format(value).parse::<f32>();
+                voices.is_ok_and(|voices| voices <= 1.0)
+            })
+    }
+
+    /// `<x> …` has no effect while `<x> mode` is `Off`.
+    fn has_mode_off(&self, name: &str) -> bool {
+        let has_modes = self.infos.iter().any(|p| {
+            let bytes = p.name.as_bytes();
+            bytes.len() > 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b" mode")
+        });
+        if !has_modes {
+            return false;
+        }
+        name.match_indices(' ').any(|(end, _)| {
+            let mode = format!("{} mode", &name[..end]);
+            name != mode && self.is_off(&mode)
+        })
+    }
+
+    /// `<x> depth <n>` has no effect while `<x> warp <n>` is `Off`.
+    fn has_warp_off(&self, name: &str) -> bool {
+        name.contains(" depth ") && self.is_off(&name.replace(" depth ", " warp "))
+    }
+
+    /// `Osc 2 …` has no effect while `Oscillators` is `Single`.
+    fn has_one_oscillator(&self, name: &str) -> bool {
+        name.starts_with("osc 2")
+            && self
+                .find("oscillators")
+                .is_some_and(|(info, value)| info.format(value) == "Single")
+    }
+}
+
 /// Tell if parameter `index` has no effect with the current `values`.
 ///
 /// The rules use the parameter names, so they work for the built-in devices
@@ -27,81 +124,12 @@ pub(super) fn ceiling_is_true_peak(infos: &[ParamInfo], values: &[f32], index: u
 /// - `Osc 2 …` while `Oscillators` is `Single`.
 pub fn inactive(infos: &[ParamInfo], values: &[f32], index: usize) -> bool {
     let name = infos[index].name.to_ascii_lowercase();
-    let find = |wanted: &str| {
-        infos
-            .iter()
-            .position(|p| p.name.eq_ignore_ascii_case(wanted))
-            .map(|i| {
-                (
-                    &infos[i],
-                    values.get(i).copied().unwrap_or(infos[i].default),
-                )
-            })
-    };
-    for suffix in ["time", "rate"] {
-        if let Some(prefix) = name.strip_suffix(suffix)
-            && let Some((sync, value)) = find(&format!("{prefix}sync"))
-            && !sync.steps.is_empty()
-            && value >= 1.0
-        {
-            return true;
-        }
-    }
-    if matches!(name.as_str(), "delay" | "fade in")
-        && find("retrigger").is_some_and(|(_, value)| value < 1.0)
-    {
-        return true;
-    }
-    if let Some((_, unit)) = find("unit").filter(|(info, _)| info.steps == ["Note", "Time"])
-        && (unit < 0.5 && name == "time"
-            || unit >= 0.5 && matches!(name.as_str(), "length" | "gate"))
-    {
-        return true;
-    }
-    // `Table detune` follows `Table unison`, the other detunes follow `Unison`.
-    let own_unison = name
-        .strip_suffix("detune")
-        .and_then(|prefix| find(&format!("{prefix}unison")));
-    if name.contains("detune")
-        && let Some((unison, value)) = own_unison.or_else(|| find("unison"))
-        && unison
-            .format(value)
-            .parse::<f32>()
-            .is_ok_and(|voices| voices <= 1.0)
-    {
-        return true;
-    }
-    let has_modes = infos.iter().any(|p| {
-        let bytes = p.name.as_bytes();
-        bytes.len() > 5 && bytes[bytes.len() - 5..].eq_ignore_ascii_case(b" mode")
-    });
-    let words: Vec<&str> = if has_modes {
-        name.split(' ').collect()
-    } else {
-        Vec::new()
-    };
-    for end in 1..words.len() {
-        let prefix = words[..end].join(" ");
-        if let Some((mode, value)) = find(&format!("{prefix} mode"))
-            && name != format!("{prefix} mode")
-            && mode.steps.first() == Some(&"Off")
-            && value < 0.5
-        {
-            return true;
-        }
-    }
-    if name.contains(" depth ")
-        && let Some((warp, value)) = find(&name.replace(" depth ", " warp "))
-        && warp.steps.first() == Some(&"Off")
-        && value < 0.5
-    {
-        return true;
-    }
-    if name.starts_with("osc 2")
-        && let Some((oscillators, value)) = find("oscillators")
-        && oscillators.format(value) == "Single"
-    {
-        return true;
-    }
-    false
+    let all = Values { infos, values };
+    all.follows_tempo(&name)
+        || all.has_no_start(&name)
+        || all.has_other_unit(&name)
+        || all.has_one_voice(&name)
+        || all.has_mode_off(&name)
+        || all.has_warp_off(&name)
+        || all.has_one_oscillator(&name)
 }

@@ -11,7 +11,7 @@ use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 use crate::gui::theme::Palette;
 use crate::gui::track_controls::SOLO_COLOR;
-use crate::gui::{label_font, large_view};
+use crate::gui::{label_font, panel_window};
 
 /// The size of the box of a place in the first row in points.
 pub(super) const CHIP: Vec2 = vec2(22.0, 18.0);
@@ -61,8 +61,8 @@ impl Panel<'_> {
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // After the large button: `rate::show` changes the spacing of the row.
-                if !self.large {
-                    large_view::button(ui, self.id);
+                if !self.parts.large {
+                    panel_window::button(ui, self.parts.id);
                 }
                 rate::show(ui, &self.parts, actions);
             });

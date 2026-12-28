@@ -28,7 +28,7 @@ impl Panel<'_> {
     /// Give the time axis in seconds. While a button of the mouse is down the
     /// axis stays, so a handle follows the pointer.
     fn span(&self, ui: &Ui) -> f32 {
-        let id = self.part_id("span");
+        let id = self.parts.part_id("span");
         let is_down = ui.input(|i| i.pointer.any_down());
         if is_down && let Some(span) = ui.data(|d| d.get_temp::<f32>(id)) {
             return span;
@@ -61,13 +61,7 @@ impl Panel<'_> {
             self.paint_time(ui, &axes);
         }
         self.turn_size(ui, &response, actions);
-        if response.dragged() && ui.input(|i| i.modifiers.alt) {
-            let step = handle::drag_step(ui, &response).x;
-            if step != 0.0 {
-                let size = self.values[reverb::SIZE] + step * SIZE_PER_DRAG;
-                actions.push(self.set(reverb::SIZE, size));
-            }
-        }
+        self.drag_size(ui, &response, actions);
         response.context_menu(|ui| self.menu(ui, actions));
         response.hint(
             "The sound of a short click. Lines: early reflections. Area: the tail. L and H: the \
@@ -76,7 +70,24 @@ impl Panel<'_> {
         );
 
         let mut tags = Vec::new();
-        // The length of the tail.
+        self.length_handle(ui, &axes, &mut tags, actions);
+        if !self.is_classic() {
+            self.balance_handle(ui, &axes, &mut tags, actions);
+        }
+        self.pre_delay_handle(ui, &axes, &mut tags, actions);
+        for (grip, text) in tags {
+            picture::tag(ui, axes.rect, grip, text);
+        }
+    }
+
+    /// Show the handle at the end of the decay: left and right moves the length of the tail.
+    fn length_handle(
+        &self,
+        ui: &Ui,
+        axes: &TimeAxes,
+        tags: &mut Vec<(Rect, String)>,
+        actions: &mut Vec<Action>,
+    ) {
         let index = self.length_param();
         let start = self.response.first_seconds();
         // On the curve, where the tail has lost 60 dB.
@@ -98,8 +109,8 @@ impl Panel<'_> {
         }
         let [low, _, high] = LINES_HZ.map(|hz| self.response.decay_seconds(hz));
         let length = self.length();
-        let name = self.infos[index].name;
-        let value = self.text(index);
+        let name = self.parts.infos[index].name;
+        let value = self.parts.text(index);
         if shown.hot {
             let text = if self.is_classic() {
                 format!("Size {value} · {length:.2} s")
@@ -113,17 +124,24 @@ impl Panel<'_> {
                 "{name} {value} (100 Hz {low:.1} s, 8 kHz {high:.1} s)\nDrag: {}. Wheel: size. \
                  Shift: fine steps. Double-click: {}.",
                 name.to_lowercase(),
-                self.infos[index].format(self.infos[index].default),
+                self.parts.infos[index].format(self.parts.infos[index].default),
             )
         });
+    }
 
-        if !self.is_classic() {
-            self.balance_handle(ui, &axes, &mut tags, actions);
-        }
-
-        // The pre-delay.
+    /// Show the handle of the pre-delay at the top of the picture.
+    fn pre_delay_handle(
+        &self,
+        ui: &Ui,
+        axes: &TimeAxes,
+        tags: &mut Vec<(Rect, String)>,
+        actions: &mut Vec<Action>,
+    ) {
         let index = reverb::PRE_DELAY;
-        let at = pos2(axes.x(self.values[index]), axes.rect.top() + GRIP.y / 2.0);
+        let at = pos2(
+            axes.x(self.parts.values[index]),
+            axes.rect.top() + GRIP.y / 2.0,
+        );
         let spot = Spot {
             name: "Pre-delay handle",
             text: "P",
@@ -135,22 +153,19 @@ impl Panel<'_> {
         let shown = self.handle(ui, axes.rect, &spot, at, actions);
         self.turn_size(ui, &shown.response, actions);
         if let Some(place) = shown.place {
-            actions.push(self.set(index, axes.seconds_at(place.x)));
+            actions.push(self.parts.set(index, axes.seconds_at(place.x)));
         }
         if shown.hot {
-            tags.push((shown.grip, format!("Pre-delay {}", self.text(index))));
+            tags.push((shown.grip, format!("Pre-delay {}", self.parts.text(index))));
         }
         shown.response.hint_with(|| {
             format!(
                 "Pre-delay {}: the time before the first reflection\nDrag: pre-delay. Wheel: \
                  size. Shift: fine steps. Double-click: {}.",
-                self.text(index),
-                self.infos[index].format(self.infos[index].default),
+                self.parts.text(index),
+                self.parts.infos[index].format(self.parts.infos[index].default),
             )
         });
-        for (grip, text) in tags {
-            picture::tag(ui, axes.rect, grip, text);
-        }
     }
 
     /// Show the handle at the start of the tail: up and down moves the
@@ -162,7 +177,10 @@ impl Panel<'_> {
         tags: &mut Vec<(Rect, String)>,
         actions: &mut Vec<Action>,
     ) {
-        let (balance, size) = (self.values[reverb::BALANCE], self.values[reverb::SIZE]);
+        let (balance, size) = (
+            self.parts.values[reverb::BALANCE],
+            self.parts.values[reverb::SIZE],
+        );
         // The range has a distance to the handles "P" and "D".
         let room = axes.rect.shrink2(vec2(0.0, 1.5 * GRIP.y));
         let y = room.center().y - balance * room.height() / 2.0;
@@ -184,10 +202,10 @@ impl Panel<'_> {
                 (reverb::BALANCE, balance),
                 (reverb::SIZE, place.x * SIZE_PER_DRAG),
             ]
-            .map(|(index, value)| (index, self.infos[index].clamp(value)));
-            actions.push(DeviceAction::Params(self.id, changes.to_vec()).into());
+            .map(|(index, value)| (index, self.parts.infos[index].clamp(value)));
+            actions.push(DeviceAction::Params(self.parts.id, changes.to_vec()).into());
         }
-        let [balance, size] = [reverb::BALANCE, reverb::SIZE].map(|index| self.text(index));
+        let [balance, size] = [reverb::BALANCE, reverb::SIZE].map(|index| self.parts.text(index));
         if shown.hot {
             tags.push((shown.grip, format!("Balance {balance} · size {size}")));
         }
@@ -200,12 +218,23 @@ impl Panel<'_> {
         });
     }
 
+    /// Change the size with a drag with Alt on the picture.
+    fn drag_size(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
+        if response.dragged() && ui.input(|i| i.modifiers.alt) {
+            let step = handle::drag_step(ui, response).x;
+            if step != 0.0 {
+                let size = self.parts.values[reverb::SIZE] + step * SIZE_PER_DRAG;
+                actions.push(self.parts.set(reverb::SIZE, size));
+            }
+        }
+    }
+
     /// Change the size with the wheel over `response`.
     fn turn_size(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
-        let wheel = wheel::turn_points(ui, response, self.part_id("wheel"));
+        let wheel = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
         if wheel != 0.0 {
-            let size = self.values[reverb::SIZE] + wheel * SIZE_PER_POINT;
-            actions.push(self.set(reverb::SIZE, size));
+            let size = self.parts.values[reverb::SIZE] + wheel * SIZE_PER_POINT;
+            actions.push(self.parts.set(reverb::SIZE, size));
         }
     }
 }

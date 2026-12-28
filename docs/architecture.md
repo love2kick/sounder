@@ -126,7 +126,7 @@ The text names the development phase that added or measured a function
   from a number of characters, in the monospace font: a changed value does
   not move the controls of its row). It depends only on `egui` and `sounder-core`. It has no engine types: the
   knob works with a position from 0 to 1, the caller maps it to the value.
-- `src/gui/params.rs` has the parameter controls of the device panel: knobs
+- `src/gui/params.rs` and `src/gui/params/` have the parameter controls of the device panel: knobs
   with drag, fine drag (Shift), typed values and a right-click menu (MIDI
   learn, favorites), the sections of a device side by side (one section at a
   time for plugins with more than 24 parameters), the favorites row, and the
@@ -159,7 +159,8 @@ The text names the development phase that added or measured a function
   `src/gui/drums.rs`) changes only the state of the window. The release changes
   the clip: one undo step and one new render graph. A drag of steps keeps its row
   and the range that the pointer reached, so a fast pointer leaves no hole.
-- `src/gui/devices.rs` has the device panel: the device selection and its
+- `src/gui/devices.rs` has the device panel (the keys are in `devices/keys.rs`, the drops in
+  `devices/drops.rs`, the fold button in `devices/title_bar.rs`): the device selection and its
   keys (Delete, Ctrl+D, Ctrl+C, Ctrl+V), the collapse of the boxes and the
   drag of devices (egui drag and drop with the payload `DeviceDrag`). The
   panel takes the keys of a selected device before the views read them.
@@ -1026,7 +1027,8 @@ and panics. `assets/macos/Info.plist` declares the file type.
   filters in groups over the block (`biquad::process_series`). The index `eq::LISTEN` is not a
   parameter: `Controller::listen_eq_point` sends it, no project has it, and a change of all parameters
   or a new graph ends it. The panel (`src/gui/eq_panel.rs`) and the large view (`src/gui/large_view.rs`)
-  use one function. The spectrum before the EQ is the spectrum after it minus the curve. Thus the
+  use one function: both take the panel of a device from one table (`src/gui/device_panels.rs`).
+  The spectrum before the EQ is the spectrum after it minus the curve. Thus the
   device has no second queue.
 - The Distortion (`sounder_dsp::effects::distortion`) divides the signal with Linkwitz-Riley filters of
   the 4th order (`effects::crossover`). A band that a split does not touch goes through the all-pass
@@ -2532,10 +2534,10 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/modulator_panel.rs`, `modulator_panel/{lfo,follower,steps,random,history}.rs` | The panels of the modulators and the output of the last seconds |
 | `src/gui/lfo_picture.rs` | The picture of an LFO over one cycle: axes, lines of both sides, dots of now, handles. The auto filter uses it too |
 | `src/gui/eq_panel.rs`, `src/controller/eq.rs` | The panel of the EQ with its points, and the functions to add a point and to listen |
-| `src/gui/distortion_panel.rs`, `distortion_panel/rate.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands, the transfer curve and the switch of the oversampling, and the functions to split, remove, copy and watch a band |
+| `src/gui/distortion_panel.rs`, `distortion_panel/{places,rate,sound_picture,areas,band_menu,transfer,controls,hints}.rs`, `src/controller/distortion.rs` | The panel of the distortion with its bands, the transfer curve and the switch of the oversampling, and the functions to split, remove, copy and watch a band |
 | `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
-| `src/gui/reverb_panel.rs` | The panel of the reverb with the pictures of the time and of the frequency |
-| `src/gui/delay_panel.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
+| `src/gui/reverb_panel.rs`, `reverb_panel/{types,time_picture,tail,tone_picture,hints}.rs` | The panel of the reverb with the pictures of the time and of the frequency |
+| `src/gui/delay_panel.rs`, `delay_panel/{note,switches,time_picture,repeats,filter_picture,hints}.rs` | The panel of the delay with the pictures of the repeats and of the loop filter |
 | `src/gui/grain_panel.rs`, `grain_panel/{cloud,stereo}.rs` | The panel of the grain delay with the grains over the time and the pitch, and over the pan and the level |
 | `src/gui/filter_delay_panel.rs`, `filter_delay_panel/{lines,filter}.rs` | The panel of the filter delay with the repeats of its lines and their filters |
 | `src/gui/repeat_panel.rs`, `repeat_panel/{time,filter}.rs` | The panel of beat repeat with its repeats over the interval, the chance and the filter |
@@ -2552,10 +2554,20 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/saturator_panel.rs`, `saturator_panel/{shape,levels}.rs` | The panel of the saturator with the picture of the curve and its points, and the picture of the levels |
 | `src/gui/redux_panel.rs`, `redux_panel/{steps,tones}.rs` | The panel of the redux with the picture of the steps and the picture of the frequencies |
 | `src/gui/shape_picture.rs` | The picture of a curve from -1 to 1 for the distortion and the saturator |
-| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the panels of the compressors, the gate, the limiter, the clipper, the saturator, the redux and the filters: values, knobs, handles, and the picture of a transfer curve |
+| `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the device panels: width, height of the pictures, values, knobs, handles, and the picture of a transfer curve |
 | `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
-| `src/gui/large_view.rs` | The large window of a device panel |
+| `src/gui/devices.rs` | The device panel: its state (channel, selection, scroll) and the steps of a frame |
+| `src/gui/devices/{chain,drops,keys}.rs` | The boxes of the shown channel in their order, the drops and the "+", the keys of the selected device |
+| `src/gui/devices/{title,channels,chain_strip}.rs` | The title row with the channel menu, the names and colors of the channels, the map of the chain |
+| `src/gui/devices/{device_box,title_bar,plugin_box,plugin_menu}.rs` | The box of an effect device, its title bar, the state and the presets of a plugin, the menu of the plugins |
+| `src/gui/params.rs` | The parameters of one device: the sections, the row of a folded box, the types `ParamView`, `ParamTarget` and `Knobs` |
+| `src/gui/params/{sections,tabs,knobs,envelope}.rs` | The sections of the parameters, the tabs of a device with many parameters, the look and the rows of the knobs, the envelope graph |
+| `src/gui/params/{control,continuous,stepped,switches,cell,step_text}.rs` | One control: its steps, the knob with its text field, the menu and the switches of the steps, the cell, the texts of the steps |
+| `src/gui/params/{control_menu,learn,map_modes,effect}.rs` | The right-click menu, the MIDI and key connections, the map modes, the rules for a control without an effect |
+| `src/gui/device_panels.rs` | The table of the device panels: the panel of each device kind |
+| `src/gui/panel_window.rs` | The type of a device panel, the button "Large", the list of the open large windows, the keys of a panel |
+| `src/gui/large_view.rs` | The large windows of the device panels |
 | `src/gui/patch_editor.rs`, `patch_editor/zoom.rs` | The graph of a Sounder Patch, and its camera: the place, the zoom, the zoom keys and buttons |
 | `src/gui/patch_window.rs`, `patch_samples.rs` | The large window of a patch, and the rows of its samples |
 | `src/controller/compare.rs`, `compare/saved.rs`, `crates/sounder-model/src/compare.rs` | The A/B compare and "Mutate", the A/B part of the project file, and the other side in the model |

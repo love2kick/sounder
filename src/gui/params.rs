@@ -21,7 +21,10 @@
 //! one envelope shows the envelope shape above its knobs. A drag on the
 //! shape changes the parameters (see [`sounder_ui::graphs::envelope_editor`]).
 
-use eframe::egui::{ComboBox, Id, Ui};
+use std::fmt::Debug;
+use std::hash::Hash;
+
+use eframe::egui::{Id, Ui};
 use sounder_dsp::ParamInfo;
 use sounder_engine::DeviceId;
 use sounder_model::{MacroTarget, RackOwner};
@@ -29,21 +32,25 @@ use sounder_plugin::Owner;
 use sounder_ui::knob::KnobStyle;
 
 use super::actions::Action;
-use super::knob_link;
 use super::layouts::Layout as HandLayout;
+use super::mod_kit::KitView;
+use super::synth_skin::SynthSkin;
 use crate::controller::{Controller, LearnTarget};
-use crate::gui::info::Hint;
 
 mod cell;
 mod continuous;
 mod control;
 mod control_menu;
 mod effect;
+mod envelope;
 mod knobs;
 mod learn;
+mod map_modes;
 mod sections;
 mod step_text;
 mod stepped;
+mod switches;
+mod tabs;
 
 pub use self::continuous::{turned, wheel_hint};
 pub use self::control_menu::key_items;
@@ -58,12 +65,6 @@ const TAB_LIMIT: usize = 24;
 /// keep a device box with its preset row and piano strip in the default
 /// device panel height (360 points).
 const MAX_ROWS: usize = 2;
-
-/// The section count above which a menu replaces the tabs.
-const TAB_LIMIT_SECTIONS: usize = 6;
-
-/// The knob rows of the section that a tab shows.
-const TAB_ROWS: usize = 2;
 
 /// The most knob columns of a section.
 const MAX_COLUMNS: usize = 4;
@@ -104,141 +105,108 @@ pub struct ParamTarget<L, A> {
     pub mapping: Option<(RackOwner, MacroSource)>,
 }
 
-/// Show the knobs of a device in sections.
-///
-/// `layout` is the hand-made layout of a built-in device, or `None` for the
-/// sections of the parameter groups. `values` has the current values (a
-/// missing value shows the default). `kit` is the Mod kit of a synth with
-/// the kit: its rings and chip drops go on the knobs. `skin` is the look of
-/// the knobs of a synth (see [`Knobs::with_skin`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the panel needs the parameters, their values, the layout and the targets of one device"
-)]
-pub fn show_device<L, A>(
-    ui: &mut Ui,
-    controller: &Controller,
-    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
-    infos: &[ParamInfo],
-    values: &[f32],
-    layout: Option<HandLayout>,
-    target: &ParamTarget<L, A>,
-    kit: Option<&super::mod_kit::KitView<'_>>,
-    skin: Option<&super::synth_skin::SynthSkin>,
-    actions: &mut Vec<Action>,
-) where
-    L: Fn(usize) -> Option<LearnTarget>,
-    A: Fn(usize, f32) -> Action,
-{
-    let all: Vec<f32> = (0..infos.len())
-        .map(|index| values.get(index).copied().unwrap_or(infos[index].default))
-        .collect();
-    let knobs = Knobs::new(controller, Id::unique(id_salt), infos, &all, target)
-        .with_kit(kit)
-        .with_skin(skin);
-    let sections = sections(infos, layout);
-    if !target.favorites.is_empty() {
-        let favorites = Section {
-            name: "Favorites",
-            params: target.favorites.clone(),
-        };
-        ui.horizontal_top(|ui| {
-            knobs.section(ui, &favorites, target.favorites.len(), true, actions);
-        });
-        // No separator: a horizontal line takes all the width of the chain.
-        ui.add_space(6.0);
-    }
-    if infos.len() > TAB_LIMIT && sections.len() > 1 {
-        let tab_id = ui.scope_id().with((id_salt, "tab"));
-        let mut tab = ui.data(|d| d.get_temp::<usize>(tab_id)).unwrap_or(0);
-        tab = tab.min(sections.len() - 1);
-        if let Some(index) = knob_link::wanted_index(ui.ctx(), infos.len(), &target.learn)
-            && let Some(wanted) = sections.iter().position(|s| s.params.contains(&index))
-        {
-            tab = wanted;
-        }
-        let name = |n: usize| {
-            let name = sections[n].name;
-            if name.is_empty() { "Other" } else { name }
-        };
-        ui.horizontal(|ui| {
-            if sections.len() <= TAB_LIMIT_SECTIONS {
-                for n in 0..sections.len() {
-                    ui.selectable_value(&mut tab, n, name(n));
-                }
-            } else {
-                // Many sections: a menu keeps the box narrow.
-                ui.label("Section");
-                ComboBox::from_id_salt(tab_id)
-                    .selected_text(name(tab))
-                    .show_ui(ui, |ui| {
-                        for n in 0..sections.len() {
-                            ui.selectable_value(&mut tab, n, name(n));
-                        }
-                    });
-                if ui.small_button("◀").hint("Previous section").clicked() {
-                    tab = tab.checked_sub(1).unwrap_or(sections.len() - 1);
-                }
-                if ui.small_button("▶").hint("Next section").clicked() {
-                    tab = (tab + 1) % sections.len();
-                }
-            }
-        });
-        ui.data_mut(|d| d.insert_temp(tab_id, tab));
-        // The tab names the section: no header. Two rows keep the box low.
-        let section = &sections[tab];
-        let columns = section.params.len().div_ceil(TAB_ROWS).max(MAX_COLUMNS);
-        ui.horizontal_top(|ui| knobs.section(ui, section, columns, false, actions));
-    } else {
-        sounder_ui::widgets::parts_row(ui, |ui, lines| {
-            for (n, section) in sections.iter().enumerate() {
-                if n > 0 {
-                    lines.next(ui);
-                }
-                let columns = section
-                    .params
-                    .len()
-                    .div_ceil(MAX_ROWS)
-                    .clamp(1, MAX_COLUMNS);
-                knobs.section(ui, section, columns, true, actions);
-            }
-        });
+/// The parameters of one device in one frame, and what its controls do.
+pub struct ParamView<'a, S, L, A> {
+    /// The controller: the MIDI and key connections and the modulations.
+    pub controller: &'a Controller,
+    /// The salt of the IDs of the controls: one for each device.
+    pub id_salt: S,
+    /// The parameters.
+    pub infos: &'a [ParamInfo],
+    /// The current values. A missing value shows the default.
+    pub values: &'a [f32],
+    /// The targets of the controls.
+    pub target: &'a ParamTarget<L, A>,
+}
+
+impl<S, L, A> ParamView<'_, S, L, A> {
+    /// Give a value for each parameter.
+    fn all_values(&self) -> Vec<f32> {
+        (0..self.infos.len())
+            .map(|index| {
+                let value = self.values.get(index).copied();
+                value.unwrap_or(self.infos[index].default)
+            })
+            .collect()
     }
 }
 
-/// Show one row of knobs: the main parameters of a collapsed box (see
-/// [`main_indices`]). The other arguments are the same as for [`show_device`].
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the row needs the parameters, their values, the names and the targets of one device"
-)]
-pub fn show_main<L, A>(
+/// How [`show_device`] shows the parameters of a device.
+#[derive(Clone, Copy, Default)]
+pub struct DevicePage<'a> {
+    /// The hand-made layout of a built-in device, or `None` for the sections of the
+    /// parameter groups.
+    pub layout: Option<HandLayout>,
+    /// The Mod kit of a synth with the kit: its rings and chip drops go on the knobs.
+    pub kit: Option<&'a KitView<'a>>,
+    /// The look of the knobs of a synth (see [`Knobs::with_skin`]).
+    pub skin: Option<&'a SynthSkin>,
+}
+
+/// Show the knobs of a device in sections: the favorites, then one section with tabs or all
+/// sections side by side.
+pub fn show_device<S, L, A>(
     ui: &mut Ui,
-    controller: &Controller,
-    id_salt: impl std::hash::Hash + std::fmt::Debug + Copy,
-    infos: &[ParamInfo],
-    values: &[f32],
-    names: &[&str],
-    target: &ParamTarget<L, A>,
+    view: &ParamView<'_, S, L, A>,
+    page: &DevicePage<'_>,
     actions: &mut Vec<Action>,
 ) where
+    S: Hash + Debug + Copy,
     L: Fn(usize) -> Option<LearnTarget>,
     A: Fn(usize, f32) -> Action,
 {
-    let params = main_indices(infos, names, &target.favorites);
+    let all = view.all_values();
+    let id = Id::unique(view.id_salt);
+    let knobs = Knobs::new(view.controller, id, view.infos, &all, view.target)
+        .with_kit(page.kit)
+        .with_skin(page.skin);
+    let favorites = &view.target.favorites;
+    if !favorites.is_empty() {
+        let section = Section {
+            name: "Favorites",
+            params: favorites.clone(),
+        };
+        ui.horizontal_top(|ui| knobs.section(ui, &section, favorites.len(), true, actions));
+        // No separator: a horizontal line takes all the width of the chain.
+        ui.add_space(6.0);
+    }
+    let sections = sections(view.infos, page.layout);
+    if view.infos.len() > TAB_LIMIT && sections.len() > 1 {
+        let tab_id = ui.scope_id().with((view.id_salt, "tab"));
+        tabs::show(ui, &knobs, tab_id, &sections, actions);
+        return;
+    }
+    sounder_ui::widgets::parts_row(ui, |ui, lines| {
+        for (n, section) in sections.iter().enumerate() {
+            if n > 0 {
+                lines.next(ui);
+            }
+            let columns = section.params.len().div_ceil(MAX_ROWS);
+            let columns = columns.clamp(1, MAX_COLUMNS);
+            knobs.section(ui, section, columns, true, actions);
+        }
+    });
+}
+
+/// Show one row of knobs: the main parameters `names` of a collapsed box (see
+/// [`main_indices`]).
+pub fn show_main<S, L, A>(
+    ui: &mut Ui,
+    view: &ParamView<'_, S, L, A>,
+    names: &[&str],
+    actions: &mut Vec<Action>,
+) where
+    S: Hash + Debug + Copy,
+    L: Fn(usize) -> Option<LearnTarget>,
+    A: Fn(usize, f32) -> Action,
+{
+    let params = main_indices(view.infos, names, &view.target.favorites);
     if params.is_empty() {
         return;
     }
-    let all: Vec<f32> = (0..infos.len())
-        .map(|index| values.get(index).copied().unwrap_or(infos[index].default))
-        .collect();
-    let knobs = Knobs::new(
-        controller,
-        Id::unique((id_salt, "main")),
-        infos,
-        &all,
-        target,
-    );
+    let all = view.all_values();
+    let id = Id::unique((view.id_salt, "main"));
+    let knobs = Knobs::new(view.controller, id, view.infos, &all, view.target);
     let section = Section { name: "", params };
     ui.horizontal_top(|ui| {
         knobs.section(ui, &section, section.params.len(), false, actions);
@@ -254,7 +222,7 @@ pub struct Knobs<'a, L, A> {
     target: &'a ParamTarget<L, A>,
     extra_menu: Option<ExtraMenu<'a>>,
     reasons: Option<Reasons<'a>>,
-    kit: Option<&'a super::mod_kit::KitView<'a>>,
+    kit: Option<&'a KitView<'a>>,
     /// The names that replace the parameter names (a Sounder Patch names its knobs).
     names: Option<&'a [String]>,
     /// The knob style, the cell scale and the value font of the synth skin.

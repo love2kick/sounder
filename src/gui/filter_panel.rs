@@ -15,18 +15,19 @@ use sounder_model::DeviceModel;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
-use super::{history_picture, large_view, picture};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, panel_window, picture};
 use crate::controller::Controller;
 
 mod curve;
 mod movement;
 
 /// The width of the panel of a filter in points.
-pub const WIDTH: f32 = 508.0;
+const WIDTH: f32 = 508.0;
 
 /// The width of the panel of an auto filter in points.
-pub const AUTO_WIDTH: f32 = 448.0 + GAP + MOVE_WIDTH;
+const AUTO_WIDTH: f32 = 448.0 + GAP + MOVE_WIDTH;
 
 /// The least width of the part with the movement in points.
 const MOVE_WIDTH: f32 = 332.0;
@@ -67,14 +68,15 @@ const MOVES: [&[(usize, &str)]; 2] = [
     ],
 ];
 
-/// Tell if a device kind has this panel.
-pub fn has_panel(kind: DeviceKind) -> bool {
-    matches!(kind, DeviceKind::Filter | DeviceKind::AutoFilter)
-}
+/// The panel of the filter and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 420.0], 300.0);
+
+/// The panel of the auto filter and its large window.
+pub const AUTO_PANEL: DevicePanel = DevicePanel::new(show, AUTO_WIDTH, [1000.0, 440.0], 300.0);
 
 /// Show the panel of a filter or of an auto filter. In the large view (`large`) the
 /// pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
@@ -83,11 +85,7 @@ pub fn show(
 ) {
     let is_auto = device.kind == DeviceKind::AutoFilter;
     let least = if is_auto { AUTO_WIDTH } else { WIDTH };
-    let width = if large {
-        ui.available_width().max(least)
-    } else {
-        least
-    };
+    let width = panel_width(ui, large, least);
     let parts = Parts::new(controller, device, large, "filter panel", "Reset value");
     let history = controller.level_history(device.id);
     let panel = Panel {
@@ -127,7 +125,7 @@ pub fn show(
             history_picture::keep_moving(ui.ctx());
         }
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         panel.keys(ui, actions);
     }
 }

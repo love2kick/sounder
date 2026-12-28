@@ -114,7 +114,7 @@ fn device_looks(album: &Album, kind: DeviceKind, name: &str, with_preset: bool) 
         let area = view_area(&harness);
         album.add(&mut harness, &format!("{name}-{look}"), area);
     }
-    large_view::open_device(&harness.ctx, id);
+    panel_window::open_device(&harness.ctx, id);
     settle(&mut harness);
     let large = egui::Id::unique(("large device view", id.0));
     let area = harness.ctx.memory(|memory| memory.area_rect(large));

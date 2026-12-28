@@ -66,6 +66,8 @@ impl Panel<'_> {
             };
             painter.vline(x, axes.y(tap.db)..=rect.bottom(), Stroke::new(width, color));
         }
-        picture::live_bars(ui, self.controller, self.id, rect, |db| axes.y(db));
+        picture::live_bars(ui, self.parts.controller, self.parts.id, rect, |db| {
+            axes.y(db)
+        });
     }
 }

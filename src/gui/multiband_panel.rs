@@ -9,31 +9,26 @@
 //! The selected band is in the egui memory: the panel and the large view share
 //! it. While the pointer is on the panel, the keys of [`Panel::keys`] belong to it.
 
-use eframe::egui::{self, Button, Context, Id, Sense, Stroke, Ui, Vec2, vec2};
-use sounder_dsp::ParamInfo;
+use eframe::egui::{self, Button, Context, Id, Ui, Vec2, vec2};
 use sounder_dsp::effects::multiband::{self, BAND, BAND_NAMES, BANDS, LiftCurve};
-use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 
 use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
-use super::params::{Knobs, MacroSource, ParamTarget};
-use super::theme::Palette;
+use super::panel_parts::{KNOB_GAP, KnobRules, PanelKnobs, Parts, panel_width};
+use super::panel_window::DevicePanel;
 use super::track_controls::{self, SOLO_COLOR};
-use super::{history_picture, knob_link, large_view, picture};
+use super::{history_picture, knob_link, panel_window, picture};
 use crate::controller::Controller;
 
 mod bands;
 mod hints;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 500.0;
+const WIDTH: f32 = 500.0;
 
 /// The width in points from which the large view has all knobs in one row.
 const ONE_ROW_WIDTH: f32 = 860.0;
-
-/// The lowest and the highest pictures in the device panel in points.
-const HEIGHTS: (f32, f32) = (80.0, 170.0);
 
 /// The part of the width that the picture of the bands takes.
 const BANDS_PART: f32 = 0.62;
@@ -44,61 +39,31 @@ const GAP: f32 = 6.0;
 /// The size of a button in the first row in points.
 const BUTTON: Vec2 = vec2(50.0, 20.0);
 
-/// The scale of the knobs in the device panel: two rows fit under the pictures.
-const KNOB_SCALE: f32 = 0.85;
-
-/// The space between two controls in points.
-const KNOB_GAP: f32 = 4.0;
-
-/// The width of the line between two groups of controls in points.
-const MARK: f32 = 5.0;
-
 const NO_LIFT: &str = "The compression up is off. Turn \"Up ratio\" up from 1.";
 const NO_LIFTS: &str = "No band has compression up. Turn \"Up ratio\" of a band up from 1.";
 const IS_BYPASSED: &str = "The device is off. Turn it on to hear one band.";
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 480.0], 360.0);
+
 /// Show the panel of a multiband compressor. In the large view (`large`) the
 /// pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let infos = model_params(device);
-    let value = |n: usize| device.params.get(n).copied().unwrap_or(infos[n].default);
-    let values: Vec<f32> = (0..infos.len()).map(value).collect();
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
-    let one_row = large && width >= ONE_ROW_WIDTH;
+    let width = panel_width(ui, large, WIDTH);
+    let mut parts = Parts::new(controller, device, large, "multiband", "");
+    let one_row = parts.fit_one_row(width, ONE_ROW_WIDTH);
     let panel = Panel {
-        controller,
-        device,
-        id: device.id,
-        infos,
-        lifts: std::array::from_fn(|band| LiftCurve::from_params(band, &values)),
-        values,
-        large,
-        scale: match (large, one_row) {
-            (false, _) => KNOB_SCALE,
-            (true, false) => 1.0,
-            (true, true) => (KNOB_SCALE * width / ONE_ROW_WIDTH).min(1.0),
-        },
+        lifts: std::array::from_fn(|band| LiftCurve::from_params(band, &parts.values)),
+        parts,
     };
-    // The pictures take the room that the other rows leave.
-    let gap = ui.spacing().item_spacing.y;
     let rows = if one_row { 1.0 } else { 2.0 };
-    let rest = BUTTON.y + rows * panel.knob_height() + (rows + 3.0) * gap;
-    let room = ui.available_height() - rest;
-    let height = if large {
-        room.max(HEIGHTS.1)
-    } else {
-        room.clamp(HEIGHTS.0, HEIGHTS.1)
-    };
+    let height = panel.parts.picture_height(ui, BUTTON.y, rows);
     let shown = ui.vertical(|ui| {
         panel.follow_link(ui);
         panel.buttons(ui, width, actions);
@@ -110,48 +75,22 @@ pub fn show(
         });
         panel.knob_rows(ui, one_row, actions);
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }
 
 /// The things that the rows need.
 struct Panel<'a> {
-    controller: &'a Controller,
-    device: &'a DeviceModel,
-    id: DeviceId,
-    infos: &'static [ParamInfo],
-    /// All parameter values.
-    values: Vec<f32>,
+    parts: Parts<'a>,
     /// The compression up of each band, as the engine uses it.
     lifts: [LiftCurve; BANDS],
-    large: bool,
-    /// The scale of the knobs.
-    scale: f32,
 }
 
 impl Panel<'_> {
     /// Give an ID for a part of the panel. The large view has its own IDs.
     fn part_id(&self, part: &str, n: usize) -> Id {
-        Id::unique(("multiband", part, self.id.0, n, self.large))
-    }
-
-    fn knob_height(&self) -> f32 {
-        sounder_ui::knob::KNOB_CELL.y * self.scale
-    }
-
-    /// Give a value as text, for example `-24.0 dB`.
-    fn text(&self, index: usize) -> String {
-        self.infos[index].format(self.values[index])
-    }
-
-    /// Give the action that sets one value in the range of its parameter.
-    fn set(&self, index: usize, value: f32) -> Action {
-        Action::Device(DeviceAction::Param(
-            self.id,
-            index,
-            self.infos[index].clamp(value),
-        ))
+        Id::unique(("multiband", part, self.parts.id.0, n, self.parts.large))
     }
 
     /// Give the action that sets some values in an undo step of its own, or
@@ -162,19 +101,23 @@ impl Panel<'_> {
         changes: impl Iterator<Item = (usize, f32)>,
     ) -> Option<Action> {
         let changes: Vec<(usize, f32)> = changes
-            .filter(|(index, value)| self.values[*index] != *value)
+            .filter(|(index, value)| self.parts.values[*index] != *value)
             .collect();
-        (!changes.is_empty()).then_some(Action::Device(DeviceAction::Edit(self.id, label, changes)))
+        (!changes.is_empty()).then_some(Action::Device(DeviceAction::Edit(
+            self.parts.id,
+            label,
+            changes,
+        )))
     }
 
     /// Give the action that sets some values to their defaults.
     fn reset(&self, label: &'static str, indices: &[usize]) -> Option<Action> {
-        let defaults = (indices.iter()).map(|index| (*index, self.infos[*index].default));
+        let defaults = (indices.iter()).map(|index| (*index, self.parts.infos[*index].default));
         self.edit(label, defaults)
     }
 
     fn selection_id(&self) -> Id {
-        Id::unique(("multiband band", self.id.0))
+        Id::unique(("multiband band", self.parts.id.0))
     }
 
     /// Give the selected band. A new device shows the low one.
@@ -188,8 +131,8 @@ impl Panel<'_> {
 
     /// Show the band of the knob that a modulator or an automation lane looks for.
     fn follow_link(&self, ui: &Ui) {
-        let learn = |index| Some(LearnTarget::Device(self.id, index));
-        let wanted = knob_link::wanted_index(ui.ctx(), self.infos.len(), learn);
+        let learn = |index| Some(LearnTarget::Device(self.parts.id, index));
+        let wanted = knob_link::wanted_index(ui.ctx(), self.parts.infos.len(), learn);
         if let Some(band) = wanted.and_then(multiband::band_of) {
             self.select(ui.ctx(), band);
         }
@@ -197,13 +140,13 @@ impl Panel<'_> {
 
     /// Tell if only band `band` sounds.
     fn is_solo(&self, band: usize) -> bool {
-        self.controller.band_solo() == Some((self.id, band))
+        self.parts.controller.band_solo() == Some((self.parts.id, band))
     }
 
     /// Give the action of a click on Solo: this band alone, or all bands again.
     fn toggle_solo(&self, band: usize) -> Action {
         Action::Analyzer(AnalyzerAction::SoloBand(
-            (!self.is_solo(band)).then_some((self.id, band)),
+            (!self.is_solo(band)).then_some((self.parts.id, band)),
         ))
     }
 
@@ -230,7 +173,7 @@ impl Panel<'_> {
                 response.context_menu(|ui| self.menu(ui, band, actions));
             }
             ui.add_space(6.0);
-            ui.add_enabled_ui(!self.device.bypass, |ui| {
+            ui.add_enabled_ui(!self.parts.device.bypass, |ui| {
                 let is_on = self.is_solo(selected);
                 let solo = track_controls::button("Solo", is_on, SOLO_COLOR, BUTTON);
                 let hint = "Hear only the selected band (Enter). Click again to hear all bands. \
@@ -240,11 +183,7 @@ impl Panel<'_> {
                     actions.push(self.toggle_solo(selected));
                 }
             });
-            if !self.large {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    large_view::button(ui, self.id);
-                });
-            }
+            self.parts.large_button(ui);
         });
     }
 
@@ -252,13 +191,19 @@ impl Panel<'_> {
     fn history_picture(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
         let band = self.selected(ui.ctx());
         let lift = self.has_lift(band).then_some(self.lifts[band].threshold);
-        let thresholds: Vec<f32> = [Some(self.values[BAND[band].threshold]), lift]
+        let thresholds: Vec<f32> = [Some(self.parts.values[BAND[band].threshold]), lift]
             .into_iter()
             .flatten()
             .collect();
         let part = history_picture::Part::Band(band);
-        let (response, _) =
-            history_picture::show(ui, self.controller, self.id, part, size, &thresholds);
+        let (response, _) = history_picture::show(
+            ui,
+            self.parts.controller,
+            self.parts.id,
+            part,
+            size,
+            &thresholds,
+        );
         response.widget_info(|| {
             let text = "Band history picture";
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text)
@@ -273,15 +218,7 @@ impl Panel<'_> {
 
     /// Show the knobs of the selected band and of all bands, in two rows or in one.
     fn knob_rows(&self, ui: &mut Ui, one_row: bool, actions: &mut Vec<Action>) {
-        let (id, band) = (self.id, self.selected(ui.ctx()));
-        let target = ParamTarget {
-            learn: |index| Some(LearnTarget::Device(id, index)),
-            action: |index, value| Action::Device(DeviceAction::Param(id, index, value)),
-            favorites_of: None,
-            favorites: Vec::new(),
-            mapping: (self.controller.rack_of_device(id))
-                .map(|owner| (owner, MacroSource::Device(id))),
-        };
+        let band = self.selected(ui.ctx());
         let has_lifts = (0..BANDS).any(|band| self.has_lift(band));
         let reasons = |index: usize| {
             if index == BAND[band].up_threshold && !self.has_lift(band) {
@@ -290,18 +227,6 @@ impl Panel<'_> {
                 Some(NO_LIFTS)
             } else {
                 None
-            }
-        };
-        let salt = self.part_id("knobs", 0);
-        let knobs = Knobs::new(self.controller, salt, self.infos, &self.values, &target)
-            .with_reasons(&reasons)
-            .styled(sounder_ui::knob::KnobStyle::Ring, self.scale);
-        let row = |ui: &mut Ui, list: &[(usize, &str)], actions: &mut Vec<Action>| {
-            ui.spacing_mut().item_spacing.x = KNOB_GAP;
-            for (index, label) in list {
-                if let Some(response) = knobs.control_labeled(ui, *index, label, actions) {
-                    response.hint_with(|| self.knob_hint(*index));
-                }
             }
         };
         let place = &BAND[band];
@@ -324,25 +249,47 @@ impl Panel<'_> {
             (multiband::AMOUNT, "Amount"),
             (multiband::OUTPUT, "Output"),
         ];
-        if !one_row {
-            ui.horizontal_top(|ui| row(ui, &own, actions));
-            ui.horizontal_top(|ui| row(ui, &all, actions));
-            return;
-        }
-        ui.horizontal_top(|ui| {
-            row(ui, &own, actions);
-            let (rect, _) = ui.allocate_exact_size(vec2(MARK, self.knob_height()), Sense::hover());
-            let line = Stroke::new(1.0, Palette::of_ui(ui).grid_line);
-            ui.painter().vline(rect.center().x, rect.y_range(), line);
-            row(ui, &all, actions);
+        let id = self.parts.id;
+        let rules = KnobRules {
+            salt: self.part_id("knobs", 0),
+            action: &|index, value| Action::Device(DeviceAction::Param(id, index, value)),
+            reasons: Some(&reasons),
+        };
+        self.parts.with_own_knobs(&rules, |knobs| {
+            if one_row {
+                ui.horizontal_top(|ui| {
+                    self.knob_row(ui, knobs, &own, actions);
+                    self.parts.mark(ui);
+                    self.knob_row(ui, knobs, &all, actions);
+                });
+            } else {
+                ui.horizontal_top(|ui| self.knob_row(ui, knobs, &own, actions));
+                ui.horizontal_top(|ui| self.knob_row(ui, knobs, &all, actions));
+            }
         });
+    }
+
+    /// Show a group of knobs with their labels.
+    fn knob_row(
+        &self,
+        ui: &mut Ui,
+        knobs: &PanelKnobs<'_>,
+        list: &[(usize, &str)],
+        actions: &mut Vec<Action>,
+    ) {
+        ui.spacing_mut().item_spacing.x = KNOB_GAP;
+        for (index, label) in list {
+            if let Some(response) = knobs.control_labeled(ui, *index, label, actions) {
+                response.hint_with(|| self.knob_hint(*index));
+            }
+        }
     }
 
     /// Show the menu of a band.
     fn menu(&self, ui: &mut Ui, band: usize, actions: &mut Vec<Action>) {
         let mut solo = self.is_solo(band);
         let check = egui::Checkbox::new(&mut solo, "Solo");
-        if ui.add_enabled(!self.device.bypass, check).clicked() {
+        if ui.add_enabled(!self.parts.device.bypass, check).clicked() {
             actions.push(self.toggle_solo(band));
             ui.close();
         }
@@ -353,7 +300,7 @@ impl Panel<'_> {
             let to = BAND[other].all().into_iter();
             own.into_iter()
                 .zip(to)
-                .map(|(from, to)| (to, self.values[from]))
+                .map(|(from, to)| (to, self.parts.values[from]))
         });
         for (name, action) in [
             ("Copy this band to all bands", self.edit("Copy band", copy)),
@@ -377,7 +324,7 @@ impl Panel<'_> {
             steps: [along, up, page],
             fine,
         } = picture::keys(ui);
-        if enter && !self.device.bypass {
+        if enter && !self.parts.device.bypass {
             actions.push(self.toggle_solo(band));
         }
         if along != 0.0 {
@@ -387,7 +334,10 @@ impl Panel<'_> {
         let step = if fine { 0.1 } else { 1.0 };
         for (index, count) in [(BAND[band].threshold, up), (BAND[band].gain, page)] {
             if count != 0.0 {
-                actions.push(self.set(index, self.values[index] + count * step));
+                actions.push(
+                    self.parts
+                        .set(index, self.parts.values[index] + count * step),
+                );
             }
         }
     }

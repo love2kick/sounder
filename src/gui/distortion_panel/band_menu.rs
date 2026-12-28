@@ -39,7 +39,7 @@ impl Panel<'_> {
             ui.close();
         }
         if ui.button("Copy this band to all bands").clicked() {
-            actions.push(DeviceAction::CopyBand(self.id, n).into());
+            actions.push(DeviceAction::CopyBand(self.parts.id, n).into());
             ui.close();
         }
         if ui.button("Remove band").clicked() {

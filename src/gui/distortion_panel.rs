@@ -15,18 +15,17 @@
 //! keys of [`Panel::keys`] belong to the selected band.
 
 use eframe::egui::{self, Button, Context, Id, Key, Modifiers, RichText, Ui, vec2};
-use sounder_dsp::ParamInfo;
 use sounder_dsp::effects::distortion::{
     self, BAND, BANDS, Kind, STATE_BYPASS, STATE_MUTE, STATE_ON,
 };
-use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 
 use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::Parts;
+use super::panel_parts::{HEIGHTS, Parts, panel_width};
+use super::panel_window::DevicePanel;
 use super::track_controls::SOLO_COLOR;
-use super::{knob_link, large_view};
+use super::{knob_link, panel_window};
 use crate::controller::Controller;
 
 mod areas;
@@ -42,19 +41,13 @@ use self::controls::page_controls;
 use self::places::CHIP;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 500.0;
-
-/// The lowest and the highest picture in the device panel in points.
-const HEIGHTS: (f32, f32) = (80.0, 170.0);
+const WIDTH: f32 = 500.0;
 
 /// The width of the transfer curve in the device panel and in the large view.
 const CURVE_WIDTHS: (f32, f32) = (110.0, 220.0);
 
 /// The space between the picture and the transfer curve in points.
 const GAP: f32 = 6.0;
-
-/// The scale of the knobs in the device panel: two rows fit under the picture.
-const KNOB_SCALE: f32 = 0.85;
 
 /// The width in points from which the large view has both pages in one row,
 /// with the knobs of the device panel.
@@ -96,49 +89,28 @@ pub fn solo_status(ui: &mut Ui, controller: &mut Controller) {
     }
 }
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 520.0], 360.0);
+
 /// Show the panel of a distortion. In the large view (`large`) the picture
 /// fills the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let infos = model_params(device);
-    let value = |n: usize| device.params.get(n).copied().unwrap_or(infos[n].default);
-    let values: Vec<f32> = (0..infos.len()).map(value).collect();
+    let width = panel_width(ui, large, WIDTH);
+    let mut parts = Parts::new(controller, device, large, "distortion rate", "");
+    let both = parts.fit_one_row(width, BOTH_WIDTH);
     let rate = controller.sample_rate().unwrap_or(48_000) as f32;
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
-    let both = large && width >= BOTH_WIDTH;
     let panel = Panel {
-        controller,
-        id: device.id,
-        infos,
-        response: distortion::Response::new(&values, rate),
-        values,
-        parts: Parts::new(controller, device, large, "distortion rate", ""),
-        large,
+        response: distortion::Response::new(&parts.values, rate),
+        parts,
         both,
-        scale: match (large, both) {
-            (false, _) => KNOB_SCALE,
-            (true, false) => 1.0,
-            (true, true) => (KNOB_SCALE * width / BOTH_WIDTH).min(1.0),
-        },
     };
-    // The picture takes the room that the other rows leave.
-    let gap = ui.spacing().item_spacing.y;
-    let rest = CHIP.y + 2.0 * panel.knob_height() + 5.0 * gap;
-    let room = ui.available_height() - rest;
-    let height = if large {
-        room.max(HEIGHTS.1)
-    } else {
-        room.clamp(HEIGHTS.0, HEIGHTS.1)
-    };
+    let height = panel.parts.picture_height(ui, CHIP.y, 2.0);
     let shown = ui.vertical(|ui| {
         panel.follow_link(ui);
         panel.watch(ui, actions);
@@ -155,37 +127,24 @@ pub fn show(
         });
         panel.controls(ui, actions);
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }
 
 /// The things that the rows need.
 struct Panel<'a> {
-    controller: &'a Controller,
-    id: DeviceId,
-    infos: &'static [ParamInfo],
+    parts: Parts<'a>,
     /// The curves of the bands.
     response: distortion::Response,
-    /// All parameter values.
-    values: Vec<f32>,
-    /// The device for the switch of the oversampling.
-    parts: Parts<'a>,
-    large: bool,
     /// Tells if both pages of controls show, next to each other.
     both: bool,
-    /// The scale of the knobs.
-    scale: f32,
 }
 
 impl Panel<'_> {
     /// Give an ID for a part of the panel. The large view has its own IDs.
     fn part_id(&self, part: &str, n: usize) -> Id {
-        Id::unique(("distortion", part, self.id.0, n, self.large))
-    }
-
-    fn knob_height(&self) -> f32 {
-        sounder_ui::knob::KNOB_CELL.y * self.scale
+        Id::unique(("distortion", part, self.parts.id.0, n, self.parts.large))
     }
 
     /// The number of bands that run.
@@ -194,16 +153,11 @@ impl Panel<'_> {
     }
 
     fn state(&self, n: usize) -> f32 {
-        self.values[BAND[n].state]
+        self.parts.values[BAND[n].state]
     }
 
     fn kind(&self, n: usize) -> Kind {
-        Kind::from_value(self.values[BAND[n].kind])
-    }
-
-    /// Give a value as text, for example `12.0 dB`.
-    fn text(&self, index: usize) -> String {
-        self.infos[index].format(self.values[index])
+        Kind::from_value(self.parts.values[BAND[n].kind])
     }
 
     /// Give the selected band. A new device shows the band above the clean one.
@@ -214,7 +168,7 @@ impl Panel<'_> {
     }
 
     fn selection_id(&self) -> Id {
-        Id::unique(("distortion band", self.id.0))
+        Id::unique(("distortion band", self.parts.id.0))
     }
 
     fn select(&self, ctx: &Context, n: usize) {
@@ -223,7 +177,7 @@ impl Panel<'_> {
 
     /// The ID of the page: the number of an entry of [`PAGES`].
     fn page_id(&self) -> Id {
-        Id::unique(("distortion page", self.id.0))
+        Id::unique(("distortion page", self.parts.id.0))
     }
 
     fn page(&self, ctx: &Context) -> usize {
@@ -237,8 +191,8 @@ impl Panel<'_> {
     /// Show the band and the page of the knob that a modulator or an
     /// automation lane looks for.
     fn follow_link(&self, ui: &Ui) {
-        let learn = |index| Some(LearnTarget::Device(self.id, index));
-        let wanted = knob_link::wanted_index(ui.ctx(), self.infos.len(), learn);
+        let learn = |index| Some(LearnTarget::Device(self.parts.id, index));
+        let wanted = knob_link::wanted_index(ui.ctx(), self.parts.infos.len(), learn);
         let Some((index, band)) =
             wanted.and_then(|index| Some((index, distortion::band_of(index)?)))
         else {
@@ -253,33 +207,31 @@ impl Panel<'_> {
 
     /// Tell if only band `n` sounds.
     fn is_solo(&self, n: usize) -> bool {
-        self.controller.band_solo() == Some((self.id, n))
+        self.parts.controller.band_solo() == Some((self.parts.id, n))
     }
 
     /// Give the action of a click on Solo: this band alone, or all bands again.
     fn toggle_solo(&self, n: usize) -> Action {
-        AnalyzerAction::SoloBand((!self.is_solo(n)).then_some((self.id, n))).into()
+        AnalyzerAction::SoloBand((!self.is_solo(n)).then_some((self.parts.id, n))).into()
     }
 
     /// Ask for the level of the selected band. Only one device has its
     /// spectrum on the window, and it is the one with a live level.
     fn watch(&self, ui: &Ui, actions: &mut Vec<Action>) {
         let band = self.selected(ui.ctx());
-        if self.controller.scope() == Some(self.id)
-            && self.controller.needs_distortion_watch((self.id, band))
+        if self.parts.controller.scope() == Some(self.parts.id)
+            && self
+                .parts
+                .controller
+                .needs_distortion_watch((self.parts.id, band))
         {
-            actions.push(AnalyzerAction::WatchBand(self.id, band).into());
+            actions.push(AnalyzerAction::WatchBand(self.parts.id, band).into());
         }
     }
 
     /// Give an action that changes the device in an undo step of its own.
     fn edit(&self, label: &'static str, changes: Vec<(usize, f32)>) -> Action {
-        Action::Device(DeviceAction::Edit(self.id, label, changes))
-    }
-
-    /// Give the action that sets one value in the range of its parameter.
-    fn set(&self, index: usize, value: f32) -> Action {
-        DeviceAction::Param(self.id, index, self.infos[index].clamp(value)).into()
+        Action::Device(DeviceAction::Edit(self.parts.id, label, changes))
     }
 
     fn set_kind(&self, n: usize, kind: Kind) -> Action {
@@ -305,7 +257,7 @@ impl Panel<'_> {
     /// a band without a drive.
     fn turn_drive(&self, n: usize, db: f32) -> Option<Action> {
         let drive = BAND[n].drive;
-        (self.kind(n) != Kind::Clean).then(|| self.set(drive, self.values[drive] + db))
+        (self.kind(n) != Kind::Clean).then(|| self.parts.set(drive, self.parts.values[drive] + db))
     }
 
     /// Give the band at a frequency in Hz.
@@ -325,7 +277,7 @@ impl Panel<'_> {
         if self.count() < BANDS {
             self.select(ctx, self.band_at(hz) + 1);
         }
-        actions.push(DeviceAction::SplitBand(self.id, hz).into());
+        actions.push(DeviceAction::SplitBand(self.parts.id, hz).into());
     }
 
     /// Remove a band and select its neighbor.
@@ -333,7 +285,7 @@ impl Panel<'_> {
         if self.count() > 1 {
             self.select(ctx, n.saturating_sub(1));
         }
-        actions.push(DeviceAction::RemoveBand(self.id, n).into());
+        actions.push(DeviceAction::RemoveBand(self.parts.id, n).into());
     }
 
     /// Tell why all controls of a band are dim, or `None`.
@@ -375,7 +327,7 @@ impl Panel<'_> {
         if up != 0.0 {
             let level = BAND[n].level;
             let step = if fine { 0.1 } else { 0.5 };
-            actions.push(self.set(level, self.values[level] + up * step));
+            actions.push(self.parts.set(level, self.parts.values[level] + up * step));
         }
         if drive != 0.0 {
             let step = if fine { 0.1 } else { 1.0 };

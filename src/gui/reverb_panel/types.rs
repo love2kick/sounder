@@ -3,10 +3,11 @@
 use eframe::egui::{self, Button, Ui};
 use sounder_dsp::effects::reverb::{self, Kind};
 
-use super::{ONLY_CLASSIC, Panel, PanelKnobs, TYPE_BUTTON};
+use super::{ONLY_CLASSIC, Panel, TYPE_BUTTON};
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
-use crate::gui::large_view;
+use crate::gui::panel_parts::PanelKnobs;
+use crate::gui::panel_window;
 
 impl Panel<'_> {
     /// Show the buttons of the types, Freeze and Large.
@@ -29,8 +30,8 @@ impl Panel<'_> {
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !self.large {
-                    large_view::button(ui, self.id);
+                if !self.parts.large {
+                    panel_window::button(ui, self.parts.id);
                 }
                 let button = Button::new("Freeze").selected(self.is_frozen());
                 let response = ui.add_enabled_ui(!self.is_classic(), |ui| {
@@ -72,7 +73,7 @@ impl Panel<'_> {
             ("Tail only", 1.0),
             ("Early and tail", 0.0),
         ] {
-            let is_now = self.values[reverb::BALANCE] == value;
+            let is_now = self.parts.values[reverb::BALANCE] == value;
             if ui.radio(is_now, name).clicked() {
                 actions.extend(self.edit("Reverb balance", reverb::BALANCE, value));
                 ui.close();

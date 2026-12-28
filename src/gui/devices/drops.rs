@@ -5,7 +5,8 @@ use eframe::egui::{
 };
 use sounder_engine::ChannelTarget;
 
-use super::{DeviceDrag, DevicePanelUi};
+use super::DeviceDrag;
+use super::chain::Chain;
 use crate::controller::{Controller, Place};
 use crate::gui::actions::{Action, DeviceAction};
 use crate::gui::browser::{self, BrowserDrag};
@@ -44,24 +45,22 @@ pub fn accept_device_drop(
 
 /// Accept a device or a browser item that the user drops on a device box: it
 /// goes before the box (left half) or after it (right half). A line shows the
-/// place, and the boxes move apart there in the next frame.
+/// place. Give the place in the chain while a dragged item is over the box.
 pub(super) fn drop_target(
     ui: &Ui,
     response: &Response,
-    controller: &Controller,
-    panel: &mut DevicePanelUi,
-    target: ChannelTarget,
+    chain: &Chain<'_>,
     position: usize,
     actions: &mut Vec<Action>,
-) {
+) -> Option<usize> {
+    let (controller, target) = (chain.controller, chain.target);
     let dragging = DragAndDrop::has_payload_of_type::<DeviceDrag>(ui.ctx())
         || DragAndDrop::has_payload_of_type::<BrowserDrag>(ui.ctx());
-    let Some(pointer) = ui.input(|i| i.pointer.interact_pos()) else {
-        return;
-    };
+    let pointer = ui.input(|i| i.pointer.interact_pos())?;
     let after = pointer.x > response.rect.center().x;
     let at = position + usize::from(after);
-    if dragging && response.contains_pointer() {
+    let is_over = dragging && response.contains_pointer();
+    if is_over {
         let x = if after {
             response.rect.right()
         } else {
@@ -75,7 +74,6 @@ pub(super) fn drop_target(
             1.0,
             ui.visuals().selection.stroke.color,
         );
-        panel.gap = Some(at);
     }
     let chain = sounder_model::ChainRef::Channel(target);
     crate::gui::dnd::device_target(ui, response, controller, chain, Some(at), actions);
@@ -86,24 +84,20 @@ pub(super) fn drop_target(
         Place::Chain(target, Some(at)),
         actions,
     );
+    is_over.then_some(at)
 }
 
 /// Show the large "+" at the end of the chain: a click or a right-click opens
 /// the effect menu, and a dropped device goes to the end of the chain.
-pub(super) fn add_target(
-    ui: &mut Ui,
-    controller: &Controller,
-    target: ChannelTarget,
-    empty: bool,
-    actions: &mut Vec<Action>,
-) {
+pub(super) fn add_target(ui: &mut Ui, chain: &Chain<'_>, actions: &mut Vec<Action>) {
+    let (controller, target) = (chain.controller, chain.target);
     ui.vertical(|ui| {
         let button = ui
             .add_sized(ADD_SIZE, Button::new(RichText::new("+").size(26.0)))
             .hint(
                 "Add an effect at the end of the chain. Drop a device here to move it to the end.",
             );
-        if empty {
+        if chain.devices.is_empty() {
             ui.set_max_width(EMPTY_TEXT_WIDTH);
             ui.add(
                 eframe::egui::Label::new(

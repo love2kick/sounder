@@ -45,8 +45,8 @@ impl Panel<'_> {
                 }
             }
             if self.state(n) == STATE_ON && self.kind(n) != Kind::Clean {
-                let info = &self.infos[place.drive];
-                let part = (self.values[place.drive] / info.max).max(0.0);
+                let info = &self.parts.infos[place.drive];
+                let part = (self.parts.values[place.drive] / info.max).max(0.0);
                 let bar = Rect::from_x_y_ranges(
                     axes.x(low) + 2.0..=axes.x(high) - 2.0,
                     axes.rect.bottom() - DRIVE_BAR * part..=axes.rect.bottom(),

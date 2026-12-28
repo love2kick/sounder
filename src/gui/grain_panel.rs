@@ -19,15 +19,16 @@ use sounder_ui::wheel;
 use super::actions::{Action, DeviceAction};
 use super::delay_panel::FEEDBACK_PER_POINT;
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
-use super::{history_picture, large_view, picture};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, panel_window, picture};
 use crate::controller::Controller;
 
 mod cloud;
 mod stereo;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 540.0;
+const WIDTH: f32 = 540.0;
 
 /// The part of the width that the picture of the time takes.
 const TIME_PART: f32 = 0.66;
@@ -60,19 +61,18 @@ const KNOBS: [&[(usize, &str)]; 2] = [
 /// The values that have a random part.
 const RANDOM: [usize; 4] = [SPRAY, RANDOM_PITCH, REVERSE, SPREAD];
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [1000.0, 460.0], 320.0).quiet();
+
 /// Show the panel of a grain delay. In the large view (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "grain panel", "Reset value");
     let bpm = controller.tempo_at_position();
     let history = controller.level_history(device.id);
@@ -103,7 +103,7 @@ pub fn show(
     if ui.is_rect_visible(rect) {
         history_picture::watch(ui, controller, device.id);
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         panel.keys(ui, actions);
     }
 }

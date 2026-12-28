@@ -1,6 +1,6 @@
 //! The picture of the sound: the bands with their split lines and handles.
 
-use eframe::egui::{self, CursorIcon, Pos2, Rect, Sense, Ui, Vec2, pos2};
+use eframe::egui::{self, CursorIcon, Pos2, Rect, Response, Sense, Ui, Vec2, pos2};
 use sounder_dsp::effects::distortion::{self, BAND, Kind, STATE_MUTE};
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 use sounder_ui::handle::{self, GRIP, Tag};
@@ -31,9 +31,9 @@ pub(super) const DRIVE_BAR: f32 = 10.0;
 impl Panel<'_> {
     /// Show the picture with the bands, the split lines and the handles.
     pub(super) fn picture(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
-        let rate = self.controller.sample_rate().unwrap_or(48_000) as f32;
+        let rate = self.parts.controller.sample_rate().unwrap_or(48_000) as f32;
         let selected = self.selected(ui.ctx());
-        let spectrum = self.controller.spectrum(self.id);
+        let spectrum = self.parts.controller.spectrum(self.parts.id);
         let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
         let plot = FrequencyPlot {
             sense: Sense::click(),
@@ -58,25 +58,7 @@ impl Panel<'_> {
         if ui.is_rect_visible(axes.rect) {
             self.areas(ui, &axes, selected);
         }
-        let pointed = |at: Pos2| axes.hz(at.x);
-        if let Some(at) = response.interact_pointer_pos() {
-            if response.double_clicked() {
-                self.split(ui.ctx(), pointed(at), actions);
-            } else if response.clicked() || response.secondary_clicked() {
-                self.select(ui.ctx(), self.band_at(pointed(at)));
-            }
-            if response.secondary_clicked() {
-                ui.data_mut(|d| d.insert_temp(self.part_id("menu place", 0), pointed(at)));
-            }
-        }
-        let wheel = wheel::turn_points(ui, &response, self.part_id("wheel", 0));
-        if wheel != 0.0
-            && let Some(at) = response.hover_pos()
-        {
-            let n = self.band_at(pointed(at));
-            self.select(ui.ctx(), n);
-            actions.extend(self.turn_drive(n, wheel * DRIVE_PER_POINT));
-        }
+        self.pointer(ui, &response, &axes, actions);
         response.context_menu(|ui| {
             let hz = ui.data(|d| d.get_temp::<f32>(self.part_id("menu place", 0)));
             let hz = hz.unwrap_or_else(|| self.center(selected));
@@ -91,11 +73,45 @@ impl Panel<'_> {
         for n in 0..self.response.splits().len() {
             self.split_line(ui, &axes, n, actions);
         }
+        self.handles(ui, &axes, selected, actions);
+    }
+
+    /// Do the clicks and the wheel on the picture: select a band, split it, change its drive.
+    fn pointer(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        axes: &FrequencyAxes,
+        actions: &mut Vec<Action>,
+    ) {
+        let pointed = |at: Pos2| axes.hz(at.x);
+        if let Some(at) = response.interact_pointer_pos() {
+            if response.double_clicked() {
+                self.split(ui.ctx(), pointed(at), actions);
+            } else if response.clicked() || response.secondary_clicked() {
+                self.select(ui.ctx(), self.band_at(pointed(at)));
+            }
+            if response.secondary_clicked() {
+                ui.data_mut(|d| d.insert_temp(self.part_id("menu place", 0), pointed(at)));
+            }
+        }
+        let wheel = wheel::turn_points(ui, response, self.part_id("wheel", 0));
+        if wheel != 0.0
+            && let Some(at) = response.hover_pos()
+        {
+            let n = self.band_at(pointed(at));
+            self.select(ui.ctx(), n);
+            actions.extend(self.turn_drive(n, wheel * DRIVE_PER_POINT));
+        }
+    }
+
+    /// Show the handles of the bands, and the values of the one under the pointer.
+    fn handles(&self, ui: &Ui, axes: &FrequencyAxes, selected: usize, actions: &mut Vec<Action>) {
         // The selected handle is the last one: it is on top.
         let others = (0..self.count()).filter(|n| *n != selected);
         let mut tag = None;
         for n in others.chain([selected]) {
-            let (grip, hot) = self.handle(ui, &axes, n, n == selected, actions);
+            let (grip, hot) = self.handle(ui, axes, n, n == selected, actions);
             if hot {
                 tag = Some((n, grip));
             }
@@ -104,11 +120,11 @@ impl Panel<'_> {
             let drive = if self.kind(n) == Kind::Clean {
                 String::new()
             } else {
-                format!(" · drive {}", self.text(BAND[n].drive))
+                format!(" · drive {}", self.parts.text(BAND[n].drive))
             };
-            let level = self.text(BAND[n].level);
+            let level = self.parts.text(BAND[n].level);
             let text = format!("{}{drive} · level {level}", self.kind(n).name());
-            self.tag(ui, &axes, grip, text);
+            self.tag(ui, axes, grip, text);
         }
     }
 
@@ -135,13 +151,13 @@ impl Panel<'_> {
             self.part_id("split", n),
             splits[n],
             || format!("Split {} line", n + 1),
-            || self.infos[distortion::SPLIT].to_normalized(splits[n]),
+            || self.parts.infos[distortion::SPLIT].to_normalized(splits[n]),
         );
         if let Some(hz) = line.hz {
             let (low, high) = split_range(splits, n);
             // Two lines can be so near that the range is empty: the line stays.
             if low <= high {
-                actions.push(self.set(distortion::SPLIT + n, hz.clamp(low, high)));
+                actions.push(self.parts.set(distortion::SPLIT + n, hz.clamp(low, high)));
             }
         }
         line.response.context_menu(|ui| {
@@ -154,7 +170,7 @@ impl Panel<'_> {
                 ui.close();
             }
         });
-        let value = || self.infos[distortion::SPLIT].format(splits[n]);
+        let value = || self.parts.infos[distortion::SPLIT].format(splits[n]);
         if line.hot {
             self.tag(ui, axes, line.grip, value());
         }
@@ -171,7 +187,7 @@ impl Panel<'_> {
 
     /// Give the box of the handle of band `n`.
     pub(super) fn grip_box(&self, axes: &FrequencyAxes, n: usize) -> Rect {
-        let at = axes.point(self.center(n), self.values[BAND[n].level]);
+        let at = axes.point(self.center(n), self.parts.values[BAND[n].level]);
         let room = axes.rect.shrink2(GRIP / 2.0);
         Rect::from_center_size(room.clamp(at), GRIP)
     }
@@ -187,13 +203,13 @@ impl Panel<'_> {
         actions: &mut Vec<Action>,
     ) -> (Rect, bool) {
         let place = &BAND[n];
-        let at = axes.point(self.center(n), self.values[place.level]);
+        let at = axes.point(self.center(n), self.parts.values[place.level]);
         let grip = self.grip_box(axes, n);
         let id = self.part_id("handle", n);
         let response = ui.interact(grip.expand(REACH), id, Sense::click_and_drag());
         response.widget_info(|| {
-            let info = &self.infos[place.level];
-            let position = f64::from(info.to_normalized(self.values[place.level]));
+            let info = &self.parts.infos[place.level];
+            let position = f64::from(info.to_normalized(self.parts.values[place.level]));
             egui::WidgetInfo::slider(true, position, format!("Band {} handle", n + 1))
         });
         if response.clicked() || response.secondary_clicked() || response.drag_started() {
@@ -202,7 +218,7 @@ impl Panel<'_> {
         let wheel = wheel::turn_points(ui, &response, self.part_id("wheel", 0));
         if response.double_clicked() {
             // No undo step without a change.
-            if self.values[place.level] != 0.0 {
+            if self.parts.values[place.level] != 0.0 {
                 actions.push(self.edit("Band level", vec![(place.level, 0.0)]));
             }
         } else if wheel != 0.0 {
@@ -216,7 +232,7 @@ impl Panel<'_> {
                 }
                 handle::keep_place(ui, &response, at);
             } else if let Some(at) = handle::drag_place(ui, &response, at) {
-                actions.push(self.set(place.level, axes.db(at.y)));
+                actions.push(self.parts.set(place.level, axes.db(at.y)));
             }
         }
         response.context_menu(|ui| self.band_menu(ui, n, self.center(n), actions));
@@ -230,8 +246,8 @@ impl Panel<'_> {
                      Shift: fine steps. Double-click: 0 dB. Right-click: type.",
                     n + 1,
                     self.kind(n).name(),
-                    self.text(place.drive),
-                    self.text(place.level),
+                    self.parts.text(place.drive),
+                    self.parts.text(place.level),
                 )
             });
         (grip, hot)

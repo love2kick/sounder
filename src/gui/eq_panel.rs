@@ -25,14 +25,15 @@ use sounder_ui::wheel;
 
 use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
+use super::panel_window::DevicePanel;
 use super::params::{Knobs, MacroSource, ParamTarget};
 use super::theme::Palette;
-use super::{knob_link, label_font, label_mono, large_view, small_mono};
+use super::{knob_link, label_font, label_mono, panel_window, small_mono};
 use crate::controller::Controller;
 use crate::controller::eq::START_POINTS;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 460.0;
+const WIDTH: f32 = 460.0;
 
 /// The lowest and the highest picture in the device panel in points.
 const HEIGHTS: (f32, f32) = (120.0, 200.0);
@@ -70,8 +71,11 @@ pub fn end_listening(ctx: &Context, controller: &Controller, actions: &mut Vec<A
     }
 }
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 420.0], 300.0);
+
 /// Show the panel of an EQ. In the large view (`large`) the picture fills the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
@@ -101,7 +105,7 @@ pub fn show(
         panel.picture(ui, vec2(width, height), actions);
         panel.controls(ui, actions);
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }
@@ -274,7 +278,7 @@ impl Panel<'_> {
             );
             if !self.large {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    large_view::button(ui, self.id());
+                    panel_window::button(ui, self.id());
                 });
             }
         });

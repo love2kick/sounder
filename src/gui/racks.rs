@@ -14,7 +14,7 @@ use super::actions::{
     Action, DeviceAction, DialogAction, InstrumentAction, RackAction, ShowAction,
 };
 use super::mod_kit::KitView;
-use super::params::{self, MacroSource, ParamTarget};
+use super::params::{self, DevicePage, MacroSource, ParamTarget, ParamView};
 use super::{automation_chooser, layouts, menus};
 use crate::controller::mods::ModOwner;
 use crate::controller::{ChainChange, Controller, LearnTarget, Place};
@@ -358,29 +358,31 @@ fn chain_instrument(
                 voices: None,
                 own_lfos: Vec::new(),
             });
-            params::show_device(
-                ui,
-                controller,
-                ("chain instrument", track.0, chain),
-                sounder_engine::instrument_model_params(&instrument.model()),
-                &instrument.params,
-                layouts::instrument_layout(instrument.kind),
-                &ParamTarget {
-                    learn: |_| None,
-                    action: |index, value| {
-                        Action::Rack(RackAction::ChainInstrumentParam(track, chain, index, value))
-                    },
-                    favorites_of: None,
-                    favorites: Vec::new(),
-                    mapping: Some((
-                        RackOwner::Instrument(track),
-                        MacroSource::ChainInstrument(chain),
-                    )),
+            let target = ParamTarget {
+                learn: |_| None,
+                action: |index, value| {
+                    Action::Rack(RackAction::ChainInstrumentParam(track, chain, index, value))
                 },
-                kit.as_ref(),
-                None,
-                actions,
-            );
+                favorites_of: None,
+                favorites: Vec::new(),
+                mapping: Some((
+                    RackOwner::Instrument(track),
+                    MacroSource::ChainInstrument(chain),
+                )),
+            };
+            let view = ParamView {
+                controller,
+                id_salt: ("chain instrument", track.0, chain),
+                infos: sounder_engine::instrument_model_params(&instrument.model()),
+                values: &instrument.params,
+                target: &target,
+            };
+            let page = DevicePage {
+                layout: layouts::instrument_layout(instrument.kind),
+                kit: kit.as_ref(),
+                skin: None,
+            };
+            params::show_device(ui, &view, &page, actions);
             if let Some(kit) = &kit {
                 super::mod_kit::section(ui, kit, actions);
             }

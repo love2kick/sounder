@@ -76,7 +76,7 @@ pub(super) const PICTURES: &[Picture] = &[
             level_panel(w, ChannelTarget::Master, DeviceKind::Spectrum, "Init");
             let changes = [(VIEW, 2.0), (CHANNELS, 2.0), (HOLD, 1.0), (TILT, 3.0)];
             let device = edit_first(w, ChannelTarget::Master, &changes);
-            large_view::open_device(&w.ctx, device);
+            panel_window::open_device(&w.ctx, device);
             play_from(w, 57, 10.0);
             let window = egui::Id::unique(("large device view", device.0));
             w.ctx.memory(|memory| memory.area_rect(window)).unwrap()

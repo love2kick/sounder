@@ -1,6 +1,6 @@
 //! The look of the repeats and the text of the repeat under the pointer.
 
-use eframe::egui::{Align2, Pos2, Rect, Shape, Stroke, Ui, pos2};
+use eframe::egui::{Align2, Color32, Painter, Pos2, Rect, Shape, Stroke, Ui, pos2};
 use sounder_core::level::{db_to_gain, gain_to_db};
 use sounder_dsp::effects::echo::{self, Repeat};
 use sounder_ui::graphs::TimeAxes;
@@ -50,47 +50,9 @@ impl Panel<'_> {
         let font = label_font(ui.style());
         let centre = rect.center().y;
         if self.is_on(echo::FREEZE) {
-            let color = accent.gamma_multiply(0.25);
-            let held = self.response.held();
-            for (side, end) in held.map(|seconds| axes.x(seconds)).into_iter().enumerate() {
-                let edge = [rect.top(), rect.bottom()][side];
-                let y = centre + 0.7 * (edge - centre);
-                let band = Rect::from_two_pos(pos2(rect.left(), y), pos2(end, centre));
-                painter.rect_filled(band, 0.0, color);
-                painter.hline(band.x_range(), y, Stroke::new(1.5, accent));
-                painter.vline(end, band.y_range(), Stroke::new(1.5, accent));
-            }
-            let middle = (rect.left() + axes.x(held[0]).min(rect.right())) / 2.0;
-            let at = pos2(middle, (centre + rect.top()) / 2.0);
-            painter.text(at, Align2::CENTER_CENTER, "Frozen", font.clone(), ink);
+            self.paint_frozen(ui, &painter, axes);
         } else {
-            let windows = (self.is_on(echo::REVERSE)).then(|| self.response.windows());
-            for repeat in &self.repeats {
-                for side in 0..2 {
-                    let y = lanes.y(side, repeat.gains[side]);
-                    if (y - centre).abs() < 0.5 {
-                        continue;
-                    }
-                    let color = accent.gamma_multiply(brightness(repeat.band.1));
-                    let x = axes.x(repeat.seconds);
-                    let shape = if let Some(windows) = windows {
-                        let end = axes.x(repeat.seconds + windows[side]);
-                        // Each turn through the loop turns the sound around again.
-                        let peak = if repeat.number % 2 == 1 { end } else { x };
-                        vec![pos2(x, centre), pos2(peak, y), pos2(end, centre)]
-                    } else {
-                        let half = REPEAT / 2.0;
-                        let soft = half + axes.x(2.0 * repeat.spread) - rect.left();
-                        vec![
-                            pos2(x - soft, centre),
-                            pos2(x - half, y),
-                            pos2(x + half, y),
-                            pos2(x + soft, centre),
-                        ]
-                    };
-                    painter.add(Shape::convex_polygon(shape, color, Stroke::NONE));
-                }
-            }
+            self.paint_repeats(&painter, axes, lanes, accent);
         }
         painter.hline(
             rect.x_range(),
@@ -107,7 +69,63 @@ impl Panel<'_> {
         ] {
             painter.text(pos2(x, y), align, name, font.clone(), ink);
         }
-        picture::live_bars(ui, self.controller, self.id, rect, |db| axes.y(db));
+        picture::live_bars(ui, self.parts.controller, self.parts.id, rect, |db| {
+            axes.y(db)
+        });
+    }
+    /// Paint the held loop of each side with the text "Frozen".
+    fn paint_frozen(&self, ui: &Ui, painter: &Painter, axes: &TimeAxes) {
+        let rect = axes.rect;
+        let visuals = ui.visuals();
+        let (accent, ink) = (visuals.selection.stroke.color, visuals.text_color());
+        let font = label_font(ui.style());
+        let centre = rect.center().y;
+        let color = accent.gamma_multiply(0.25);
+        let held = self.response.held();
+        for (side, end) in held.map(|seconds| axes.x(seconds)).into_iter().enumerate() {
+            let edge = [rect.top(), rect.bottom()][side];
+            let y = centre + 0.7 * (edge - centre);
+            let band = Rect::from_two_pos(pos2(rect.left(), y), pos2(end, centre));
+            painter.rect_filled(band, 0.0, color);
+            painter.hline(band.x_range(), y, Stroke::new(1.5, accent));
+            painter.vline(end, band.y_range(), Stroke::new(1.5, accent));
+        }
+        let middle = (rect.left() + axes.x(held[0]).min(rect.right())) / 2.0;
+        let at = pos2(middle, (centre + rect.top()) / 2.0);
+        painter.text(at, Align2::CENTER_CENTER, "Frozen", font, ink);
+    }
+
+    /// Paint a bar for each repeat of each side, or a ramp for the repeats of Reverse.
+    fn paint_repeats(&self, painter: &Painter, axes: &TimeAxes, lanes: Lanes, accent: Color32) {
+        let rect = axes.rect;
+        let centre = rect.center().y;
+        let windows = (self.is_on(echo::REVERSE)).then(|| self.response.windows());
+        for repeat in &self.repeats {
+            for side in 0..2 {
+                let y = lanes.y(side, repeat.gains[side]);
+                if (y - centre).abs() < 0.5 {
+                    continue;
+                }
+                let color = accent.gamma_multiply(brightness(repeat.band.1));
+                let x = axes.x(repeat.seconds);
+                let shape = if let Some(windows) = windows {
+                    let end = axes.x(repeat.seconds + windows[side]);
+                    // Each turn through the loop turns the sound around again.
+                    let peak = if repeat.number % 2 == 1 { end } else { x };
+                    vec![pos2(x, centre), pos2(peak, y), pos2(end, centre)]
+                } else {
+                    let half = REPEAT / 2.0;
+                    let soft = half + axes.x(2.0 * repeat.spread) - rect.left();
+                    vec![
+                        pos2(x - soft, centre),
+                        pos2(x - half, y),
+                        pos2(x + half, y),
+                        pos2(x + soft, centre),
+                    ]
+                };
+                painter.add(Shape::convex_polygon(shape, color, Stroke::NONE));
+            }
+        }
     }
 }
 

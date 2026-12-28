@@ -16,10 +16,11 @@ use sounder_ui::handle::GRIP;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{KNOB_SCALE, PanelKnobs, Parts};
+use super::panel_parts::{PanelKnobs, Parts, panel_width};
+use super::panel_window::DevicePanel;
 use super::picture::{self, Shown, Spot};
 use super::track_controls::SOLO_COLOR;
-use super::{history_picture, large_view};
+use super::{history_picture, panel_window};
 use crate::controller::Controller;
 
 mod places;
@@ -28,7 +29,7 @@ mod transfer;
 use places::{COMPRESSOR, GLUE, Places, control_hint};
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 480.0;
+const WIDTH: f32 = 480.0;
 
 /// The width in points from which the large view has all knobs in one row.
 const ONE_ROW_WIDTH: f32 = 800.0;
@@ -44,11 +45,6 @@ const SWITCH: Vec2 = vec2(50.0, 20.0);
 
 /// The size of a switch with a long name in points.
 const WIDE_SWITCH: Vec2 = vec2(92.0, 20.0);
-
-/// Tell if a device kind has this panel.
-pub fn has_panel(kind: DeviceKind) -> bool {
-    matches!(kind, DeviceKind::Compressor | DeviceKind::Glue)
-}
 
 /// Show in the status bar that the user listens to a side-chain. A click on the text ends it.
 pub fn listen_status(ui: &mut Ui, controller: &mut Controller) {
@@ -69,9 +65,12 @@ pub fn listen_status(ui: &mut Ui, controller: &mut Controller) {
     }
 }
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 480.0], 360.0).quiet();
+
 /// Show the panel of a compressor or of a glue compressor. In the large view
 /// (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
@@ -79,17 +78,10 @@ pub fn show(
     actions: &mut Vec<Action>,
 ) {
     let is_glue = device.kind == DeviceKind::Glue;
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
-    let one_row = large && width >= ONE_ROW_WIDTH;
+    let width = panel_width(ui, large, WIDTH);
     let label = "Reset compressor value";
     let mut parts = Parts::new(controller, device, large, "compressor", label);
-    if one_row {
-        parts.scale = (KNOB_SCALE * width / ONE_ROW_WIDTH).min(1.0);
-    }
+    let one_row = parts.fit_one_row(width, ONE_ROW_WIDTH);
     let panel = Panel {
         curve: if is_glue {
             GainCurve::glue(&parts.values)
@@ -115,7 +107,7 @@ pub fn show(
             panel.knob_rows(ui, knobs, one_row, actions);
         });
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }

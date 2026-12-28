@@ -16,14 +16,15 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit, step_menu};
 use super::lfo_picture::{self, Drag, LfoHandle};
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
-use super::{history_picture, large_view, picture, small_mono};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, panel_window, picture, small_mono};
 use crate::controller::Controller;
 
 mod paint;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 400.0;
+const WIDTH: f32 = 400.0;
 
 /// The height of the row of buttons in points.
 const BUTTON_HEIGHT: f32 = 20.0;
@@ -61,19 +62,18 @@ const SWITCHES: [(usize, (&str, f32), &str); 4] = [
     ),
 ];
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 460.0], 300.0).quiet();
+
 /// Show the panel of a utility. In the large view (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "Utility panel", "Reset value");
     let panel = Panel {
         parts: &parts,
@@ -87,7 +87,7 @@ pub fn show(
     if ui.is_rect_visible(rect) {
         history_picture::watch(ui, controller, device.id);
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         panel.keys(ui, actions);
     }
 }

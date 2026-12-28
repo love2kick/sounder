@@ -14,14 +14,15 @@ use super::curves::lufs_text;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit, step_menu};
 use super::lfo_picture::{self, Axes, Drag, LfoHandle};
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
 use super::theme::Palette;
-use super::{large_view, picture, small_mono};
+use super::{panel_window, picture, small_mono};
 use crate::controller::Controller;
 use crate::controller::analyzers::loudness_history::{LoudnessHistory, LoudnessPoint};
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 460.0;
+const WIDTH: f32 = 460.0;
 
 /// The height of the row of buttons in points.
 const BUTTON_HEIGHT: f32 = 20.0;
@@ -53,19 +54,18 @@ const TARGETS: [(f32, &str, &str); 3] = [
     ),
 ];
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [1000.0, 460.0], 320.0).quiet();
+
 /// Show the panel of a loudness meter. In the large view (`large`) the picture fills the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "Loudness panel", "Reset value");
     let values = controller.device_status(device.id).and_then(|s| s.loudness);
     let panel = Panel {
@@ -77,7 +77,7 @@ pub fn show(
     let shown = ui.vertical(|ui| {
         parts.with_knobs(|knobs| panel.show(ui, vec2(width, height), knobs, actions));
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }

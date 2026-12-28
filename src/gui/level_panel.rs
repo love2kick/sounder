@@ -18,9 +18,10 @@ use sounder_ui::handle::GRIP;
 
 use super::actions::{Action, MixerAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
 use super::picture::{self, Shown, Spot};
-use super::{history_picture, large_view};
+use super::{history_picture, panel_window};
 use crate::controller::Controller;
 
 mod clip_curve;
@@ -31,7 +32,7 @@ mod places;
 use places::{Line, Places, control_hint};
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 500.0;
+const WIDTH: f32 = 500.0;
 
 /// The part of the width that the transfer curve of the clipper takes.
 const CURVE_PART: f32 = 0.4;
@@ -48,14 +49,12 @@ const WIDE_SWITCH: Vec2 = vec2(100.0, 20.0);
 /// The time in seconds whose most open state the lamp of the gate shows.
 const LAMP_SECONDS: f32 = 0.04;
 
-/// Tell if a device kind has this panel.
-pub fn has_panel(kind: DeviceKind) -> bool {
-    Places::of(kind).is_some()
-}
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 420.0], 320.0).quiet();
 
 /// Show the panel of a gate, a limiter or a clipper. In the large view
 /// (`large`) the pictures fill the window. Another device shows nothing.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
@@ -65,11 +64,7 @@ pub fn show(
     let Some(places) = Places::of(device.kind) else {
         return;
     };
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let panel = Panel {
         parts: Parts::new(controller, device, large, "level panel", "Reset value"),
         places,
@@ -94,7 +89,7 @@ pub fn show(
             panel.knob_row(ui, knobs, actions);
         });
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }

@@ -6,8 +6,8 @@ use super::panels::Areas;
 use crate::controller::{Notice, NoticeKind};
 use crate::gui::actions::{Action, AutomationAction, TrackAction};
 use crate::gui::{
-    eq_panel, history_picture, large_view, midi, notes, patch_window, scope_choice, tools,
-    track_name,
+    eq_panel, history_picture, large_view, midi, notes, panel_window, patch_window, scope_choice,
+    tools, track_name,
 };
 
 impl SounderApp {
@@ -29,7 +29,7 @@ impl SounderApp {
         self.log_window(ctx);
         self.console_window(ctx);
         if let Some(id) = self.startup.large.take() {
-            large_view::open_device(ctx, id);
+            panel_window::open_device(ctx, id);
         }
         large_view::show(ctx, controller, actions);
         patch_window::show(ctx, controller, actions);

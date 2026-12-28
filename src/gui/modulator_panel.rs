@@ -15,8 +15,9 @@ use sounder_ui::handle::GRIP;
 
 use super::actions::Action;
 use super::lfo_picture::{Drag, LfoHandle};
-use super::panel_parts::{PanelKnobs, Parts};
-use super::{history_picture, large_view};
+use super::panel_parts::{PanelKnobs, Parts, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, panel_window};
 use crate::controller::Controller;
 use crate::controller::level_history::LevelHistory;
 
@@ -27,7 +28,7 @@ mod random;
 mod steps;
 
 /// The width of the panels in points.
-pub const WIDTH: f32 = 400.0;
+const WIDTH: f32 = 400.0;
 
 /// The height of the row of buttons in points.
 const BUTTON_HEIGHT: f32 = 20.0;
@@ -44,24 +45,18 @@ const HISTORY_PART: f32 = 0.35;
 /// The time between two frames of a picture that moves while the song stops.
 const FRAME: std::time::Duration = std::time::Duration::from_millis(66);
 
-/// Tell if a device kind has one of these panels.
-pub fn has_panel(kind: DeviceKind) -> bool {
-    kind.is_modulator()
-}
+/// The panel and its large window: there the LFO has more controls.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH + 270.0, [900.0, 480.0], 340.0).quiet();
 
 /// Show the panel of a modulator. In the large view (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "Modulator panel", "Reset value");
     // The engine does not run a modulator that is off: its last points are old.
     let history = (controller.level_history(device.id)).filter(|_| !device.bypass);
@@ -89,7 +84,7 @@ pub fn show(
             ui.ctx().request_repaint_after(FRAME);
         }
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         match device.kind {
             DeviceKind::Lfo => lfo::Panel::new(&parts, live).keys(ui, actions),
             DeviceKind::EnvelopeFollower => follower::Panel::new(&parts, live).keys(ui, actions),

@@ -35,9 +35,9 @@ impl Panel<'_> {
             return String::new();
         };
         let time = |name: &str, all: usize| {
-            let seconds = self.values[all] * self.values[index];
-            let text = self.infos[all].format(seconds);
-            let all = self.infos[all].name;
+            let seconds = self.parts.values[all] * self.parts.values[index];
+            let text = self.parts.infos[all].format(seconds);
+            let all = self.parts.infos[all].name;
             format!("{name}: a part of \"{all} all\". The band has {text} now")
         };
         let text = match index {

@@ -38,7 +38,7 @@ impl Panel<'_> {
         let span = (1.05 * last)
             .min(16.0 * left.min(right))
             .max(4.0 * left.max(right));
-        time_grid::held_span(ui, self.part_id("span"), span)
+        time_grid::held_span(ui, self.parts.part_id("span"), span)
     }
 
     /// Show the repeats over the time, with the handles "T" (time and mix),
@@ -88,7 +88,7 @@ impl Panel<'_> {
         tags: &mut Vec<(Rect, String)>,
         actions: &mut Vec<Action>,
     ) {
-        let mix = self.values[echo::MIX];
+        let mix = self.parts.values[echo::MIX];
         let time = self.response.times()[0];
         let at = pos2(axes.x(time), lanes.y(0, mix));
         let spot = Spot {
@@ -108,13 +108,13 @@ impl Panel<'_> {
                 let beats = f64::from(seconds) * self.bpm / 60.0;
                 Note::all()[Note::nearest(beats)].changes()
             } else {
-                vec![(echo::TIME, self.infos[echo::TIME].clamp(seconds))]
+                vec![(echo::TIME, self.parts.infos[echo::TIME].clamp(seconds))]
             };
             let mix = -place.y * MIX_PER_DRAG;
-            changes.push((echo::MIX, self.infos[echo::MIX].clamp(mix)));
-            actions.push(DeviceAction::Params(self.id, changes).into());
+            changes.push((echo::MIX, self.parts.infos[echo::MIX].clamp(mix)));
+            actions.push(DeviceAction::Params(self.parts.id, changes).into());
         }
-        let mix = self.text(echo::MIX);
+        let mix = self.parts.text(echo::MIX);
         let ms = format!("{:.0} ms", time * 1_000.0);
         let (name, long, reset) = match self.note() {
             Some(note) => {
@@ -122,7 +122,11 @@ impl Panel<'_> {
                 let long = format!("{name} ({ms} at {:.0} BPM)", self.bpm);
                 (format!("{name} · {ms}"), long, "1/8 dotted")
             }
-            None => (self.text(echo::TIME), self.text(echo::TIME), "250 ms"),
+            None => (
+                self.parts.text(echo::TIME),
+                self.parts.text(echo::TIME),
+                "250 ms",
+            ),
         };
         if shown.hot {
             tags.push((shown.grip, format!("{name} · mix {mix}")));
@@ -168,9 +172,9 @@ impl Panel<'_> {
                 let near = RATIOS.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
                 near.copied().unwrap_or(ratio)
             };
-            actions.push(self.set(echo::RIGHT_TIME, ratio));
+            actions.push(self.parts.set(echo::RIGHT_TIME, ratio));
         }
-        let value = self.text(echo::RIGHT_TIME);
+        let value = self.parts.text(echo::RIGHT_TIME);
         let ms = right * 1_000.0;
         if shown.hot {
             tags.push((shown.grip, format!("Right {value} · {ms:.0} ms")));
@@ -220,9 +224,9 @@ impl Panel<'_> {
         if let Some(place) = shown.place {
             let wanted = lanes.gain(side, place.y);
             let value = self.search(echo::FEEDBACK, |response| level(response) < wanted);
-            actions.push(self.set(echo::FEEDBACK, value));
+            actions.push(self.parts.set(echo::FEEDBACK, value));
         }
-        let value = percent(self.values[echo::FEEDBACK]);
+        let value = percent(self.parts.values[echo::FEEDBACK]);
         if shown.hot {
             tags.push((shown.grip, format!("Feedback {value}")));
         }
@@ -246,8 +250,8 @@ impl Panel<'_> {
     /// Give the value of the parameter `index` at which `under` changes from
     /// `true` to `false`.
     fn search(&self, index: usize, under: impl Fn(&echo::Response) -> bool) -> f32 {
-        let info = &self.infos[index];
-        let mut values = self.values.clone();
+        let info = &self.parts.infos[index];
+        let mut values = self.parts.values.clone();
         let (mut low, mut high) = (0.0, 1.0);
         for _ in 0..14 {
             let middle = (low + high) / 2.0;

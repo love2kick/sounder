@@ -1,13 +1,13 @@
 //! The map of the chain: one small box for each device.
 
 use eframe::egui::{Frame, Id, Rect, RichText, Sense, Stroke, Ui, vec2};
-use sounder_engine::ChannelTarget;
-use sounder_model::DeviceModel;
+use sounder_model::{ChainRef, DeviceModel};
 
+use super::chain::Chain;
 use super::{DeviceDrag, DevicePanelUi, Selected};
-use crate::controller::Controller;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
+use crate::gui::{agents, dnd};
 
 /// The width of the meter in a box of the chain strip, in points.
 const STRIP_METER_WIDTH: f32 = 18.0;
@@ -20,36 +20,40 @@ const STRIP_NAME_CHARS: usize = 18;
 /// chain to it. A drag moves the device, and a box takes dropped devices.
 pub(super) fn chain_strip(
     ui: &mut Ui,
-    controller: &Controller,
+    chain: &Chain<'_>,
     panel: &mut DevicePanelUi,
-    target: ChannelTarget,
-    devices: &[DeviceModel],
     actions: &mut Vec<Action>,
 ) {
-    let chain = sounder_model::ChainRef::Channel(target);
+    let controller = chain.controller;
+    let place = ChainRef::Channel(chain.target);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        for (position, device) in devices.iter().enumerate() {
+        for (position, device) in chain.devices.iter().enumerate() {
             let selected = panel.selected == Some(Selected::Device(device.id));
             let peak = controller.device_status(device.id).map_or(0.0, |s| s.peak);
             let name = controller.device_label(device.id);
             let rect = strip_box(ui, device, &name, selected, peak);
+            let id = Id::unique(("strip box", device.id.0));
             let response = ui
-                .interact(rect, Id::unique(("strip box", device.id.0)), Sense::click_and_drag())
-                .hint_with(|| format!(
-                    "{name}: click to show it in the chain, drag to move it. Ctrl at the drop makes a copy."
-                ));
+                .interact(rect, id, Sense::click_and_drag())
+                .hint_with(|| {
+                    format!(
+                        "{name}: click to show it in the chain, drag to move it. \
+                         Ctrl at the drop makes a copy."
+                    )
+                });
             if response.drag_started() {
                 if controller.agent_changed_device(device.id) {
-            crate::gui::agents::paint_mark(ui.painter(), response.rect.expand2(eframe::egui::vec2(10.0, 4.0)));
-        }
-        response.dnd_set_drag_payload(DeviceDrag(device.id));
+                    let mark = response.rect.expand2(vec2(10.0, 4.0));
+                    agents::paint_mark(ui.painter(), mark);
+                }
+                response.dnd_set_drag_payload(DeviceDrag(device.id));
             }
             if response.clicked() {
                 panel.selected = Some(Selected::Device(device.id));
                 panel.scroll = true;
             }
-            crate::gui::dnd::device_target(ui, &response, controller, chain, Some(position), actions);
+            dnd::device_target(ui, &response, controller, place, Some(position), actions);
         }
     });
 }

@@ -16,15 +16,16 @@ use sounder_model::DeviceModel;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
-use super::{large_view, picture};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{panel_window, picture};
 use crate::controller::Controller;
 
 mod levels;
 mod shape;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 500.0;
+const WIDTH: f32 = 500.0;
 
 /// The part of the width that the picture of the curve takes.
 const SHAPE_PART: f32 = 0.45;
@@ -49,20 +50,19 @@ const LEVELS: &[(usize, &str)] = &[(DRIVE, "Drive"), (OUTPUT, "Output"), (MIX, "
 /// The knobs of the tone.
 const TONES: &[(usize, &str)] = &[(TONE_BEFORE, "Tone before"), (TONE_AFTER, "Tone after")];
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [900.0, 480.0], 320.0).quiet();
+
 /// Show the panel of a saturator. In the large view (`large`) the pictures
 /// fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "saturator panel", "Reset value");
     let status = controller.device_status(device.id);
     let panel = Panel {
@@ -91,7 +91,7 @@ pub fn show(
             });
         });
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }

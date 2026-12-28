@@ -55,8 +55,8 @@ const NAMES: [[&str; 2]; BANDS] = [
 impl Panel<'_> {
     /// Show the bands with their lines, handles and live levels.
     pub(super) fn bands_picture(&self, ui: &mut Ui, size: Vec2, actions: &mut Vec<Action>) {
-        let rate = self.controller.sample_rate().unwrap_or(48_000) as f32;
-        let spectrum = self.controller.spectrum(self.id);
+        let rate = self.parts.controller.sample_rate().unwrap_or(48_000) as f32;
+        let spectrum = self.parts.controller.spectrum(self.parts.id);
         let level = spectrum.map(|s| move |hz: f32, width: f32| s.level_at(hz, width, rate));
         let plot = FrequencyPlot {
             sense: Sense::click(),
@@ -73,7 +73,7 @@ impl Panel<'_> {
             egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text)
         });
         if ui.is_rect_visible(axes.rect) {
-            history_picture::ask(ui.ctx(), self.id);
+            history_picture::ask(ui.ctx(), self.parts.id);
             self.paint_bands(ui, &axes);
         }
         self.pointer(ui, &response, &axes, actions);
@@ -100,8 +100,8 @@ impl Panel<'_> {
     fn band_range(&self, band: usize) -> (f32, f32) {
         let ends = [
             MIN_HZ,
-            self.values[LOW_SPLIT],
-            self.values[HIGH_SPLIT],
+            self.parts.values[LOW_SPLIT],
+            self.parts.values[HIGH_SPLIT],
             MAX_HZ,
         ];
         (ends[band], ends[band + 1])
@@ -139,7 +139,10 @@ impl Panel<'_> {
             let band = band_at(at);
             self.select(ui.ctx(), band);
             let gain = BAND[band].gain;
-            actions.push(self.set(gain, self.values[gain] + points * GAIN_PER_POINT));
+            actions.push(
+                self.parts
+                    .set(gain, self.parts.values[gain] + points * GAIN_PER_POINT),
+            );
         }
         let selected = self.selected(ui.ctx());
         response.context_menu(|ui| self.menu(ui, selected, actions));
@@ -154,7 +157,7 @@ impl Panel<'_> {
         index: usize,
         actions: &mut Vec<Action>,
     ) {
-        let (info, hz) = (&self.infos[index], self.values[index]);
+        let (info, hz) = (&self.parts.infos[index], self.parts.values[index]);
         let line = picture::split_line(
             ui,
             axes,
@@ -166,7 +169,7 @@ impl Panel<'_> {
         if line.response.double_clicked() {
             actions.extend(self.reset("Reset split", &[index]));
         }
-        actions.extend(line.hz.map(|hz| self.set(index, hz)));
+        actions.extend(line.hz.map(|hz| self.parts.set(index, hz)));
         let text = format!("{} {}", info.name, info.format(hz));
         if line.hot {
             picture::tag(ui, axes.rect, line.grip, text.clone());
@@ -192,7 +195,7 @@ impl Panel<'_> {
         let place = &BAND[band];
         let (text, index, ratio, db, shift) = match side {
             Side::Down => {
-                let db = self.values[place.threshold];
+                let db = self.parts.values[place.threshold];
                 ("T", place.threshold, place.ratio, db, -0.5)
             }
             Side::Up => {
@@ -209,12 +212,12 @@ impl Panel<'_> {
             text,
             at,
             index,
-            is_off: self.values[ratio] <= 1.0,
+            is_off: self.parts.values[ratio] <= 1.0,
             cursor: CursorIcon::ResizeVertical,
         };
         let id = self.part_id(text, band);
         let shown = picture::handle(ui, axes.rect, id, &spot, at, || {
-            self.infos[index].to_normalized(db)
+            self.parts.infos[index].to_normalized(db)
         });
         let response = &shown.response;
         if response.clicked() || response.secondary_clicked() || response.drag_started() {
@@ -224,24 +227,24 @@ impl Panel<'_> {
         if response.double_clicked() {
             actions.extend(self.reset("Reset threshold", &[index]));
         } else if points != 0.0 {
-            let turned = self.values[ratio] * (points * RATIO_PER_POINT).exp();
-            actions.push(self.set(ratio, turned));
+            let turned = self.parts.values[ratio] * (points * RATIO_PER_POINT).exp();
+            actions.push(self.parts.set(ratio, turned));
         } else if let Some(place) = shown.place {
             let db = axes.db(place.y);
             let db = match side {
                 Side::Down => db,
                 // The engine never uses a higher one.
-                Side::Up => db.min(self.values[BAND[band].threshold]),
+                Side::Up => db.min(self.parts.values[BAND[band].threshold]),
             };
-            actions.push(self.set(index, db));
+            actions.push(self.parts.set(index, db));
         }
         response.context_menu(|ui| self.menu(ui, band, actions));
-        let info = &self.infos[index];
+        let info = &self.parts.infos[index];
         let value = format!(
             "{} {} · ratio {}",
             info.name,
             info.format(db),
-            self.text(ratio)
+            self.parts.text(ratio)
         );
         if shown.hot {
             picture::tag(ui, axes.rect, shown.grip, value.clone());
@@ -263,7 +266,8 @@ impl Panel<'_> {
     /// Paint the names, the areas, the thresholds and the live levels of the bands.
     fn paint_bands(&self, ui: &Ui, axes: &FrequencyAxes) {
         let selected = self.selected(ui.ctx());
-        let now = (self.controller.level_history(self.id)).map(|h| h.recent(NOW_SECONDS).bands);
+        let now = (self.parts.controller.level_history(self.parts.id))
+            .map(|h| h.recent(NOW_SECONDS).bands);
         let solo = (0..BANDS).find(|band| self.is_solo(*band));
         for band in 0..BANDS {
             let area = self.band_area(axes, band);
@@ -302,7 +306,7 @@ impl Panel<'_> {
     ) {
         let palette = Palette::of_ui(ui);
         let (place, lift) = (&BAND[band], &self.lifts[band]);
-        let threshold = self.values[place.threshold];
+        let threshold = self.parts.values[place.threshold];
         let dim = dim_color(ui.visuals());
         let zone = |from: f32, to: f32, color: egui::Color32| {
             if from > to {
@@ -310,7 +314,7 @@ impl Panel<'_> {
                 painter.rect_filled(area, 0.0, color.gamma_multiply(0.13));
             }
         };
-        let is_down = self.values[place.ratio] > 1.0;
+        let is_down = self.parts.values[place.ratio] > 1.0;
         if is_down {
             zone(RANGE.0, threshold, palette.warning);
         }

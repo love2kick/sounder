@@ -16,7 +16,7 @@ use super::actions::{
 };
 use super::devices::{plugin_status, preset_bar};
 use super::mod_kit::KitView;
-use super::params::{self, ParamTarget};
+use super::params::{self, DevicePage, ParamTarget, ParamView};
 use super::sound_chooser::SoundGoal;
 use super::{layouts, synth_header};
 use crate::controller::mods::ModOwner;
@@ -179,24 +179,22 @@ pub fn show(
             .as_ref()
             .map(sounder_model::PluginRef::favorite_indices)
             .unwrap_or_default();
-        params::show_main(
-            ui,
+        let target = ParamTarget {
+            learn: |index| Some(LearnTarget::Instrument(id, index)),
+            action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
+            favorites_of: instrument.plugin.as_ref().map(|_| owner),
+            favorites,
+            mapping: None,
+        };
+        let view = ParamView {
             controller,
-            ("instrument", id.0),
-            instrument_model_params(instrument),
-            &instrument.params,
-            layouts::main_instrument_params(instrument.kind),
-            &ParamTarget {
-                learn: |index| Some(LearnTarget::Instrument(id, index)),
-                action: |index, value| {
-                    Action::Instrument(InstrumentAction::Param(id, index, value))
-                },
-                favorites_of: instrument.plugin.as_ref().map(|_| owner),
-                favorites,
-                mapping: None,
-            },
-            actions,
-        );
+            id_salt: ("instrument", id.0),
+            infos: instrument_model_params(instrument),
+            values: &instrument.params,
+            target: &target,
+        };
+        let names = layouts::main_instrument_params(instrument.kind);
+        params::show_main(ui, &view, names, actions);
         return;
     }
     // The skin of a synth colors its header and its panel.
@@ -376,26 +374,26 @@ fn body(
         return;
     }
     let knobs = |ui: &mut Ui, actions: &mut Vec<Action>| {
-        params::show_device(
-            ui,
+        let target = ParamTarget {
+            learn: |index| Some(LearnTarget::Instrument(id, index)),
+            action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
+            favorites_of: instrument.plugin.as_ref().map(|_| owner),
+            favorites,
+            mapping: None,
+        };
+        let view = ParamView {
             controller,
-            ("instrument", id.0),
-            instrument_model_params(instrument),
-            &instrument.params,
-            layouts::instrument_layout(instrument.kind),
-            &ParamTarget {
-                learn: |index| Some(LearnTarget::Instrument(id, index)),
-                action: |index, value| {
-                    Action::Instrument(InstrumentAction::Param(id, index, value))
-                },
-                favorites_of: instrument.plugin.as_ref().map(|_| owner),
-                favorites,
-                mapping: None,
-            },
-            kit.as_ref(),
+            id_salt: ("instrument", id.0),
+            infos: instrument_model_params(instrument),
+            values: &instrument.params,
+            target: &target,
+        };
+        let page = DevicePage {
+            layout: layouts::instrument_layout(instrument.kind),
+            kit: kit.as_ref(),
             skin,
-            actions,
-        );
+        };
+        params::show_device(ui, &view, &page, actions);
         if let Some(kit) = &kit {
             super::mod_kit::section(ui, kit, actions);
         }

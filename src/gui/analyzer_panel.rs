@@ -20,8 +20,9 @@ use super::info::Hint;
 use super::lfo_panel::{button_row, step_menu};
 use super::lfo_picture::{self, Drag, LfoHandle};
 use super::modulator_panel::named;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
-use super::{history_picture, label_mono, large_view, picture, scope_choice, small_mono};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, label_mono, panel_window, picture, scope_choice, small_mono};
 use crate::controller::Controller;
 
 mod curves;
@@ -29,7 +30,7 @@ mod pointer;
 mod spectrogram;
 
 /// The width of the panel in points.
-pub const WIDTH: f32 = 420.0;
+const WIDTH: f32 = 420.0;
 
 /// The height of the row of buttons in points.
 const BUTTON_HEIGHT: f32 = 20.0;
@@ -50,19 +51,18 @@ const WAIT: Duration = Duration::from_millis(100);
 /// The characters of the text of the strongest frequency.
 const PEAK_CHARS: usize = 30;
 
+/// The panel and its large window.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [1100.0, 640.0], 320.0).quiet();
+
 /// Show the panel of a spectrum analyzer. In the large view (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "Spectrum panel", "Reset value");
     let panel = Panel {
         parts: &parts,
@@ -72,7 +72,7 @@ pub fn show(
     let shown = ui.vertical(|ui| {
         parts.with_knobs(|knobs| panel.show(ui, vec2(width, height), knobs, actions));
     });
-    if large_view::takes_keys(ui, shown.response.rect) {
+    if panel_window::takes_keys(ui, shown.response.rect) {
         panel.keys(ui, actions);
     }
 }

@@ -1,12 +1,14 @@
 //! The knob of a continuous parameter, its text field and the wheel.
 
+use std::time::Duration;
+
 use eframe::egui::{self, Id, Key, Response, TextEdit, Ui};
 use sounder_dsp::{ParamInfo, Unit};
 use sounder_ui::knob::{self, KNOB_CELL, KnobText};
 use sounder_ui::wheel;
 
-use super::Look;
 use super::cell::cell;
+use super::control::Control;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 use crate::gui::mod_card;
@@ -16,63 +18,94 @@ use crate::gui::mod_card;
 const TYPE_DELAY: f64 = 0.3;
 
 /// Show the knob of a continuous parameter, or its text field while the user types.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one knob needs the parameter, its texts, its value and its action"
-)]
 pub(super) fn continuous(
     ui: &mut Ui,
-    id: Id,
-    info: &ParamInfo,
-    (name, mark): (&str, &str),
-    look: Look,
-    value: f32,
-    routes: &[mod_card::CardRoute],
+    control: &Control<'_>,
     action: &impl Fn(f32) -> Action,
     actions: &mut Vec<Action>,
 ) -> Response {
-    if let Some(mut text) = ui.data(|d| d.get_temp::<String>(id.with("text"))) {
-        let size = KNOB_CELL * look.scale;
-        return cell(ui, size, name, |ui| {
-            let response = ui.add(
-                TextEdit::singleline(&mut text)
-                    .id(id.with("edit"))
-                    .desired_width(size.x - 4.0),
-            );
-            if !response.has_focus() && !response.lost_focus() {
-                response.request_focus();
-            }
-            if response.lost_focus() {
-                ui.data_mut(|d| d.remove::<String>(id.with("text")));
-                if ui.input(|i| i.key_pressed(Key::Enter))
-                    && let Some(typed) = info.parse(&text)
-                {
-                    actions.push(action(typed));
-                }
-            } else {
-                ui.data_mut(|d| d.insert_temp(id.with("text"), text));
-            }
-            response
-        });
+    let Control {
+        info, value, look, ..
+    } = control;
+    if let Some(text) = ui.data(|d| d.get_temp::<String>(control.id.with("text"))) {
+        return text_field(ui, control, text, action, actions);
     }
-
-    let position = info.to_normalized(value);
+    let position = info.to_normalized(*value);
     let response = knob::knob_scaled(
         ui,
         look.scale,
         position,
         &KnobText {
-            name,
-            value: &info.format(value),
-            mark,
+            name: &control.name,
+            value: &info.format(*value),
+            mark: &control.mark,
         },
         info.min < 0.0 && (info.min + info.max).abs() < f32::EPSILON,
         &look.style,
     );
+    pointer(ui, control, &response, action, actions);
+    open_text_field(ui, control);
+    response.hint_with(|| {
+        format!(
+            "{}: {}\n{}Drag up or down{}, Shift for fine steps. Click to type a value. \
+         Double-click: default value. Right-click: more.",
+            info.name,
+            info.format(*value),
+            mod_card::tooltip(&control.routes, position, &|at| info
+                .format(info.from_normalized(at))),
+            wheel_hint(ui.ctx())
+        )
+    })
+}
+
+/// Show the field in which the user types a value. Enter sets the value.
+fn text_field(
+    ui: &mut Ui,
+    control: &Control<'_>,
+    mut text: String,
+    action: &impl Fn(f32) -> Action,
+    actions: &mut Vec<Action>,
+) -> Response {
+    let id = control.id;
+    let size = KNOB_CELL * control.look.scale;
+    cell(ui, size, &control.name, |ui| {
+        let response = ui.add(
+            TextEdit::singleline(&mut text)
+                .id(id.with("edit"))
+                .desired_width(size.x - 4.0),
+        );
+        if !response.has_focus() && !response.lost_focus() {
+            response.request_focus();
+        }
+        if response.lost_focus() {
+            ui.data_mut(|d| d.remove::<String>(id.with("text")));
+            if ui.input(|i| i.key_pressed(Key::Enter))
+                && let Some(typed) = control.info.parse(&text)
+            {
+                actions.push(action(typed));
+            }
+        } else {
+            ui.data_mut(|d| d.insert_temp(id.with("text"), text));
+        }
+        response
+    })
+}
+
+/// Do the wheel, the double click, the drag and the click on a knob.
+fn pointer(
+    ui: &Ui,
+    control: &Control<'_>,
+    response: &Response,
+    action: &impl Fn(f32) -> Action,
+    actions: &mut Vec<Action>,
+) {
+    let Control {
+        id, info, value, ..
+    } = *control;
     let pending = id.with("pending click");
-    let depth = mod_card::takes_drag(ui, id, routes);
+    let depth = mod_card::takes_drag(ui, id, &control.routes);
     // The depth of a modulation takes the mouse: the value stays.
-    let turned = (!depth).then(|| turned(ui, &response, id, info, value));
+    let turned = (!depth).then(|| turned(ui, response, id, info, value));
     let turned = turned.flatten();
     if depth || turned.is_some() {
         ui.data_mut(|d| d.remove::<f64>(pending));
@@ -82,39 +115,35 @@ pub(super) fn continuous(
         actions.push(action(info.default));
     } else if response.dragged() {
         let fine = ui.input(|i| i.modifiers.shift);
-        let delta = knob::drag_delta(&response, fine);
+        let delta = knob::drag_delta(response, fine);
         if delta != 0.0 {
+            let position = info.to_normalized(value);
             actions.push(action(info.from_normalized(position + delta)));
         }
     } else if response.clicked() {
         let now = ui.input(|i| i.time);
         ui.data_mut(|d| d.insert_temp(pending, now));
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_secs_f64(TYPE_DELAY));
+            .request_repaint_after(Duration::from_secs_f64(TYPE_DELAY));
     }
-    // A single click without a second click opens the text field.
-    if let Some(time) = ui.data(|d| d.get_temp::<f64>(pending)) {
-        if ui.input(|i| i.time) - time >= TYPE_DELAY {
-            ui.data_mut(|d| {
-                d.remove::<f64>(pending);
-                d.insert_temp(id.with("text"), info.format(value));
-            });
-        } else {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_secs_f64(TYPE_DELAY));
-        }
+}
+
+/// Open the text field after a single click without a second click.
+fn open_text_field(ui: &Ui, control: &Control<'_>) {
+    let pending = control.id.with("pending click");
+    let Some(time) = ui.data(|d| d.get_temp::<f64>(pending)) else {
+        return;
+    };
+    if ui.input(|i| i.time) - time >= TYPE_DELAY {
+        let text = control.info.format(control.value);
+        ui.data_mut(|d| {
+            d.remove::<f64>(pending);
+            d.insert_temp(control.id.with("text"), text);
+        });
+    } else {
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f64(TYPE_DELAY));
     }
-    response.hint_with(|| {
-        format!(
-            "{}: {}\n{}Drag up or down{}, Shift for fine steps. Click to type a value. \
-         Double-click: default value. Right-click: more.",
-            info.name,
-            info.format(value),
-            mod_card::tooltip(routes, position, &|at| info
-                .format(info.from_normalized(at))),
-            wheel_hint(ui.ctx())
-        )
-    })
 }
 
 /// Give the words about the wheel for the hint of a knob, or an empty text while the

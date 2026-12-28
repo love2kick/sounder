@@ -15,8 +15,9 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::button_row;
 use super::panel_parts::{PanelKnobs, Parts};
+use super::panel_window::DevicePanel;
 use super::picture::Keys;
-use super::{history_picture, large_view, picture, small_mono};
+use super::{history_picture, panel_window, picture, small_mono};
 use crate::controller::Controller;
 use crate::controller::note_history::NoteHistory;
 
@@ -40,11 +41,6 @@ const GAP: f32 = 6.0;
 /// The height of the row of buttons in points.
 const BUTTON_HEIGHT: f32 = 20.0;
 
-/// Tell if a device kind has one of these panels.
-pub fn has_panel(kind: DeviceKind) -> bool {
-    main_width(kind).is_some()
-}
-
 /// Give the width of the picture of the values of a kind in points, or `None` without a panel.
 fn main_width(kind: DeviceKind) -> Option<f32> {
     Some(match kind {
@@ -57,7 +53,7 @@ fn main_width(kind: DeviceKind) -> Option<f32> {
 }
 
 /// Give the width of the panel of a kind in points.
-pub fn width(kind: DeviceKind) -> f32 {
+fn width(kind: DeviceKind) -> f32 {
     main_width(kind).unwrap_or(0.0) + GAP + NOTES_WIDTH
 }
 
@@ -85,8 +81,13 @@ trait Kind {
     fn keys(&self, ui: &Ui, keys: &Keys, actions: &mut Vec<Action>);
 }
 
+/// Give the panel of a kind of MIDI effect.
+pub fn panel(kind: DeviceKind) -> DevicePanel {
+    DevicePanel::new(show, width(kind), [1000.0, 440.0], 300.0).quiet()
+}
+
 /// Show the panel of a MIDI effect. In the large view (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
@@ -153,7 +154,7 @@ pub fn show(
             history_picture::keep_moving(ui.ctx());
         }
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         panel.keys(ui, &picture::keys(ui), actions);
     }
 }

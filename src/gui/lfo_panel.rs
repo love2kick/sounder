@@ -14,8 +14,9 @@ use sounder_model::DeviceModel;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts};
-use super::{history_picture, large_view};
+use super::panel_parts::{PanelKnobs, Parts, panel_width};
+use super::panel_window::DevicePanel;
+use super::{history_picture, panel_window};
 use crate::controller::Controller;
 
 mod auto_pan;
@@ -23,7 +24,7 @@ mod chorus;
 mod phaser;
 
 /// The width of the panels in points.
-pub const WIDTH: f32 = 680.0;
+const WIDTH: f32 = 680.0;
 
 /// The least width of the part with the movement in points.
 const MOVE_WIDTH: f32 = 270.0;
@@ -37,27 +38,18 @@ const GAP: f32 = 8.0;
 /// The height of the buttons in points.
 pub(super) const BUTTON_HEIGHT: f32 = 20.0;
 
-/// Tell if a device kind has one of these panels.
-pub fn has_panel(kind: DeviceKind) -> bool {
-    matches!(
-        kind,
-        DeviceKind::Chorus | DeviceKind::Phaser | DeviceKind::AutoPan
-    )
-}
+/// The panel and its large window. Only the picture of the phaser has a spectrum.
+pub const PANEL: DevicePanel = DevicePanel::new(show, WIDTH, [1000.0, 440.0], 300.0);
 
 /// Show the panel of a device. In the large view (`large`) the pictures fill the window.
-pub fn show(
+fn show(
     ui: &mut Ui,
     controller: &Controller,
     device: &DeviceModel,
     large: bool,
     actions: &mut Vec<Action>,
 ) {
-    let width = if large {
-        ui.available_width().max(WIDTH)
-    } else {
-        WIDTH
-    };
+    let width = panel_width(ui, large, WIDTH);
     let parts = Parts::new(controller, device, large, "LFO panel", "Reset value");
     let now = (controller.level_history(device.id)).and_then(|history| history.now());
     let now = now.map(|point| point.movement);
@@ -79,7 +71,7 @@ pub fn show(
     if ui.is_rect_visible(rect) {
         history_picture::watch(ui, controller, device.id);
     }
-    if large_view::takes_keys(ui, rect) {
+    if panel_window::takes_keys(ui, rect) {
         match device.kind {
             DeviceKind::Chorus => chorus::Panel::new(&parts, now).keys(ui, actions),
             DeviceKind::Phaser => phaser::Panel::new(&parts, now).keys(ui, actions),
