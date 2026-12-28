@@ -145,6 +145,8 @@ impl Engine {
             // A device that started new does not know it.
             self.graph.set_traced(&self.traced, self.sample_rate as f32);
         }
+        // The plugins that this graph did not take end here: the UI thread must not stop them.
+        old.stop_processing();
         self.return_graph(old);
         self.transport.set_changes(self.graph.tempo_changes());
         match self.graph.scene_map() {

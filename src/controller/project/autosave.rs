@@ -152,14 +152,17 @@ impl Controller {
         }
     }
 
-    /// Follow a new project file: ask about another Sounder that has the project open, and
-    /// take the lock of the new autosave.
+    /// Follow a new project file: give back the lock of the old autosave, ask about another
+    /// Sounder that has the project open, and take the lock of the new autosave.
     pub(super) fn follow_project_file(&mut self) {
         // Another running Sounder with this project: ask before both write one autosave (D83).
         self.file.autosave.share = false;
         let Some(path) = self.file.path.clone() else {
             // A project without a file waits for the next check: the tests do not lock the
-            // autosave of the data folder of the user.
+            // autosave of the data folder of the user. The old project is free at once.
+            if !self.file.autosave.locks(&autosave_path(None)) {
+                self.file.autosave.lock = None;
+            }
             return;
         };
         if let Some(pid) = lock_owner(&autosave_path(Some(&path)), process_runs) {

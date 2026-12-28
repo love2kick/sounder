@@ -25,6 +25,22 @@ type WarpNeed = (
     ClipTempo,
 );
 
+/// A render in progress or in the queue. A clip with the same audio, tempo and settings waits
+/// for it.
+#[derive(Clone, Copy)]
+struct PendingRender {
+    key: RenderKey,
+    /// The address of the original audio. The queue or the worker holds the audio.
+    source: usize,
+}
+
+impl PendingRender {
+    /// Tell if both make the same audio, also for different clips.
+    fn same_audio(&self, other: &Self) -> bool {
+        self.source == other.source && self.key.1 == other.key.1 && self.key.2 == other.key.2
+    }
+}
+
 /// The renders that wait or run, the renders that failed, and what each of them is for.
 ///
 /// Clips with the same audio, settings and tempo share one render: a big project has the same
@@ -32,15 +48,12 @@ type WarpNeed = (
 pub(in crate::controller) struct WarpRenders {
     queue: WarpQueue,
     done: Receiver<WarpDone>,
-    /// The renders in progress or in the queue: clip, tempo and render key.
-    pending: Vec<RenderKey>,
+    /// The renders in progress or in the queue.
+    pending: Vec<PendingRender>,
     /// The clips and slots of the last jobs that play now.
     playing: Vec<WarpTarget>,
     /// The renders that failed. A clip does not ask again for the same render.
     failed: Vec<RenderKey>,
-    /// The audio, the tempo key and the render key of the renders in
-    /// progress or in the queue: a clip with the same render waits for it.
-    sources: Vec<(usize, u64, u64)>,
     /// The number of finished renders.
     finished: usize,
 }
@@ -61,7 +74,6 @@ impl WarpRenders {
             pending: Vec::new(),
             playing: Vec::new(),
             failed: Vec::new(),
-            sources: Vec::new(),
             finished: 0,
         }
     }
@@ -83,25 +95,29 @@ impl WarpRenders {
             .map(|job| job.1)
             .collect();
         let stale = self.queue.cancel(|target| needed.contains(&target));
-        self.pending.retain(|key| !stale.contains(key));
-        let mut started = Vec::new();
+        self.pending.retain(|render| !stale.contains(&render.key));
+        let mut started: Vec<PendingRender> = Vec::new();
         for (priority, target, original, audio, tempo) in jobs {
             let key = (target, tempo.key(), audio.render_key_for(&tempo));
             if self.failed.contains(&key) {
                 continue;
             }
-            if self.pending.contains(&key) {
+            if self.pending.iter().any(|render| render.key == key) {
                 // A clip that starts to play moves its waiting render to the front.
                 self.queue.set_priority(priority, target);
                 continue;
             }
-            let render = (Arc::as_ptr(&original) as usize, key.1, key.2);
-            if started.contains(&render) || self.runs_for_another(target, render) {
+            let render = PendingRender {
+                key,
+                source: Arc::as_ptr(&original) as usize,
+            };
+            if started.iter().any(|other| other.same_audio(&render))
+                || self.runs_for_another(&render)
+            {
                 continue;
             }
             started.push(render);
-            self.sources.push(render);
-            self.pending.push(key);
+            self.pending.push(render);
             let job = WarpJob {
                 key,
                 original,
@@ -110,35 +126,27 @@ impl WarpRenders {
             };
             if let Some(old) = self.queue.push(priority, job) {
                 // The newer job replaced a job that did not start.
-                self.pending.retain(|k| *k != old);
+                self.pending.retain(|render| render.key != old);
             }
         }
     }
 
-    /// Tell if the same `render` waits or runs for another clip than `target`.
-    fn runs_for_another(&self, target: WarpTarget, render: (usize, u64, u64)) -> bool {
-        let other = |k: &RenderKey| k.0 != target && k.1 == render.1 && k.2 == render.2;
-        self.pending.iter().any(other) && self.sources.contains(&render)
+    /// Tell if the audio of `render` waits or runs for another clip.
+    fn runs_for_another(&self, render: &PendingRender) -> bool {
+        (self.pending.iter()).any(|other| other.key.0 != render.key.0 && other.same_audio(render))
     }
 
     /// Take the next finished render, or `None`.
     fn next(&mut self) -> Option<WarpDone> {
         let done = self.done.try_recv().ok()?;
         self.finished += 1;
-        self.pending.retain(|pending| *pending != done.key);
+        self.pending.retain(|render| render.key != done.key);
         Some(done)
-    }
-
-    /// Forget that the audio `original` renders with the settings `render_key`.
-    fn release(&mut self, original: &Arc<AudioBuffer>, render_key: u64) {
-        let source = Arc::as_ptr(original) as usize;
-        self.sources
-            .retain(|render| render.0 != source || render.2 != render_key);
     }
 
     /// Tell if the last render of `target` failed and no new render waits or runs for it.
     fn has_failed(&self, target: WarpTarget) -> bool {
-        let pending = self.pending.iter().any(|k| k.0 == target);
+        let pending = self.pending.iter().any(|render| render.key.0 == target);
         !pending && self.failed.iter().any(|k| k.0 == target)
     }
 
@@ -308,7 +316,7 @@ impl Controller {
     /// The number of the warp renders that wait or run for clips that play now.
     pub fn warp_renders_playing(&self) -> usize {
         let renders = &self.timeline.warp;
-        let plays = |key: &&RenderKey| renders.playing.contains(&key.0);
+        let plays = |render: &&PendingRender| renders.playing.contains(&render.key.0);
         renders.pending.iter().filter(plays).count()
     }
 
@@ -322,7 +330,6 @@ impl Controller {
                 stretched,
             } = done;
             let Some(stretched) = stretched else {
-                self.timeline.warp.release(&original, key.2);
                 // The clip plays the real-time stretch. One notice for each render.
                 self.timeline.warp.failed.push(key);
                 self.notice(
@@ -337,17 +344,14 @@ impl Controller {
                 WarpTarget::Sample(track, index) => {
                     self.take_sample_render(track, index, &original, &stretched)
                 }
-                target => {
-                    self.timeline.warp.release(&original, stretched.key);
-                    self.use_render(
-                        target,
-                        &FinishedRender {
-                            original: ClipSource::Memory(original),
-                            stretched,
-                            timeline: self.tempo_timeline(48_000.0),
-                        },
-                    )
-                }
+                target => self.use_render(
+                    target,
+                    &FinishedRender {
+                        original: ClipSource::Memory(original),
+                        stretched,
+                        timeline: self.tempo_timeline(48_000.0),
+                    },
+                ),
             };
         }
         if changed {

@@ -38,6 +38,9 @@ struct Header {
 pub struct LoadedProject {
     /// The project. Its audio clips and sampler samples have placeholder audio.
     pub project: Project,
+    /// The number of new scenes at the bottom, for clips that the file keeps after its last
+    /// scene (see [`Project::from_parts`]).
+    pub added_scenes: usize,
     /// The transport settings.
     pub transport: TransportFile,
     /// The audio files of the timeline clips and the clip slots, each one time.
@@ -106,6 +109,7 @@ impl ProjectFile {
                 .filter_map(|t| t.instrument.as_mut())
                 .map(|i| &mut i.waves),
         );
+        let scene_count = self.scenes.len();
         let mut project = Project::from_parts(ProjectParts {
             tracks,
             frozen,
@@ -133,6 +137,7 @@ impl ProjectFile {
             last
         });
         LoadedProject {
+            added_scenes: project.scenes().len() - scene_count,
             project,
             transport: self.transport,
             files: reader.files,

@@ -26,10 +26,9 @@ pub(super) struct PluginLinks {
 }
 
 impl PluginLinks {
-    /// Forget the drags and the window that waits: another project comes.
+    /// Forget all: another project comes. Its plugins can have the owners of the old ones.
     pub(super) fn forget_project(&mut self) {
-        self.drags.clear();
-        self.new_window = None;
+        *self = Self::default();
     }
 
     /// Note that the user holds a control in a plugin window.

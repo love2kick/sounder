@@ -289,3 +289,14 @@ fn automated_plugin_values_are_sent_once_for_each_change() {
     controller.sync_automated_plugins();
     assert_eq!(controller.plugin_links.synced((owner, 0)), Some(high));
 }
+
+/// D211: the new instance with the owner of an old one gets its first value.
+#[test]
+fn another_project_forgets_the_automated_values_of_the_plugins() {
+    let mut controller = crate::controller::offline_controller();
+    let param = (Owner::Device(sounder_model::DeviceId(1)), 0);
+    assert!(controller.plugin_links.sync(param, 0.5));
+    assert!(!controller.plugin_links.sync(param, 0.5));
+    controller.new_project();
+    assert!(controller.plugin_links.sync(param, 0.5));
+}

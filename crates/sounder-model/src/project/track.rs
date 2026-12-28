@@ -99,6 +99,13 @@ impl TrackModel {
         std::iter::once(&self.devices).chain(instrument.flat_map(InstrumentModel::device_lists))
     }
 
+    /// The lists of [`Self::device_lists`], for a change.
+    pub(super) fn device_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<DeviceModel>> {
+        let instrument = self.instrument.iter_mut();
+        std::iter::once(&mut self.devices)
+            .chain(instrument.flat_map(InstrumentModel::device_lists_mut))
+    }
+
     pub(super) fn sort_clips(&mut self) {
         self.clips.sort_by(|a, b| a.start().total_cmp(&b.start()));
     }

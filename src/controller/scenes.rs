@@ -203,13 +203,14 @@ impl Controller {
     ///
     /// Gives a message if no session clip plays.
     pub fn capture_scene(&mut self) -> Result<usize, String> {
-        let playing: Vec<(TrackId, SlotModel)> = self
+        let playing: Vec<(TrackId, usize)> = self
             .project
             .tracks()
             .iter()
             .filter_map(|track| {
-                let slot = self.session.get(&track.id)?.playing?;
-                Some((track.id, self.project.slot(track.id, slot)?.clone()))
+                let scene = self.session.get(&track.id)?.playing?;
+                self.project.slot(track.id, scene)?;
+                Some((track.id, scene))
             })
             .collect();
         if playing.is_empty() {
@@ -226,8 +227,10 @@ impl Controller {
         });
         self.edit(Step::quiet("Capture and insert scene"), |project| {
             project.insert_scene(index, SceneModel::new(name));
-            for (track, slot) in playing {
-                let _ = project.set_slot(track, index, Some(slot));
+            for (track, scene) in playing {
+                // The new scene moved the scenes below it.
+                let from = if scene < index { scene } else { scene + 1 };
+                project.copy_slot(track, from, index);
             }
         });
         self.scenes.selected = index;

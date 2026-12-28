@@ -342,6 +342,58 @@ fn a_frozen_track_keeps_its_original_over_a_save_and_a_load() {
     );
 }
 
+/// Older builds left the original behind when the scenes changed: its number of slots is then
+/// wrong. No clip may get lost without a sign.
+#[test]
+fn a_frozen_original_with_a_wrong_number_of_slots_keeps_its_clips() {
+    let mut project = Project::new();
+    let id = project.add_midi_track("Lead", None);
+    for name in ["A", "B", "C"] {
+        let scene = project.add_scene(name);
+        let clip = SlotClip::Midi(Arc::new(MidiClip::new(Vec::new(), 960.0, true)));
+        project.set_slot(id, scene, Some(SlotModel::new(name, None, clip)));
+    }
+    let original = project.track(id).unwrap().clone();
+    let load = |slots: Vec<Option<SlotModel>>| {
+        let mut project = project.clone();
+        project.set_frozen_original(TrackModel {
+            slots,
+            ..original.clone()
+        });
+        let (file, _) = ProjectFile::new(&project, transport(), None);
+        let text = file.to_text().unwrap();
+        (ProjectFile::from_text(&text).unwrap()).into_project(None)
+    };
+    let names = |loaded: &LoadedProject| -> Vec<String> {
+        let slots = &loaded.project.frozen_original(id).unwrap().slots;
+        (slots.iter())
+            .map(|slot| slot.as_ref().map_or_else(String::new, |s| s.name.clone()))
+            .collect()
+    };
+    let slots = &original.slots;
+
+    let short = load(slots[..2].to_vec());
+    assert_eq!(
+        (names(&short), short.added_scenes),
+        (vec!["A".into(), "B".into(), String::new()], 0)
+    );
+
+    // Empty slots after the last scene hold nothing.
+    let empty = load([slots.clone(), vec![None, None]].concat());
+    assert_eq!((names(&empty).len(), empty.added_scenes), (3, 0));
+
+    let long = load([slots.clone(), vec![None, slots[0].clone()]].concat());
+    assert_eq!(names(&long), ["A", "B", "C", "", "A"]);
+    assert_eq!(long.added_scenes, 2);
+    let mut project = long.project;
+    let scenes: Vec<&str> = project.scenes().iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(scenes, ["A", "B", "C", "Recovered", "Recovered 2"]);
+    assert_eq!(project.track(id).unwrap().slots.len(), 5);
+    let original = project.take_frozen_original(id).unwrap();
+    project.replace_track(original);
+    assert_eq!(project.duplicate_scene(4), Some(5));
+}
+
 #[test]
 fn built_in_devices_write_no_plugin_field() {
     let mut project = Project::new();

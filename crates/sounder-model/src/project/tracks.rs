@@ -81,12 +81,15 @@ impl Project {
     /// Remove a track. Give the removed track.
     ///
     /// The member tracks of the removed track send their output to the output
-    /// of the removed track. Audio inputs and side-chains from it are removed.
+    /// of the removed track. Audio inputs and side-chains from it are removed, and a track that
+    /// played its MIDI gets the default MIDI input. The originals of the frozen tracks change in
+    /// the same way. The original of the removed track goes too.
     pub fn remove_track(&mut self, id: TrackId) -> Option<TrackModel> {
         self.touch();
         let index = self.track_index(id)?;
         let removed = self.tracks.remove(index);
-        for track in &mut self.tracks {
+        self.frozen.retain(|original| original.id != id);
+        for track in self.tracks.iter_mut().chain(&mut self.frozen) {
             if track.routing.output == Some(id) {
                 track.routing.output = removed.routing.output;
             }
@@ -97,8 +100,16 @@ impl Project {
             {
                 track.routing.audio_input = None;
             }
+            if track.midi_input.track == Some(id) {
+                track.midi_input = MidiInputRoute::default();
+            }
+            for chain in track.device_lists_mut() {
+                crate::rack::remove_sidechains(chain, id);
+            }
         }
-        for (_, chain) in self.chains_mut() {
+        for chain in (self.returns.iter_mut().map(|r| &mut r.devices))
+            .chain(std::iter::once(&mut self.master_devices))
+        {
             crate::rack::remove_sidechains(chain, id);
         }
         Some(removed)

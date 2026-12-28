@@ -6,6 +6,12 @@ use super::Project;
 use super::ids::TrackId;
 
 impl Project {
+    /// The clip slots of each track and of each original of a frozen track. Each list has one
+    /// slot for each scene, so a change of the scenes goes through all of them.
+    fn slot_lists_mut(&mut self) -> impl Iterator<Item = &mut Vec<Option<SlotModel>>> {
+        (self.tracks.iter_mut().chain(&mut self.frozen)).map(|track| &mut track.slots)
+    }
+
     /// The scenes, from the top row.
     pub fn scenes(&self) -> &[SceneModel] {
         &self.scenes
@@ -25,8 +31,8 @@ impl Project {
             return false;
         }
         self.scenes.insert(index, scene);
-        for track in &mut self.tracks {
-            track.slots.insert(index, None);
+        for slots in self.slot_lists_mut() {
+            slots.insert(index, None);
         }
         true
     }
@@ -36,9 +42,9 @@ impl Project {
         self.touch();
         let scene = self.scenes.get(index)?.clone();
         self.scenes.insert(index + 1, scene);
-        for track in &mut self.tracks {
-            let slot = track.slots[index].clone();
-            track.slots.insert(index + 1, slot);
+        for slots in self.slot_lists_mut() {
+            let slot = slots[index].clone();
+            slots.insert(index + 1, slot);
         }
         Some(index + 1)
     }
@@ -52,9 +58,9 @@ impl Project {
         }
         let scene = self.scenes.remove(from);
         self.scenes.insert(to, scene);
-        for track in &mut self.tracks {
-            let slot = track.slots.remove(from);
-            track.slots.insert(to, slot);
+        for slots in self.slot_lists_mut() {
+            let slot = slots.remove(from);
+            slots.insert(to, slot);
         }
         true
     }
@@ -63,8 +69,8 @@ impl Project {
     pub fn add_scene(&mut self, name: impl Into<String>) -> usize {
         self.touch();
         self.scenes.push(SceneModel::new(name));
-        for track in &mut self.tracks {
-            track.slots.push(None);
+        for slots in self.slot_lists_mut() {
+            slots.push(None);
         }
         self.scenes.len() - 1
     }
@@ -75,8 +81,8 @@ impl Project {
         if scene >= self.scenes.len() {
             return None;
         }
-        for track in &mut self.tracks {
-            track.slots.remove(scene);
+        for slots in self.slot_lists_mut() {
+            slots.remove(scene);
         }
         Some(self.scenes.remove(scene))
     }
@@ -103,5 +109,22 @@ impl Project {
     ) -> Option<Option<SlotModel>> {
         let cell = self.track_mut(track)?.slots.get_mut(scene)?;
         Some(std::mem::replace(cell, slot))
+    }
+
+    /// Copy the clip of a track in the scene `from` into the scene `to`. A frozen track also
+    /// copies the clip of its original, so an unfreeze gives the clip in both scenes.
+    ///
+    /// Does nothing if the track or a scene does not exist.
+    pub fn copy_slot(&mut self, track: TrackId, from: usize, to: usize) {
+        self.touch();
+        let tracks = self.tracks.iter_mut().chain(&mut self.frozen);
+        for track in tracks.filter(|t| t.id == track) {
+            let Some(slot) = track.slots.get(from).cloned() else {
+                continue;
+            };
+            if let Some(cell) = track.slots.get_mut(to) {
+                *cell = slot;
+            }
+        }
     }
 }

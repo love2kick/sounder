@@ -13,8 +13,11 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use sounder_dsp::Device;
-use sounder_engine::PluginProvider;
-use sounder_model::{DeviceId, DeviceKind, DeviceModel};
+use sounder_engine::{
+    ChannelTarget, Command as EngineCommand, Engine, EngineHandle, EngineSettings, PluginProvider,
+    compile_with,
+};
+use sounder_model::{DeviceId, DeviceKind, DeviceModel, Project};
 use sounder_plugin::{
     BLOCK_FRAMES, Catalog, HostProgram, Owner, PluginHost, PluginStatus, Scanner, catalog,
 };
@@ -193,11 +196,11 @@ fn a_clap_plugin_in_the_program() {
             "main activate",
             "audio start",
             "-- drop the processor",
+            "audio stop",
             "-- save",
             "main save state",
             "-- retire",
             "-- collect",
-            "main stop",
             "main deactivate",
             "main destroy",
             "-- drop the host",
@@ -258,14 +261,14 @@ fn a_clap_plugin_in_a_process() {
             "main activate",
             "audio start",
             "main save state",
-            "main stop",
+            "audio stop",
             "main deactivate",
             "main destroy",
             "main unload library",
         ]
     );
     // `collect` waits for the end of the process.
-    assert!(place(&log, "-- collect") < place(&log, "main stop"));
+    assert!(place(&log, "-- collect") < place(&log, "audio stop"));
     assert!(place(&log, "main destroy") < place(&log, "-- drop the host"));
 }
 
@@ -293,6 +296,96 @@ fn a_vst3_plugin_in_a_process() {
     );
     assert!(place(&log, "-- collect") < place(&log, "audio stop"));
     assert!(place(&log, "main destroy") < place(&log, "-- drop the host"));
+}
+
+/// Give an engine that plays a project with the CLAP test plugin on the master.
+fn engine(host: &mut PluginHost) -> (Engine, EngineHandle) {
+    let model = device(host, GAIN_ID, false);
+    let mut project = Project::new();
+    (project.add_plugin_device(ChannelTarget::Master, model.plugin.unwrap(), model.params))
+        .unwrap();
+    let (mut engine, handle) = Engine::new(RATE as f32, &EngineSettings::default());
+    engine.set_graph(compile_with(&project, RATE, host));
+    (engine, handle)
+}
+
+/// Run one block of the engine on an audio thread.
+fn play_block(engine: &mut Engine) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| engine.process(&mut [0.0; 512], 2));
+    });
+}
+
+/// The device goes away while the engine plays: the old graph comes back and ends here.
+#[test]
+fn a_clap_plugin_that_leaves_the_graph() {
+    let work = || {
+        let mut host = host(&TestDir::new("life-plugins"));
+        step("start");
+        let (mut engine, mut handle) = engine(&mut host);
+        play_block(&mut engine);
+        let graph = compile_with(&Project::new(), RATE, &mut host);
+        assert!(handle.send(EngineCommand::SwapGraph(graph)).is_ok());
+        play_block(&mut engine);
+        step("the graph is back");
+        while handle.pop_returned().is_some() {}
+        host.collect(&[]);
+        step("end");
+    };
+    let Some((work, log)) = calls("a_clap_plugin_that_leaves_the_graph", work) else {
+        return;
+    };
+    let calls = after_start(&log, work, false);
+    let end = calls
+        .iter()
+        .position(|call| *call == "audio start")
+        .unwrap();
+    assert_eq!(
+        calls[end..end + 6],
+        [
+            "audio start",
+            "audio stop",
+            "-- the graph is back",
+            "main deactivate",
+            "main destroy",
+            "-- end",
+        ]
+    );
+}
+
+/// The output stream ends and the main thread frees the engine: no audio thread runs any more.
+#[test]
+fn a_clap_plugin_whose_engine_ends() {
+    let work = || {
+        let mut host = host(&TestDir::new("life-plugins"));
+        step("start");
+        let (mut engine, handle) = engine(&mut host);
+        play_block(&mut engine);
+        step("drop the engine");
+        drop(engine);
+        drop(handle);
+        host.collect(&[]);
+        step("end");
+    };
+    let Some((work, log)) = calls("a_clap_plugin_whose_engine_ends", work) else {
+        return;
+    };
+    let calls = after_start(&log, work, false);
+    let end = calls
+        .iter()
+        .position(|call| *call == "audio start")
+        .unwrap();
+    assert_eq!(
+        calls[end..end + 6],
+        [
+            "audio start",
+            "-- drop the engine",
+            "audio stop",
+            "main deactivate",
+            "main destroy",
+            "-- end",
+        ]
+    );
 }
 
 /// Start the plugin in a plugin process, then end this process without any cleanup.
@@ -339,7 +432,7 @@ fn a_plugin_process_ends_after_sounder() {
             let end: Vec<&str> = (calls.iter().filter(|call| call.process == child))
                 .map(|call| call.text.as_str())
                 .collect();
-            let wish = ["main stop", "main deactivate", "main destroy"];
+            let wish = ["audio stop", "main deactivate", "main destroy"];
             assert_eq!(end[end.len() - 4..end.len() - 1], wish);
             return;
         }

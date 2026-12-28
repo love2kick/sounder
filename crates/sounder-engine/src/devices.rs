@@ -145,6 +145,13 @@ impl DeviceChain {
         }
     }
 
+    /// End the processing of all devices (see [`Device::stop_processing`](sounder_dsp::Device::stop_processing)).
+    pub(crate) fn stop_processing(&mut self) {
+        for node in &mut self.nodes {
+            node.device.device_mut().stop_processing();
+        }
+    }
+
     /// Tell all devices the tempo from the samples per tick of the transport.
     pub(crate) fn set_tempo(&mut self, samples_per_tick: f64, sample_rate: f64) {
         self.set_bpm(sample_rate * 60.0 / (samples_per_tick * TICKS_PER_QUARTER));

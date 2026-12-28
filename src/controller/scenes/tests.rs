@@ -315,6 +315,26 @@ fn capture_needs_playing_clips() {
     assert_eq!(controller.selected_scene(), 1);
 }
 
+/// The captured clip of a frozen track is a render. The unfreeze gives its original.
+#[test]
+fn a_capture_also_goes_to_the_original_of_a_frozen_track() {
+    let mut c = setup();
+    let track = TrackId(2);
+    let mut original = c.project().track(track).unwrap().clone();
+    original.slots[0].as_mut().unwrap().name = "original".into();
+    c.project.set_frozen_original(original);
+    let lane = sounder_engine::LaneStatus {
+        playing: Some(0),
+        ..Default::default()
+    };
+    c.session.insert(track, lane);
+    c.select_scene(0);
+    let new = c.capture_scene().unwrap();
+    assert_eq!(c.project().slot(track, new).unwrap().name, "a");
+    c.unfreeze(track).unwrap();
+    assert_eq!(c.project().slot(track, new).unwrap().name, "original");
+}
+
 #[test]
 fn moved_clip_loses_envelopes_of_missing_devices() {
     let controller = setup();

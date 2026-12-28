@@ -109,6 +109,10 @@ fn engine_with_plugins_does_not_allocate() {
     assert!(peaks[8] > 0.01, "before the swap: {}", peaks[8]);
     assert!(peaks[15] > 0.01, "after the swap: {}", peaks[15]);
     drop(swapped);
+    // Without the plugins, the swap stops them on the audio thread.
+    let empty = compile_with(&Project::new(), RATE, &mut host);
+    assert!(handle.send(Command::SwapGraph(empty)).is_ok());
+    assert_no_alloc(|| engine.process(&mut block, 2));
     // The old graphs come back to this thread, which frees them.
     while handle.pop_returned().is_some() {}
 }

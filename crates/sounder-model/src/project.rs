@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sounder_core::time::TimeSignature;
 
 use crate::device::DeviceModel;
+use crate::lines::free_name;
 use crate::rack::all_device_ids;
 use crate::session::SceneModel;
 use crate::song::SongModel;
@@ -145,8 +146,9 @@ impl Project {
 
     /// Make a project from its parts.
     ///
-    /// Each track gets one slot for each scene: missing slots are empty, extra
-    /// slots are removed. The next IDs come after the highest IDs in the parts,
+    /// Each track gets one slot for each scene: missing slots are empty. If a track or the
+    /// original of a frozen track has clips after the last scene, new scenes at the bottom keep
+    /// them. Extra slots without a clip are removed. The next IDs come after the highest IDs in the parts,
     /// also in the originals of the frozen tracks: an unfreeze never gives two
     /// devices or clips one ID.
     pub fn from_parts(parts: ProjectParts) -> Self {
@@ -154,10 +156,13 @@ impl Project {
             mut tracks,
             mut frozen,
             mut returns,
-            scenes,
+            mut scenes,
             master,
             mut master_devices,
         } = parts;
+        // An original without its frozen track has nothing to unfreeze.
+        frozen.retain(|original| tracks.iter().any(|t| t.id == original.id));
+        add_scenes_for_clips(&mut scenes, tracks.iter().chain(&frozen));
         for track in tracks.iter_mut().chain(frozen.iter_mut()) {
             track.slots.resize(scenes.len(), None);
             track.sort_clips();
@@ -167,8 +172,6 @@ impl Project {
             mark_modulators(&mut ret.devices, None);
         }
         mark_modulators(&mut master_devices, None);
-        // An original without its frozen track has nothing to unfreeze.
-        frozen.retain(|original| tracks.iter().any(|t| t.id == original.id));
         let mut project = Self {
             tracks,
             returns,
@@ -235,6 +238,19 @@ impl Project {
     pub fn song_mut(&mut self) -> &mut SongModel {
         self.touch();
         &mut self.song
+    }
+}
+
+/// Add scenes until each clip in the slots of `tracks` has a scene.
+fn add_scenes_for_clips<'a>(
+    scenes: &mut Vec<SceneModel>,
+    tracks: impl Iterator<Item = &'a TrackModel>,
+) {
+    let used = |track: &TrackModel| track.slots.iter().rposition(Option::is_some);
+    let count = tracks.filter_map(used).max().map_or(0, |last| last + 1);
+    while scenes.len() < count {
+        let name = free_name("Recovered", scenes.iter().map(|s| s.name.as_str()));
+        scenes.push(SceneModel::new(name));
     }
 }
 

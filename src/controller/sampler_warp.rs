@@ -299,6 +299,29 @@ mod tests {
         assert!((frames - 76_800).abs() < 100, "{frames}");
     }
 
+    /// D213: a finished render stayed in the list. Another sample with the same settings then
+    /// hid that the first one needs its render again.
+    #[test]
+    fn a_finished_render_does_not_hold_back_the_next_one() {
+        let mut c = offline_controller();
+        let first = sampler_track(&mut c, click_loop(48_000));
+        let second = sampler_track(&mut c, click_loop(48_000));
+        let warp = SampleWarp {
+            tempo: 100.0,
+            mode: WarpMode::Beats,
+        };
+        c.set_sample_warp(first, 0, Some(warp)).unwrap();
+        let tempo = c.play_tempo();
+        wait_for_render(&mut c, first, tempo);
+        assert_eq!(c.warp_renders_pending(), 0);
+        c.set_sample_warp(first, 0, None).unwrap();
+        c.set_sample_warp(second, 0, Some(warp)).unwrap();
+        c.set_sample_warp(first, 0, Some(warp)).unwrap();
+        assert_eq!(c.warp_renders_pending(), 2);
+        wait_for_render(&mut c, first, tempo);
+        wait_for_render(&mut c, second, tempo);
+    }
+
     #[test]
     fn warp_off_plays_the_sample_and_an_undo_brings_warp_back() {
         let mut controller = offline_controller();

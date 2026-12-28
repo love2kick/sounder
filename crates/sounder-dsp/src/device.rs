@@ -105,6 +105,12 @@ pub trait Device: Send {
     /// Clear the internal state (delay lines, filter memory, envelopes).
     fn reset(&mut self) {}
 
+    /// End the processing: the device leaves the audio thread and plays no more.
+    ///
+    /// The audio thread calls it on the devices of a graph that goes back to the UI thread. A
+    /// plugin can need this call there. Does not allocate or free memory. The default does nothing.
+    fn stop_processing(&mut self) {}
+
     /// The ID of the plugin instance behind the device, or 0 for a built-in device.
     ///
     /// A graph swap moves a device to the new graph only if the IDs are the

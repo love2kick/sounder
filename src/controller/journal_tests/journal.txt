@@ -1234,10 +1234,8 @@ insert_midi_clip = Ok(())
   redo ok: graph
 
 insert_midi_clip, gone = Err("Slot 100 does not exist.")
-  step "Insert MIDI clip", project same
+  no step, project same
   engine: nothing
-  undo ok: graph
-  redo ok: graph
 
 clear_slot = Ok(())
   step "Clear slot", project 7a4476d4
@@ -1246,10 +1244,8 @@ clear_slot = Ok(())
   redo ok: graph
 
 clear_slot, empty = Ok(())
-  step "Clear slot", project same
-  engine: graph
-  undo ok: graph
-  redo ok: graph
+  no step, project same
+  engine: nothing
 
 clear_slot, gone = Err("Track 99 is gone. Select another track.")
   no step, project same
@@ -1577,10 +1573,8 @@ move_device = Ok(())
   redo ok: graph
 
 move_device, same place = Ok(())
-  step "Move device", project same
-  engine: graph
-  undo ok: graph
-  redo ok: graph
+  no step, project same
+  engine: nothing
 
 duplicate_device = Ok(DeviceId(9))
   step "Duplicate device", project 3aa50ab8
@@ -1655,10 +1649,8 @@ set_device_param, gone = Err("Device d9999 is gone. Select another device.")
   engine: nothing
 
 set_device_param, no parameter = Err("The EQ has no parameter 10000")
-  step "Device parameter", project same
+  no step, project same
   engine: nothing
-  undo ok: graph
-  redo ok: graph
 
 set_device_params = Ok(())
   step "Device parameters", project 058341f6
@@ -1953,10 +1945,8 @@ set_instrument_param, plugin = Ok(0.4)
   redo ok: graph
 
 set_instrument_param, gone = Err("Parameter 10000 is gone. Select another parameter.")
-  step "Instrument parameter", project same
+  no step, project same
   engine: nothing
-  undo ok: graph
-  redo ok: graph
 
 set_instrument_params = Ok(())
   step "Instrument parameters", project 36576036

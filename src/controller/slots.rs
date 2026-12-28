@@ -92,13 +92,16 @@ impl Controller {
         Ok(())
     }
 
-    /// Remove the clip from a clip slot.
+    /// Remove the clip from a clip slot. An empty slot stays as it is, without an undo step.
     ///
     /// # Errors
     ///
     /// Gives a message if the slot does not exist.
     pub fn clear_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
         self.check_slot(track, scene)?;
+        if self.project.slot(track, scene).is_none() {
+            return Ok(());
+        }
         self.edit(Step::graph("Clear slot"), |project| {
             let _ = project.set_slot(track, scene, None);
         });

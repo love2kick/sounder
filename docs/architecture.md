@@ -432,8 +432,9 @@ The text names the development phase that added or measured a function
    meters.
    A drum machine and a Sampler go on with a new sample too (see [Try a sound](#try-a-sound)).
    Thus a graph swap does not restart or click the playback.
-5. The engine sends the old graph back through the return queue. The UI
-   thread frees it.
+5. The engine ends the processing of the plugins that stay in the old graph
+   (`RenderGraph::stop_processing`), then sends the graph back through the
+   return queue. The UI thread frees it.
 6. Value changes (volume, pan, mute, solo, send level, clip settings, device
    parameters, bypass) go through the command queue. They do not need a new
    graph.
@@ -465,7 +466,8 @@ and these connections make a graph without loops:
 - Bounce, freeze and flatten render the track with the export code in a
   worker thread: the track is soloed, sends to the master with a neutral
   channel, and the return tracks are muted. A frozen track keeps its
-  original in the controller. A save writes the original.
+  original in the project. A save writes the original. Each change of the scenes goes through
+  the slots of the originals too (`Project::slot_lists_mut`).
 - A freeze or a flatten (phase 93) puts one audio clip in the place of each
   timeline clip of the track (`RenderRegion` in `src/importer.rs`): the clip from its start, then
   the tail until it falls under −90 dBFS or the next clip starts. The render
@@ -1637,6 +1639,10 @@ blocks, 128 in each block (`PendingValues`): at the start
 (`PluginProcessor::set_start_params`) and after a swap (`Device::set_params`).
 Thus a plugin with more parameters than the event list of one block (512,
 or 256 for a plugin process) loses no value.
+CLAP asks for `stop_processing` on the audio thread. A plugin that leaves the graph gets it
+there at the swap (`Device::stop_processing`). A plugin process stops its plugin at the end of its
+audio thread. If the stream ends and the UI thread frees the engine, no audio thread runs: a short
+thread takes its role for the call, and the UI thread waits (`Drop` of `ClapRunner`).
 A plugin process tells Sounder about a restart request (`Reply::Restart`),
 new parameter descriptions and an audio input port of an instrument
 (`StartedPlugin`). The second audio input bus of a VST3 effect is its
@@ -2201,7 +2207,10 @@ audio thread does not use it: it has the processor. The tests in
 - Version 16 (phase 86) keeps frozen tracks: the frozen audio track is in
   `tracks`, and its original track (with the same ID) is in `frozen`. An
   unfreeze puts the original back. The next IDs come after the IDs of the
-  originals too. A version 15 build cannot open a version 16 file.
+  originals too. A version 15 build cannot open a version 16 file. Up to version 0.6.2, the
+  original did not follow a change of the scenes, so it can have a wrong number of slots.
+  The load adds empty slots. For clips after the last scene it adds scenes with the name
+  "Recovered", and a message tells it (`Project::from_parts`).
 - Version 22 (phase 121) adds the height of the clip row of a track in the
   Arrangement view (`height` of the track, 24 to 200 points). A track of an
   older file has the default height. The load puts a height out of the

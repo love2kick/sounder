@@ -171,6 +171,7 @@ impl Controller {
         let transport = transport_file(&sounder_engine::EngineSettings::default());
         self.apply_loaded(LoadedProject {
             project,
+            added_scenes: 0,
             transport,
             files: Vec::new(),
             samples: Vec::new(),
@@ -232,6 +233,7 @@ impl Controller {
     pub(super) fn apply_loaded(&mut self, loaded: LoadedProject) {
         let LoadedProject {
             project,
+            added_scenes,
             transport,
             files,
             samples,
@@ -270,6 +272,7 @@ impl Controller {
         self.apply_transport(&transport);
         self.rebuild_graph();
         self.check_route_ports();
+        self.tell_added_scenes(added_scenes);
         let imports = files
             .into_iter()
             .map(|file| (file, ImportKind::Open))
@@ -283,6 +286,22 @@ impl Controller {
                 tracing::debug!(message, "Import waits for the audio output");
             }
         }
+    }
+
+    /// Tell that the last `count` scenes are new: the file had clips after its last scene.
+    fn tell_added_scenes(&mut self, count: usize) {
+        if count == 0 {
+            return;
+        }
+        let first = self.project.scenes().len() - count;
+        let name = self.project.scenes()[first].name.clone();
+        self.notice(
+            NoticeKind::Info,
+            format!(
+                "The project had clips without a scene. New scenes at the bottom keep them, \
+                 from \"{name}\". The clips of a frozen track show after \"Back to MIDI\"."
+            ),
+        );
     }
 
     /// Take the transport settings of a project file and go to the start.

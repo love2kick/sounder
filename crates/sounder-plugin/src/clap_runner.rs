@@ -1,6 +1,8 @@
 //! The CLAP side of a [`PluginProcessor`](crate::PluginProcessor): CLAP events
 //! and the CLAP process call.
 
+use std::thread::{self, ThreadId};
+
 use clack_host::events::event_types::{
     MidiEvent, NoteExpressionEvent, NoteExpressionType, NoteOffEvent, NoteOnEvent, ParamValueEvent,
     TransportEvent, TransportFlags,
@@ -31,6 +33,8 @@ pub(crate) struct ClapRunner {
     event_count: usize,
     out_events: EventBuffer,
     steady_time: u64,
+    /// The thread that made the plugin: its main thread.
+    main_thread: ThreadId,
 }
 
 impl ClapRunner {
@@ -55,6 +59,7 @@ impl ClapRunner {
             event_count: 0,
             out_events: EventBuffer::with_capacity(EVENT_CAPACITY),
             steady_time: 0,
+            main_thread: thread::current().id(),
         }
     }
 
@@ -224,8 +229,33 @@ impl Runner for ClapRunner {
         self.processor.reset();
     }
 
+    fn stop(&mut self) {
+        self.processor.ensure_processing_stopped();
+    }
+
     fn channels(&self) -> (usize, usize) {
         self.channels
+    }
+}
+
+impl Drop for ClapRunner {
+    /// Stop a plugin that still processes: its graph did not come back from the audio thread,
+    /// for example because the output stream ended.
+    ///
+    /// CLAP forbids the stop on the main thread. When no audio thread runs any more, the host can
+    /// give this role to another thread: here to a short one, while the main thread waits.
+    fn drop(&mut self) {
+        if self.processor.is_started() && thread::current().id() == self.main_thread {
+            thread::scope(|scope| {
+                let stop = || {
+                    self.processor.ensure_processing_stopped();
+                };
+                // Without a new thread, the end of the instance stops the plugin.
+                let _ = thread::Builder::new().spawn_scoped(scope, stop);
+            });
+        } else {
+            self.stop();
+        }
     }
 }
 

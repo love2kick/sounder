@@ -5,6 +5,8 @@ use crate::session::SlotModel;
 use crate::timeline::{ClipId, TimelineClip, TimelineContent};
 use sounder_core::time::TempoTimeline;
 
+mod frozen;
+
 #[test]
 fn a_channel_label_is_the_name_without_a_number() {
     let mut project = Project::new();

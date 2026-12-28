@@ -111,6 +111,8 @@ mod tracks;
 mod transport;
 mod try_sound;
 mod undo;
+#[cfg(test)]
+mod undo_step_tests;
 mod usual_params;
 mod warp_queue;
 mod waves;

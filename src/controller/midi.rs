@@ -145,9 +145,7 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
-        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
-            return Err(format!("Track {track} is not a MIDI track."));
-        }
+        self.check_instrument_params(track, [index])?;
         self.checkpoint(
             "Instrument parameter",
             Some(&format!("instrument {track} {index}")),
@@ -165,9 +163,7 @@ impl Controller {
         track: TrackId,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
-        if !self.project.track(track).is_some_and(|t| t.is_midi()) {
-            return Err(format!("Track {track} is not a MIDI track."));
-        }
+        self.check_instrument_params(track, changes.iter().map(|change| change.0))?;
         let indices: Vec<String> = changes.iter().map(|(index, _)| index.to_string()).collect();
         let key = format!("instrument {track} {}", indices.join(" "));
         self.checkpoint("Instrument parameters", Some(&key));
@@ -175,6 +171,26 @@ impl Controller {
             self.apply_instrument_param(track, index, value)?;
         }
         Ok(())
+    }
+
+    /// Give an error if `track` has no instrument, or if the instrument has no parameter with
+    /// one of the `indexes`.
+    fn check_instrument_params(
+        &self,
+        track: TrackId,
+        indexes: impl IntoIterator<Item = usize>,
+    ) -> Result<(), String> {
+        let count = (self.project.track(track))
+            .and_then(|t| t.instrument.as_ref())
+            .map(|instrument| instrument_model_params(instrument).len())
+            .ok_or_else(|| format!("Track {track} is not a MIDI track."))?;
+        match indexes.into_iter().find(|index| *index >= count) {
+            Some(index) => Err(format!(
+                "Parameter {} is gone. Select another parameter.",
+                index + 1
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Give a copy of the project with parameter `index` of the instrument

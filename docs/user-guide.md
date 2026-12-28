@@ -2218,7 +2218,8 @@ the track delay, and the crossfader side (A, B) with the CPU load. The master ha
 crossfader there. Sounder keeps "Routing" in the settings.
 
 A strip has no remove button. To delete a track, right-click its strip and
-click "Delete the track". Ctrl+Z brings it back. A strip that is higher than the
+click "Delete the track". Ctrl+Z brings it back. A track that played the MIDI of the deleted
+track gets the default MIDI input (all ports, all channels). A strip that is higher than the
 view scrolls: the scroll bar is at the right. In a low mixer the rows are lower too.
 
 - Each track and each return track has a channel: volume, pan, mute and solo.
@@ -2372,7 +2373,11 @@ The result:
 with its MIDI clips, instrument and devices (an unfreeze). The menu asks
 first: the edits of the audio clips after the freeze go away. The mixer
 settings and the mixer automation stay. The project file keeps the freeze:
-the track stays frozen after a load.
+the track stays frozen after a load. You can add, move, copy and remove
+scenes while a track is frozen: its MIDI clips stay in their scenes.
+
+If an old project file has clips without a scene, Sounder adds scenes with the
+name "Recovered" at the bottom for them, and a message tells it.
 
 | Item | Result |
 |------|--------|

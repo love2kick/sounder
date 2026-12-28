@@ -15,6 +15,7 @@ use sounder_engine::{
 use sounder_model::{AutomationTarget, ChainRef, DeviceModel, PluginRef};
 use sounder_plugin::Owner;
 
+use super::undo::Step;
 use super::{Controller, DeviceChoice};
 
 /// The most favorite parameters of one plugin.
@@ -155,13 +156,13 @@ impl Controller {
     ///
     /// Gives a message if the device does not exist.
     pub fn move_device(&mut self, id: DeviceId, position: usize) -> Result<(), String> {
-        if self.project.device(id).is_some() {
-            self.checkpoint("Move device", None);
+        let keeps = (self.project.move_device_keeps(id, position))
+            .ok_or_else(|| format!("Device {id} is gone. Select another device."))?;
+        if !keeps {
+            self.edit(Step::graph("Move device"), |project| {
+                project.move_device(id, position)
+            });
         }
-        if !self.project.move_device(id, position) {
-            return Err(format!("Device {id} is gone. Select another device."));
-        }
-        self.rebuild_graph();
         Ok(())
     }
 
@@ -483,7 +484,7 @@ impl Controller {
         index: usize,
         value: f32,
     ) -> Result<f32, String> {
-        self.check_device(id)?;
+        self.check_device_params(id, [index])?;
         self.checkpoint("Device parameter", Some(&format!("device {id} {index}")));
         self.apply_device_param(id, index, value)
     }
@@ -560,12 +561,34 @@ impl Controller {
         key: Option<&str>,
         changes: &[(usize, f32)],
     ) -> Result<(), String> {
-        self.check_device(id)?;
+        self.check_device_params(id, changes.iter().map(|change| change.0))?;
         self.checkpoint(label, key);
         for &(index, value) in changes {
             self.apply_device_param(id, index, value)?;
         }
         Ok(())
+    }
+
+    /// Give an error if no device and no Sounder Patch in a chain has the ID `id`, or if it has
+    /// no parameter with one of the `indexes`.
+    fn check_device_params(
+        &self,
+        id: DeviceId,
+        indexes: impl IntoIterator<Item = usize>,
+    ) -> Result<(), String> {
+        self.check_device(id)?;
+        let count = self.device_param_list(id).map_or(0, <[_]>::len);
+        let Some(index) = indexes.into_iter().find(|index| *index >= count) else {
+            return Ok(());
+        };
+        let patch = self.project.chain_patch(id).map(|patch| patch.name());
+        let name = patch.or_else(|| {
+            self.project
+                .device(id)
+                .map(|device| device.name().into_owned())
+        });
+        let name = name.unwrap_or_else(|| "device".to_owned());
+        Err(format!("The {name} has no parameter {}.", index + 1))
     }
 
     /// Give a copy of the project with parameter `index` of device `id` at

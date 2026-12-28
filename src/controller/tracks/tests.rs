@@ -217,3 +217,23 @@ fn remove_track_removes_its_learn_connections() {
         [((0, 4), LearnTarget::Volume(ChannelTarget::Track(b)))]
     );
 }
+
+/// D197: the input goes back to the default in the step of the removal.
+#[test]
+fn remove_track_resets_the_midi_input_from_it_in_one_step() {
+    let mut c = offline_controller();
+    let source = c.add_track(synth(), None).unwrap();
+    let player = c.add_track(synth(), None).unwrap();
+    let route = sounder_model::MidiInputRoute {
+        track: Some(source),
+        ..Default::default()
+    };
+    c.set_midi_input(player, route.clone()).unwrap();
+    let steps = c.history_depth();
+    let input = |c: &Controller| c.project().track(player).unwrap().midi_input.clone();
+    c.remove_track(source).unwrap();
+    assert_eq!(input(&c), sounder_model::MidiInputRoute::default());
+    assert_eq!(c.history_depth(), steps + 1);
+    c.undo().unwrap();
+    assert_eq!(input(&c), route);
+}

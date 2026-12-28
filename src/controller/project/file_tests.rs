@@ -167,6 +167,47 @@ fn each_step_leaves_the_files_of_the_project() {
     );
 }
 
+/// D214: another Sounder can open the old project without a question.
+#[test]
+fn a_new_project_gives_back_the_lock_of_the_old_one_at_once() {
+    let dir = TestDir::new("lock-new");
+    let (mut c, ..) = saved_edit_project();
+    c.stop_autosave();
+    let path = c.save_project(Some(dir.join("song"))).unwrap();
+    let lock = project_io::lock_path(&autosave_path(Some(&path)));
+    assert!(lock.exists());
+    c.new_project();
+    assert!(!lock.exists());
+
+    // A lock and an autosave that another Sounder took in the meantime stay with it.
+    c.open_project(&path).unwrap();
+    assert!(lock.exists());
+    fs::write(&lock, "4194303").unwrap();
+    c.open_template(&path, "Copy").unwrap();
+    assert_eq!(fs::read_to_string(&lock).unwrap(), "4194303");
+}
+
+/// D196: an older build saved a clip of a frozen track after the last scene.
+#[test]
+fn an_open_tells_the_new_scenes_for_clips_without_a_scene() {
+    let dir = TestDir::new("surplus");
+    let mut c = offline_controller();
+    c.stop_autosave();
+    c.add_scene("One");
+    let track = c.add_track(NewTrack::Midi(None), None).unwrap();
+    c.insert_midi_clip(track, 0, None).unwrap();
+    let mut original = c.project.track(track).unwrap().clone();
+    original.slots.push(original.slots[0].clone());
+    c.project.set_frozen_original(original);
+    let path = c.save_project(Some(dir.join("song"))).unwrap();
+    c.take_notices();
+    c.open_project(&path).unwrap();
+    assert_eq!(c.project().scenes()[1].name, "Recovered");
+    assert!(told(&mut c)[0].contains("\"Recovered\""));
+    c.unfreeze(track).unwrap();
+    assert!(c.project().slot(track, 1).is_some());
+}
+
 #[test]
 fn a_save_that_fails_keeps_the_autosave_and_the_state() {
     let dir = TestDir::new("save-fails");

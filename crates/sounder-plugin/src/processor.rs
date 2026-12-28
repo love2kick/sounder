@@ -298,6 +298,9 @@ pub(crate) trait Runner: Send {
     ) -> bool;
     /// Stop all sound and clear the plugin buffers.
     fn reset(&mut self);
+    /// End the processing on the audio thread (see [`Device::stop_processing`]). The default
+    /// does nothing.
+    fn stop(&mut self) {}
     /// The number of input channels (0, 1 or 2) and output channels (1 or 2).
     fn channels(&self) -> (usize, usize);
     /// The left and right buffers of the side-chain input of the next block,
@@ -565,6 +568,12 @@ impl Device for PluginProcessor {
     fn reset(&mut self) {
         if let Some(active) = &mut self.active {
             active.runner.reset();
+        }
+    }
+
+    fn stop_processing(&mut self) {
+        if let Some(active) = &mut self.active {
+            active.runner.stop();
         }
     }
 

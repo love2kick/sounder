@@ -49,8 +49,11 @@ impl Controller {
     ///
     /// # Errors
     ///
-    /// Gives a message if a plugin does not load.
+    /// Gives a message if the group of `place` does not exist or a plugin does not load.
     pub fn add_track_at(&mut self, new: NewTrack, place: &NewPlace) -> Result<TrackId, String> {
+        if let Some(group) = place.group.filter(|g| self.project.track(*g).is_none()) {
+            return Err(format!("Track {group} is gone. Select another track."));
+        }
         let (midi, instrument) = match &new {
             NewTrack::Audio => (false, None),
             NewTrack::Midi(choice) => (

@@ -660,3 +660,42 @@ fn sanitize_keeps_a_file_name() {
     assert_eq!(sanitize("Lead 1/2"), "Lead_1_2");
     assert_eq!(sanitize(""), "track");
 }
+
+/// D196: the scenes change while the track is frozen. The unfreeze gives each clip in its scene.
+#[test]
+fn the_scenes_of_a_frozen_track_change_and_the_unfreeze_follows() {
+    use crate::controller::ClipRef;
+
+    let (mut c, a, _) = midi_setup();
+    let model = c.project().track(a).unwrap().clone();
+    assert!(model.slots[0].is_some());
+    let row = |c: &Controller| -> Vec<bool> {
+        let slots = &c.project().track(a).unwrap().slots;
+        slots.iter().map(Option::is_some).collect()
+    };
+    let last = c.add_scene("Last");
+    let mut wish = vec![false; last + 1];
+    wish[0] = true;
+    let index = c.project().track_index(a).unwrap();
+    c.checkpoint("Freeze", None);
+    let source = c.project().track(a).unwrap().clone();
+    c.put_render_track(&source, index, RenderMode::Freeze);
+
+    c.insert_scene(0).unwrap();
+    wish.insert(0, false);
+    c.move_scene(1, last + 1).unwrap();
+    wish.remove(1);
+    wish.push(true);
+    c.undo().unwrap();
+    c.undo().unwrap();
+    c.redo().unwrap();
+    c.redo().unwrap();
+    c.unfreeze(a).unwrap();
+    assert_eq!(row(&c), wish);
+    assert!(c.midi_clip(ClipRef::Slot(a, last + 1)).is_some());
+
+    // This stopped the program.
+    let copy = c.duplicate_scene(last + 1).unwrap();
+    wish.push(true);
+    assert_eq!((copy, row(&c)), (last + 2, wish));
+}

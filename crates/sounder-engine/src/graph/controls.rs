@@ -105,6 +105,16 @@ impl RenderGraph {
             .chain(std::iter::once(&mut self.master_devices))
     }
 
+    /// End the processing of all devices and instruments: the graph goes back to the UI thread.
+    pub(crate) fn stop_processing(&mut self) {
+        for chain in self.chains_mut() {
+            chain.stop_processing();
+        }
+        for node in self.tracks.iter_mut().filter_map(|t| t.instrument.as_mut()) {
+            node.instrument.stop_processing();
+        }
+    }
+
     /// Change a device parameter. Give `false` if the device is not in the graph.
     pub(crate) fn set_device_param(&mut self, device: DeviceId, index: usize, value: f32) -> bool {
         self.tracks

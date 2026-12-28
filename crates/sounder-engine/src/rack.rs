@@ -704,6 +704,15 @@ impl Device for Rack {
         }
     }
 
+    fn stop_processing(&mut self) {
+        for chain in &mut self.chains {
+            chain.devices.stop_processing();
+            if let Some(instrument) = &mut chain.instrument {
+                instrument.stop_processing();
+            }
+        }
+    }
+
     fn instance_key(&self) -> u64 {
         // A rack is never the same instance as a plugin.
         u64::from(self.has_plugin())

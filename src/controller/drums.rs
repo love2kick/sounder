@@ -406,12 +406,13 @@ impl Controller {
         if self.pad_notes(track).is_some() {
             clip = clip.with_steps(Vec::new(), length, StepSettings::new(bar / 16.0));
         }
-        self.checkpoint("Insert MIDI clip", None);
-        let slot = SlotModel::new("MIDI clip", None, SlotClip::Midi(Arc::new(clip)));
-        if self.project.set_slot(track, scene, Some(slot)).is_none() {
+        if scene >= self.project.scenes().len() {
             return Err(format!("Slot {} does not exist.", scene + 1));
         }
-        self.rebuild_graph();
+        self.edit(Step::graph("Insert MIDI clip"), |project| {
+            let slot = SlotModel::new("MIDI clip", None, SlotClip::Midi(Arc::new(clip)));
+            project.set_slot(track, scene, Some(slot));
+        });
         Ok(())
     }
 

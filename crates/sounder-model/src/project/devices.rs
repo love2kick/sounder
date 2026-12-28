@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use crate::automation::AutomationTarget;
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
-use crate::midi::InstrumentModel;
 use crate::plugin::PluginRef;
 use crate::rack::{all_device_ids, find_device, find_device_mut, find_list_mut, visit_devices_mut};
 
@@ -56,13 +55,7 @@ impl Project {
     ) -> impl Iterator<Item = (ChannelTarget, &mut Vec<DeviceModel>)> {
         let tracks = self.tracks.iter_mut().flat_map(|t| {
             let target = ChannelTarget::Track(t.id);
-            std::iter::once(&mut t.devices)
-                .chain(
-                    t.instrument
-                        .iter_mut()
-                        .flat_map(InstrumentModel::device_lists_mut),
-                )
-                .map(move |list| (target, list))
+            t.device_lists_mut().map(move |list| (target, list))
         });
         let returns = self
             .returns
@@ -267,17 +260,36 @@ impl Project {
             let Some(index) = chain.iter().position(|d| d.id == id) else {
                 return false;
             };
+            let position = place_after_move(chain, index, position);
             let device = chain.remove(index);
-            // The MIDI effects stay before the audio effects.
-            let midi = midi_effect_count(chain);
-            let position = if device.kind.is_midi() {
-                position.min(midi)
-            } else {
-                position.clamp(midi, chain.len())
-            };
             chain.insert(position, device);
             true
         })
+    }
+
+    /// Tell if [`Self::move_device`] with the same values changes nothing: the device is at its
+    /// place already. Gives `None` if the device does not exist.
+    pub fn move_device_keeps(&self, id: DeviceId, position: usize) -> Option<bool> {
+        let (chain, index) = self.device_place(id)?;
+        let list = self.chain(chain)?;
+        Some(place_after_move(list, index, position) == index)
+    }
+}
+
+/// Give the place that the device at `index` of `chain` gets with a move to `position`: the
+/// MIDI effects stay before the audio effects.
+fn place_after_move(chain: &[DeviceModel], index: usize, position: usize) -> usize {
+    let others = chain
+        .iter()
+        .enumerate()
+        .filter(|(other, _)| *other != index);
+    let midi = others
+        .take_while(|(_, device)| device.kind.is_midi())
+        .count();
+    if chain[index].kind.is_midi() {
+        position.min(midi)
+    } else {
+        position.clamp(midi, chain.len() - 1)
     }
 }
 
