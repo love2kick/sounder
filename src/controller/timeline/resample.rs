@@ -1,11 +1,26 @@
 //! The recording of tracks with an input from another track or from the master.
 
 use sounder_engine::{MAX_RESAMPLE, ResampleSet, ResampleSource, TrackId};
-use sounder_io::record::{QueueRecorder, RecordOutput};
+use sounder_io::record::{QueueRecorder, RecordOutput, RecordingResult};
 
-use super::takes::{Take, take_name, take_placements};
+use super::takes::take_name;
 use crate::controller::{Controller, NoticeKind};
-use crate::importer::ImportKind;
+
+/// The recording of tracks with an input from another track or from the master.
+#[derive(Default)]
+pub(in crate::controller) struct Resample {
+    /// The recorder and its tracks in the order of the outputs, or `None`.
+    recorder: Option<(QueueRecorder, Vec<TrackId>)>,
+    /// The play position of the first recorded frame, from the engine.
+    start: Option<f64>,
+}
+
+impl Resample {
+    /// Keep the play position of the first recorded frame.
+    pub(in crate::controller) fn started_at(&mut self, position: f64) {
+        self.start = Some(position);
+    }
+}
 
 impl Controller {
     /// Start the resample recording of the armed audio tracks with an input
@@ -59,22 +74,33 @@ impl Controller {
         let channels = (sources.len() * 2) as u16;
         let recorder = QueueRecorder::start(consumer, channels, rate, &outputs)
             .map_err(|error| format!("Cannot start the resample recording: {error}."))?;
-        self.timeline.resample_start = None;
-        self.timeline.resample = Some((recorder, sources.iter().map(|&(id, _)| id).collect()));
+        self.timeline.resample = Resample {
+            recorder: Some((recorder, sources.iter().map(|&(id, _)| id).collect())),
+            start: None,
+        };
         self.send(sounder_engine::Command::Resample(set));
         Ok(())
     }
 
-    /// End the resample recording and put its files on the timeline.
-    pub(super) fn end_resample(&mut self) {
-        let Some((recorder, tracks)) = self.timeline.resample.take() else {
-            return;
-        };
+    /// Stop the resample recorder and give its queue back to the engine. Give the files with
+    /// their tracks, or `None` if no recorder runs.
+    pub(super) fn stop_resample(
+        &mut self,
+    ) -> Option<(std::io::Result<RecordingResult>, Vec<TrackId>)> {
+        let (recorder, tracks) = self.timeline.resample.recorder.take()?;
         self.send(sounder_engine::Command::Resample(ResampleSet::default()));
         let (result, consumer) = recorder.finish();
         if let (Some(consumer), Some(engine)) = (consumer, self.output.engine()) {
             engine.put_resample(consumer);
         }
+        Some((result, tracks))
+    }
+
+    /// End the resample recording and put its files on the timeline.
+    pub(super) fn end_resample(&mut self) {
+        let Some((result, tracks)) = self.stop_resample() else {
+            return;
+        };
         let result = match result {
             Ok(result) => result,
             Err(error) => {
@@ -85,7 +111,7 @@ impl Controller {
                 return;
             }
         };
-        let (Some(tick), Some(rate)) = (self.timeline.resample_start.take(), self.sample_rate())
+        let (Some(tick), Some(rate)) = (self.timeline.resample.start.take(), self.sample_rate())
         else {
             self.notice(
                 NoticeKind::Error,
@@ -101,26 +127,8 @@ impl Controller {
             return;
         }
         let spt = self.timeline_spt();
-        let settings = &self.settings;
-        let placements = take_placements(
-            Take {
-                tick,
-                length: result.frames as f64 / spt,
-                record_start: self.timeline.record_start,
-            },
-            (settings.loop_range.start(), settings.loop_range.end()),
-            settings.loop_enabled,
-            (self.timeline.punch_in, self.timeline.punch_out),
-            spt / f64::from(rate),
-        );
-        for (track, path) in tracks.into_iter().zip(result.paths) {
-            let kind = ImportKind::Place {
-                track,
-                placements: placements.clone(),
-                replace: true,
-                takes: true,
-            };
-            self.importer.start(path, kind, rate);
-        }
+        let length = result.frames as f64 / spt;
+        let placements = self.placements(tick, length, spt / f64::from(rate));
+        self.import_takes(tracks, result.paths, &placements, rate);
     }
 }

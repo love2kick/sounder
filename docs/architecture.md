@@ -472,7 +472,7 @@ and these connections make a graph without loops:
   has a tail of 10 s for the last clip. A clip player that starts at or
   before its clip start has no declick ramp: the fade in of the clip is the
   ramp, so the first hit of a frozen clip stays sharp.
-- A bounce of a time range (phase 136, `src/controller/mixing/bounce.rs`) uses
+- A bounce of a time range (phase 136, `src/controller/renders/bounce.rs`) uses
   the same render. Its project has only the clip parts in the range (also on
   the member and input tracks). The render starts 2 s before the range on a
   whole frame, so a device with latency gets the first note as in the song, and the
@@ -2471,12 +2471,12 @@ job `engine-release` runs the other engine tests in a release build
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cpu.rs`          | Check of the CPU level at the start           |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, regular work (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
+| `src/controller/`     | Controller: project, regular work (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
 | `src/controller/audio_output.rs`, `audio_output/realtime.rs` | The audio output: start, restart, default device, cue; worker threads and real-time priority |
 | `src/controller/status.rs`, `levels.rs` | The reports of the engine; meters, output peak, limiter gain |
 | `src/controller/transport.rs`, `channels.rs`, `slots.rs` | Play, tempo, loop; volume, mute, solo, returns, sends; the clip slots and their launch |
 | `src/controller/imports.rs`, `notices.rs` | What a finished import does to the project; the messages for the user |
-| `src/controller/undo.rs` | `Controller::edit`: a change of the project with its undo step and the new graph |
+| `src/controller/undo.rs` | `Controller::edit`: a change of the project with its undo step and the new graph. `checkpoint`, undo, redo |
 | `src/controller/plugin_links.rs` | The drags in plugin windows, the automated values of the plugins, the window of a new plugin |
 | `src/controller/journal_tests.rs`, `journal_tests/` | The journal: what each edit method does to the project, the undo history and the engine |
 | `src/choices.rs`, `src/monitor_choices.rs` | An instrument or effect to add; the monitor choices of the settings |
@@ -2503,7 +2503,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/importer.rs`     | Background import of files and the disk thread |
 | `src/overview.rs`     | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
 | `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
-| `src/project_io.rs`   | Data folder, autosave paths and their lock files, recent projects, templates, collect, memory copy of a project, export of the mix, the stems and the session clips |
+| `src/project_io.rs` | Data folder, autosave path, templates, recent projects |
+| `src/project_io/` | Autosave lock, backups, collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
 | `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree |
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
@@ -2604,7 +2605,6 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/layout_lint.rs` | Test: the window sources keep the grid rules |
 | `crates/sounder-ui/src/spectrum.rs` | The spectrum behind the curve of a device (FFT) |
 | `crates/sounder-ui/src/analyzer.rs` | The analysis of the spectrum analyzer device: curves, averages, hold and the lines of the spectrogram |
-| `src/controller/mixing/bounce.rs` | Bounce of a time range to a new track or in place |
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/track_place.rs` | The place and the group of a new track |
 | `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
@@ -2617,7 +2617,12 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/clip_repeat.rs` | How often the clips of the slots play in their lines |
 | `src/controller/arrange_lines.rs` | The lines in order, a part of the grid into the arrangement, a section into the grid |
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
-| `src/controller/mixing.rs` | Group tracks, track outputs, audio inputs, side-chains, track delay, crossfader, track moves, bounce, freeze and flatten |
+| `src/controller/timeline.rs`, `timeline/` | Timeline clip edits; session capture, input monitor, recording, resample, takes, audio slots, warp, warp renders |
+| `src/controller/project.rs`, `project/` | Project file state; open and save, unsaved changes, autosave and its lock, versions, audio files (missing, relink, collect), exports |
+| `src/controller/mixing.rs` | Track outputs, audio inputs, side-chains, track delay, crossfader |
+| `src/controller/groups.rs` | Group tracks and track moves |
+| `src/controller/render_project.rs` | Copies of the project for a render: one track, a stem, the rest, one slot |
+| `src/controller/renders.rs`, `renders/` | Freeze, flatten, bounce and unfreeze; the queue of the renders, their files, their place in the project, the "heavy project" notice |
 | `src/controller/impulse_jobs.rs` | The impulses of the convolution reverbs: worker, new graph, pictures |
 | `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
 | `src/gui/drums.rs`, `src/gui/drums/pads.rs`, `src/gui/drums/pad_editor.rs` | The drum machine: the grid of the pads, the editor of the selected pad |

@@ -18,7 +18,7 @@ use super::backups::{
     is_backup_name, replace_copies, replace_copy_label, write_backup, write_replace_copy,
 };
 use super::collect::{copy_files, free_name, replace_files, used_files};
-use super::export::{EXPORT_CANCELLED, ExportContext, ExportProgress, export, export_in};
+use super::export::{EXPORT_CANCELLED, ExportContext, ExportProgress, Exporter, export_in};
 use super::export_jobs::{range_ticks, session_jobs, stem_path};
 use super::export_render::decoded_loudness;
 use super::export_request::{ExportContent, ExportRange, ExportRequest, Mp3Options};
@@ -352,6 +352,7 @@ fn export_bytes(
     workers: usize,
 ) -> (ExportSummary, Vec<Vec<u8>>) {
     let context = ExportContext {
+        project,
         settings,
         request,
         sample_rate: 48_000,
@@ -361,7 +362,7 @@ fn export_bytes(
         gain: 1.0,
         workers,
     };
-    let summary = export_in(project, &context).unwrap();
+    let summary = export_in(&context).unwrap();
     let bytes = summary.files.iter().map(|f| fs::read(f).unwrap()).collect();
     (summary, bytes)
 }
@@ -569,13 +570,10 @@ fn a_target_without_a_result_gives_a_clear_message() {
     c.add_track(crate::controller::NewTrack::Audio, None)
         .unwrap();
     let run = |request: &ExportRequest, progress: &ExportProgress| {
-        export(
+        Exporter::new(48_000, Catalog::default(), demo_options()).export(
             c.project(),
             c.settings(),
             request,
-            48_000,
-            &Catalog::default(),
-            &demo_options(),
             progress,
         )
     };

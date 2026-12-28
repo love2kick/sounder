@@ -133,7 +133,11 @@ impl Journal<'_> {
         for notice in self.c.take_notices() {
             // The time that a batch of renders took is not in the journal.
             let text = notice.text.split(" frozen (").next().unwrap();
-            let text = self.short(text);
+            // The number of renders at a time depends on the processor.
+            let text = (2..=4).fold(text.to_owned(), |text, n| {
+                text.replace(&format!("up to {n} at a time"), "up to N at a time")
+            });
+            let text = self.short(&text);
             writeln!(self.text, "  message: {text}").unwrap();
         }
     }

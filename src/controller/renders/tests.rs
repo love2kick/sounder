@@ -134,7 +134,7 @@ fn render_project_keeps_only_the_tracks_that_feed_the_track() {
 fn freeze_all_renders_tracks_at_the_same_time_and_tells_the_progress() {
     let (mut c, a, b) = midi_setup();
     c.freeze_all_midi().unwrap();
-    assert_eq!(c.renders_running(), 2, "both tracks render at once");
+    assert_eq!(c.renders.running(), 2, "both tracks render at once");
     let progress = c.render_progress().expect("a batch runs");
     assert_eq!((progress.done, progress.total), (0, 2));
     assert!(c.is_track_rendering(a) && c.is_track_rendering(b));

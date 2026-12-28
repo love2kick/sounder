@@ -1,10 +1,14 @@
 //! Copies of the project for a render: one stem, the tracks that a change can reach, the rest,
 //! and one track or one slot clip alone.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use sounder_engine::{ChannelTarget, EngineSettings, LoopRange, TrackId};
-use sounder_model::{ChannelModel, Crossfade, Project, SlotModel, TrackModel};
+use sounder_model::{
+    AudioTimelineClip, ChannelModel, ClipId, ClipModel, ClipParams, ClipSource, Crossfade, Project,
+    SlotModel, TimelineClip, TimelineContent, TrackModel,
+};
 
 use super::Controller;
 use super::renders::{RenderMode, is_channel_lane};
@@ -88,49 +92,19 @@ impl Controller {
 /// cache of the agent tools keeps it (see `mcp::ears`).
 pub fn stem_project(project: &Project, stem: Stem) -> Project {
     let mut render = project.clone();
-    let mut roots = return_sources(project);
-    match stem {
-        Stem::Track(id) => roots.push(id),
-        Stem::Return(id) => roots.extend(
-            project
-                .tracks()
-                .iter()
-                .filter(|t| t.sends.iter().any(|send| send.target == id))
-                .map(|t| t.id),
-        ),
-    }
-    keep_tracks(&mut render, &feeding_tracks(project, &roots));
+    keep_tracks(
+        &mut render,
+        &feeding_tracks(project, &stem_roots(project, stem)),
+    );
     let others: Vec<TrackId> = render
         .tracks()
         .iter()
         .map(|t| t.id)
         .filter(|t| Stem::Track(*t) != stem)
         .collect();
-    let sink = render.add_track("Stem sink");
-    if let Some(track) = render.track_mut(sink) {
-        track.routing.group = true;
-        track.channel.mute = true;
-    }
-    for other in &others {
-        if let Some(channel) = render.channel_mut(ChannelTarget::Track(*other)) {
-            channel.solo = false;
-        }
-        let member = match stem {
-            Stem::Track(id) => render
-                .track(*other)
-                .is_some_and(|t| t.routing.output == Some(id)),
-            Stem::Return(_) => false,
-        };
-        if !member {
-            let _ = render.set_output(*other, Some(sink));
-        }
-        if let Some(track) = render.track_mut(*other) {
-            match stem {
-                Stem::Return(id) => track.sends.retain(|send| send.target == id),
-                Stem::Track(_) if !member => track.sends.clear(),
-                Stem::Track(_) => {}
-            }
-        }
+    let sink = add_sink(&mut render, "Stem sink");
+    for other in others {
+        quiet_track(&mut render, other, stem, sink);
     }
     if let Stem::Track(id) = stem {
         let _ = render.set_output(id, None);
@@ -143,18 +117,63 @@ pub fn stem_project(project: &Project, stem: Stem) -> Project {
     for ret in returns {
         if let Some(channel) = render.channel_mut(ChannelTarget::Return(ret)) {
             channel.solo = false;
-            if let Stem::Return(id) = stem
-                && id != ret
-            {
-                channel.mute = true;
-            }
-            if Stem::Return(ret) == stem {
-                channel.mute = false;
+            if let Stem::Return(id) = stem {
+                channel.mute = id != ret;
             }
         }
     }
     strip_master(&mut render);
     render
+}
+
+/// Give the tracks that `stem` needs, without their feeders (see [`feeding_tracks`]).
+fn stem_roots(project: &Project, stem: Stem) -> Vec<TrackId> {
+    let mut roots = return_sources(project);
+    match stem {
+        Stem::Track(id) => roots.push(id),
+        Stem::Return(id) => roots.extend(
+            project
+                .tracks()
+                .iter()
+                .filter(|t| t.sends.iter().any(|send| send.target == id))
+                .map(|t| t.id),
+        ),
+    }
+    roots
+}
+
+/// Take the track `other` out of the mix of `stem`: it plays into the muted `sink`, unless it is
+/// a member of the stem. Only its sends that belong to the stem stay.
+fn quiet_track(render: &mut Project, other: TrackId, stem: Stem, sink: TrackId) {
+    if let Some(channel) = render.channel_mut(ChannelTarget::Track(other)) {
+        channel.solo = false;
+    }
+    let member = match stem {
+        Stem::Track(id) => render
+            .track(other)
+            .is_some_and(|t| t.routing.output == Some(id)),
+        Stem::Return(_) => false,
+    };
+    if !member {
+        let _ = render.set_output(other, Some(sink));
+    }
+    if let Some(track) = render.track_mut(other) {
+        match stem {
+            Stem::Return(id) => track.sends.retain(|send| send.target == id),
+            Stem::Track(_) if !member => track.sends.clear(),
+            Stem::Track(_) => {}
+        }
+    }
+}
+
+/// Add a muted group track `name`: the tracks that play into it are not in the mix.
+fn add_sink(render: &mut Project, name: &str) -> TrackId {
+    let sink = render.add_track(name);
+    if let Some(track) = render.track_mut(sink) {
+        track.routing.group = true;
+        track.channel.mute = true;
+    }
+    sink
 }
 
 /// Remove the effects, the channel settings and the automation of the master.
@@ -259,29 +278,35 @@ pub fn live_project(
         let rate = buffer.sample_rate();
         let frames = buffer.frames() as u64;
         let id = render.new_clip_id();
-        render.insert_clip(
-            track,
-            sounder_model::TimelineClip {
-                id,
-                name: "Rest".into(),
-                file: None,
-                content: sounder_model::TimelineContent::Audio(
-                    sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
-                        source: sounder_model::ClipSource::Memory(buffer),
-                        sample_rate: rate,
-                        params: sounder_model::ClipParams {
-                            fade_in: 0,
-                            fade_out: 0,
-                            ..sounder_model::ClipParams::full(frames, start, rate as f32)
-                        },
-                    }),
-                ),
-                color: None,
-                envelopes: Vec::new(),
+        let clip = ClipModel {
+            source: ClipSource::Memory(buffer),
+            sample_rate: rate,
+            params: ClipParams {
+                fade_in: 0,
+                fade_out: 0,
+                ..ClipParams::full(frames, start, rate as f32)
             },
-        );
+        };
+        render.insert_clip(track, audio_clip(id, "Rest".into(), None, clip));
     }
     render
+}
+
+/// Give a timeline clip of the audio `clip` from the file `file`.
+pub(super) fn audio_clip(
+    id: ClipId,
+    name: String,
+    file: Option<PathBuf>,
+    clip: ClipModel,
+) -> TimelineClip {
+    TimelineClip {
+        id,
+        name,
+        file,
+        content: TimelineContent::Audio(AudioTimelineClip::new(clip)),
+        color: None,
+        envelopes: Vec::new(),
+    }
 }
 
 /// Give the project for the render of track `id`: only the signal of the
@@ -313,11 +338,7 @@ pub(super) fn render_project(project: &Project, id: TrackId, mode: RenderMode) -
         .map(|t| t.id)
         .filter(|t| *t != id)
         .collect();
-    let sink = render.add_track("Render sink");
-    if let Some(track) = render.track_mut(sink) {
-        track.routing.group = true;
-        track.channel.mute = true;
-    }
+    let sink = add_sink(&mut render, "Render sink");
     for other in &others {
         // A solo of the user must not silence the render.
         if let Some(channel) = render.channel_mut(ChannelTarget::Track(*other)) {

@@ -32,10 +32,11 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Fast edits with the same `key`, for example a drag, give one step.
-    pub(super) fn merge(self, key: String) -> Self {
+    /// Fast edits with the same `key`, for example a drag, give one step. `None`: the edit is
+    /// its own step.
+    pub(super) fn merge(self, key: impl Into<Option<String>>) -> Self {
         Self {
-            merge: Some(key),
+            merge: key.into(),
             ..self
         }
     }
@@ -137,6 +138,8 @@ impl Controller {
             .collect()
     }
 
+    /// Bring the views and the engine to the project after an undo or a redo. `flags` are the
+    /// arm and monitor settings of each track before the change (see [`Self::track_flags`]).
     ///
     /// `scenes` are the scene row keys before the change: the clips that play
     /// and the playing scene mark keep their rows when the rows moved.

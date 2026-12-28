@@ -9,6 +9,7 @@ use sounder_model::{
 
 use super::capture::Capture;
 use super::takes::{Take, take_name, take_placements, tick_at};
+use super::warp_renders::WarpRenders;
 use crate::controller::warp_queue::{PLAYING, SLOT, TIMELINE, WarpQueue, WarpTarget};
 use crate::controller::{ClipRef, Controller};
 use crate::importer::ImportKind;
@@ -39,7 +40,7 @@ fn wait_for_warp(controller: &mut Controller) {
     let start = Instant::now();
     loop {
         controller.handle_warp_results();
-        if controller.timeline.warp_pending.is_empty() {
+        if controller.warp_renders_pending() == 0 {
             return;
         }
         assert!(
@@ -293,16 +294,16 @@ fn a_drag_of_the_tempo_renders_the_last_tempo() {
     let mut controller = offline_controller();
     let clip = warped_loop(&mut controller);
     wait_for_warp(&mut controller);
-    let before = controller.timeline.warp_renders;
+    let before = controller.timeline.warp.finished();
     // A drag of the tempo field: one tempo change for each frame.
     for step in 1..=20 {
         controller.set_tempo(120.0 + f64::from(step));
     }
-    assert!(controller.timeline.warp_queue.is_holding());
+    assert!(controller.timeline.warp.queue().is_holding());
     wait_for_warp(&mut controller);
     // The first change can start a render at once, then the queue holds
     // the jobs until the drag ends.
-    let renders = controller.timeline.warp_renders - before;
+    let renders = controller.timeline.warp.finished() - before;
     assert!((1..=2).contains(&renders), "{renders} renders");
     let (_, clip) = controller.project.clip(clip).unwrap();
     let TimelineContent::Audio(audio) = &clip.content else {
@@ -362,9 +363,8 @@ fn a_duplicated_clip_renders_for_its_new_tempo() {
 fn a_render_that_panics_leaves_no_pending_render() {
     let mut controller = offline_controller();
     let (tx, rx) = mpsc::channel();
-    controller.timeline.warp_queue =
-        WarpQueue::with_render(tx, |_| panic!("a defect in the render"));
-    controller.timeline.warp_rx = rx;
+    let queue = WarpQueue::with_render(tx, |_| panic!("a defect in the render"));
+    controller.timeline.warp = WarpRenders::with_queue(queue, rx);
     let notices = controller.notices.len();
     let clip = warped_loop(&mut controller);
     assert_eq!(controller.warp_renders_pending(), 1);
@@ -392,14 +392,14 @@ fn a_waiting_render_takes_the_priority_of_a_clip_that_starts_to_play() {
     controller.set_tempo(122.0);
     let target = WarpTarget::Clip(clip);
     assert_eq!(
-        controller.timeline.warp_queue.waiting_priority(target),
+        controller.timeline.warp.queue().waiting_priority(target),
         Some(TIMELINE)
     );
     // The user plays the clip: its waiting render must come first.
     controller.settings.position = 0.0;
     controller.refresh_warp();
     assert_eq!(
-        controller.timeline.warp_queue.waiting_priority(target),
+        controller.timeline.warp.queue().waiting_priority(target),
         Some(PLAYING)
     );
     // The status bar tells the renders of the playing clips apart. The
@@ -414,7 +414,7 @@ fn one_typed_tempo_value_renders_at_once() {
     warped_loop(&mut controller);
     wait_for_warp(&mut controller);
     controller.set_tempo(140.0);
-    assert!(!controller.timeline.warp_queue.is_holding());
+    assert!(!controller.timeline.warp.queue().is_holding());
     assert_eq!(controller.warp_renders_pending(), 1);
 }
 
@@ -601,11 +601,11 @@ fn slots_with_the_same_loop_share_one_render() {
         controller.set_slot_warp(track, scene, Some(120.0)).unwrap();
     }
     wait_for_warp(&mut controller);
-    let before = controller.timeline.warp_renders;
+    let before = controller.timeline.warp.finished();
     controller.set_tempo(140.0);
     wait_for_warp(&mut controller);
     assert_eq!(
-        controller.timeline.warp_renders - before,
+        controller.timeline.warp.finished() - before,
         1,
         "one render for three slots"
     );

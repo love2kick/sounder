@@ -8,7 +8,7 @@
 //! files with this name form: other files in the folder stay.
 //!
 //! The export renders a copy of the project with all audio in memory (see
-//! [`memory_project`]) through its own engine ([`sounder_engine::render_with`]),
+//! [`memory::memory_project`]) through its own engine ([`sounder_engine::render_with`]),
 //! with its own plugin instances.
 //! It runs in a worker thread, never in the audio thread.
 //!
@@ -45,7 +45,7 @@ pub use backups::{
     replace_copies_dir, replace_copy_label, write_backup, write_replace_copy,
 };
 pub use collect::{copy_files, replace_files, used_files};
-pub use export::{EXPORT_CANCELLED, EXPORT_RATE, ExportProgress, export, export_threads};
+pub use export::{EXPORT_CANCELLED, EXPORT_RATE, ExportProgress, Exporter, export_threads};
 pub(crate) use export_jobs::slot_content;
 pub use export_jobs::{range_ticks, session_clips_ticks};
 pub use export_request::{

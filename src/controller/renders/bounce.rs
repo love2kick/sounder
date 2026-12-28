@@ -12,14 +12,11 @@
 //! the range with its tail.
 
 use sounder_core::time::TempoTimeline;
-
-use std::sync::Arc;
-
 use sounder_engine::TrackId;
 use sounder_model::{AutomationTarget, Project, TrackModel};
 
 use super::files::TAIL_SECONDS;
-use super::{QueuedRender, RenderMode, channel_lanes};
+use super::{RenderMode, channel_lanes};
 use crate::controller::render_project::{render_project, sources_of};
 use crate::controller::{Controller, NoticeKind, RenderRegion};
 use crate::project_io::{self, EXPORT_RATE, ExportRange};
@@ -210,18 +207,7 @@ impl Controller {
         for text in self.bounce_warnings(&sources, &bounce, &map) {
             self.notice(NoticeKind::Info, text);
         }
-        self.store_plugin_states();
-        let project = Arc::new(self.project.clone());
-        for (index, &source) in sources.iter().enumerate() {
-            self.mix.queue.push_back(QueuedRender {
-                source,
-                mode: RenderMode::Range(bounce),
-                project: Arc::clone(&project),
-                label: (index == 0).then_some(bounce.label()),
-            });
-        }
-        self.begin_batch(sources.len(), RenderMode::Range(bounce));
-        self.start_next_render();
+        self.start_batch(&sources, RenderMode::Range(bounce), bounce.label());
         self.notice(NoticeKind::Info, format!("{} started.", bounce.label()));
         Ok(sources.len())
     }

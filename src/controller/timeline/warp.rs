@@ -1,9 +1,10 @@
 //! Warp of audio clips: on, off, the original tempo and its length in bars.
 
 use sounder_model::{
-    AudioTimelineClip, ClipId, ClipSource, ClipTempo, TimelineContent, WARP_TEMPO_RANGE,
+    AudioTimelineClip, ClipId, ClipSource, ClipTempo, Project, TimelineContent, WARP_TEMPO_RANGE,
 };
 
+use crate::controller::undo::Step;
 use crate::controller::{ClipRef, Controller, NoticeKind};
 
 impl Controller {
@@ -34,11 +35,8 @@ impl Controller {
         // Only a change of the tempo merges with a drag: "Warp off" or "on" is its own step (D75).
         let merge = (audio.warp.is_some() && bpm.is_some()).then(|| format!("warp clip {id}"));
         self.clip_track(id)?;
-        self.checkpoint("Warp", merge.as_deref());
-        self.project.change_clip(id, |clip| {
-            if let TimelineContent::Audio(audio) = &mut clip.content {
-                audio.warp = bpm;
-            }
+        self.edit(Step::quiet("Warp").merge(merge), |project| {
+            set_clip_warp(project, id, bpm);
         });
         self.refresh_warp();
         self.rebuild_graph();
@@ -100,14 +98,12 @@ impl Controller {
         if changes.is_empty() {
             return Err("Select an audio clip: warp is for audio clips only.".into());
         }
-        self.checkpoint(if on { "Warp on" } else { "Warp off" }, None);
-        for &(id, bpm) in &changes {
-            self.project.change_clip(id, |clip| {
-                if let TimelineContent::Audio(audio) = &mut clip.content {
-                    audio.warp = bpm;
-                }
-            });
-        }
+        let label = if on { "Warp on" } else { "Warp off" };
+        self.edit(Step::quiet(label), |project| {
+            for &(id, bpm) in &changes {
+                set_clip_warp(project, id, bpm);
+            }
+        });
         let count = changes.len();
         let text = match (on, count) {
             (true, 1) => "Warp on: the clip follows the project tempo.".to_owned(),
@@ -187,6 +183,15 @@ impl Controller {
     pub fn clip_tempo(&self, audio: &AudioTimelineClip, start: f64) -> ClipTempo {
         audio.clip_tempo(&self.tempo_timeline(48_000.0), start)
     }
+}
+
+/// Set the original tempo of an audio clip, or turn its warp off (`None`).
+fn set_clip_warp(project: &mut Project, id: ClipId, bpm: Option<f64>) {
+    project.change_clip(id, |clip| {
+        if let TimelineContent::Audio(audio) = &mut clip.content {
+            audio.warp = bpm;
+        }
+    });
 }
 
 /// Give the original tempo of an audio clip from the file `name` for

@@ -266,7 +266,7 @@ pub struct Controller {
     /// The sound that a person tries, and its phrase.
     tries: try_sound::TryState,
     /// The renders and the frozen tracks.
-    mix: renders::MixState,
+    renders: renders::RenderState,
     edits: edits::EditState,
     /// The track with the note repeat on and the step length in ticks.
     note_repeat: Option<(TrackId, f64)>,
@@ -334,7 +334,7 @@ impl Controller {
             monitor: monitor::MonitorControl::default(),
             candidates: Candidates::default(),
             tries: try_sound::TryState::default(),
-            mix: renders::MixState::default(),
+            renders: renders::RenderState::default(),
             edits: edits::EditState::default(),
             notes: notes::ProjectNotes::default(),
             note_repeat: None,

@@ -15,18 +15,19 @@ mod warp_renders;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 
-use sounder_core::input::InputLink;
 use sounder_engine::{BlockStatus, TrackId};
-use sounder_io::record::{AudioRecorder, QueueRecorder};
+use sounder_io::record::AudioRecorder;
 use sounder_model::{ClipId, MIN_CLIP_TICKS, TimelineClip, TimelineContent};
 
-use super::warp_queue::{RenderKey, WarpDone, WarpQueue, WarpTarget};
+use super::undo::Step;
 use super::{Controller, NoticeKind};
 use crate::importer::{ClipPlacement, ImportKind};
 use capture::Capture;
+use input_monitor::InputMonitor;
+use resample::Resample;
+use warp_renders::WarpRenders;
 
 pub(super) use warp::clip_warp_tempo;
 
@@ -36,67 +37,44 @@ pub(super) struct TimelineState {
     pub(super) clipboard: Option<super::clipboard::ClipCopy>,
     /// Tells if the arrangement recording runs.
     pub(super) recording: bool,
-    pub(super) recorder: Option<AudioRecorder>,
-    /// The input stream for the monitoring of audio tracks while no
-    /// recording runs, and the link that it feeds.
-    monitor: Option<(AudioRecorder, Arc<InputLink>)>,
-    /// Tells if the last start of the monitor stream failed. The next try
-    /// comes after the monitoring is off and on again.
-    monitor_failed: bool,
+    recorder: Option<AudioRecorder>,
+    monitor: InputMonitor,
     /// The tracks that get the recorded audio, in the order of the recorder outputs.
-    pub(super) record_tracks: Vec<TrackId>,
-    /// The resample recording of tracks with an input from another track or
-    /// from the master, and its tracks in the order of the outputs.
-    resample: Option<(QueueRecorder, Vec<TrackId>)>,
-    /// The play position of the first resampled frame, from the engine.
-    pub(super) resample_start: Option<f64>,
+    record_tracks: Vec<TrackId>,
+    pub(super) resample: Resample,
     /// The position where the recording started, in ticks.
     record_start: f64,
     /// The number of bars of the count-in before a recording from stop.
     pub(super) count_in: u32,
     /// Tells if a recording keeps only the audio after the loop start (punch in).
-    pub(super) punch_in: bool,
+    punch_in: bool,
     /// Tells if a recording keeps only the audio before the loop end (punch out).
-    pub(super) punch_out: bool,
+    punch_out: bool,
     /// The folder for new recordings.
     pub(super) record_dir: PathBuf,
     /// The input device ID for recordings, or `None` for the default input device.
-    pub(super) input_device: Option<String>,
+    input_device: Option<String>,
     /// The session clip that plays on each track during the arrangement
     /// recording.
-    pub(super) capture: HashMap<TrackId, Capture>,
+    capture: HashMap<TrackId, Capture>,
     /// The timing of the last blocks, for the placement of recordings.
     pub(super) timings: VecDeque<BlockStatus>,
-    pub(super) warp_queue: WarpQueue,
-    warp_rx: Receiver<WarpDone>,
-    /// The warp renders in progress or in the queue: clip, tempo and render key.
-    warp_pending: Vec<RenderKey>,
-    /// The clips and slots of the last render jobs that play now.
-    warp_playing: Vec<WarpTarget>,
-    /// The renders that failed. A clip does not ask again for the same render.
-    warp_failed: Vec<RenderKey>,
-    /// The audio, the tempo key and the render key of the renders in
-    /// progress or in the queue: a clip with the same render waits for it.
-    warp_sources: Vec<(usize, u64, u64)>,
-    /// The number of finished warp renders.
-    warp_renders: usize,
+    pub(super) warp: WarpRenders,
     /// Tells if an imported loop gets warp with its tempo.
     warp_new_loops: bool,
+    /// The number of the recordings, for the names of their files.
     takes: u32,
 }
 
 impl TimelineState {
     pub(super) fn new(record_dir: PathBuf) -> Self {
-        let (warp_tx, warp_rx) = mpsc::channel();
         Self {
             clipboard: None,
             recording: false,
             recorder: None,
-            monitor: None,
-            monitor_failed: false,
+            monitor: InputMonitor::default(),
             record_tracks: Vec::new(),
-            resample: None,
-            resample_start: None,
+            resample: Resample::default(),
             record_start: 0.0,
             count_in: 0,
             punch_in: false,
@@ -105,13 +83,7 @@ impl TimelineState {
             input_device: None,
             capture: HashMap::new(),
             timings: VecDeque::new(),
-            warp_queue: WarpQueue::new(warp_tx),
-            warp_rx,
-            warp_pending: Vec::new(),
-            warp_playing: Vec::new(),
-            warp_failed: Vec::new(),
-            warp_sources: Vec::new(),
-            warp_renders: 0,
+            warp: WarpRenders::default(),
             warp_new_loops: true,
             takes: 0,
         }
@@ -119,6 +91,7 @@ impl TimelineState {
 }
 
 impl Controller {
+    /// Give the track of a clip.
     fn clip_track(&self, id: ClipId) -> Result<TrackId, String> {
         self.project
             .clip(id)
@@ -134,10 +107,10 @@ impl Controller {
         change: impl FnOnce(&mut TimelineClip, f64),
     ) -> Result<(), String> {
         self.clip_track(id)?;
-        self.checkpoint(label, None);
         let tempo = self.settings.tempo;
-        self.project.change_clip(id, |clip| change(clip, tempo));
-        self.rebuild_graph();
+        self.edit(Step::graph(label), |project| {
+            project.change_clip(id, |clip| change(clip, tempo));
+        });
         Ok(())
     }
 
@@ -168,12 +141,12 @@ impl Controller {
                 return Err("A MIDI clip needs a MIDI track, an audio clip an audio track.".into());
             }
         }
-        self.checkpoint("Move clip", None);
-        if let Some((_, mut clip)) = self.project.remove_clip(id) {
-            clip.set_start(start);
-            self.project.insert_clip(to, clip);
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Move clip"), |project| {
+            if let Some((_, mut clip)) = project.remove_clip(id) {
+                clip.set_start(start);
+                project.insert_clip(to, clip);
+            }
+        });
         Ok(())
     }
 
@@ -278,13 +251,13 @@ impl Controller {
             .clip(id)
             .and_then(|(_, clip)| clip.split(at, &map))
             .ok_or("The split position must be inside the clip.")?;
-        self.checkpoint("Split clip", None);
-        right.id = self.project.new_clip_id();
-        let right_id = right.id;
-        self.project.change_clip(id, |clip| *clip = left);
-        self.project.insert_clip(track, right);
-        self.rebuild_graph();
-        Ok(right_id)
+        Ok(self.edit(Step::graph("Split clip"), |project| {
+            right.id = project.new_clip_id();
+            let right_id = right.id;
+            project.change_clip(id, |clip| *clip = left);
+            project.insert_clip(track, right);
+            right_id
+        }))
     }
 
     /// Put a copy of a clip directly after it. Give the ID of the copy.
@@ -302,6 +275,7 @@ impl Controller {
         self.paste(track, end, clip, "Duplicate clip")
     }
 
+    /// Put `clip` on a track at `at` ticks with a new ID, as the undo step `label`.
     fn paste(
         &mut self,
         track: TrackId,
@@ -316,13 +290,13 @@ impl Controller {
         if target.is_midi() != matches!(clip.content, TimelineContent::Midi(_)) {
             return Err("A MIDI clip needs a MIDI track, an audio clip an audio track.".into());
         }
-        self.checkpoint(label, None);
-        clip.id = self.project.new_clip_id();
-        clip.set_start(at);
-        let id = clip.id;
-        self.project.insert_clip(track, clip);
-        self.rebuild_graph();
-        Ok(id)
+        Ok(self.edit(Step::graph(label), |project| {
+            clip.id = project.new_clip_id();
+            clip.set_start(at);
+            let id = clip.id;
+            project.insert_clip(track, clip);
+            id
+        }))
     }
 
     /// Remove a clip from the timeline.
@@ -332,9 +306,9 @@ impl Controller {
     /// Gives a message if the clip does not exist.
     pub fn delete_clip(&mut self, id: ClipId) -> Result<(), String> {
         self.clip_track(id)?;
-        self.checkpoint("Delete clip", None);
-        self.project.remove_clip(id);
-        self.rebuild_graph();
+        self.edit(Step::graph("Delete clip"), |project| {
+            project.remove_clip(id);
+        });
         Ok(())
     }
 

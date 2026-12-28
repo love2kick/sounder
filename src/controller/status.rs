@@ -63,7 +63,7 @@ impl Controller {
     /// `later`.
     fn take_status(&mut self, status: Status, latency: u64, later: &mut Later) {
         match status {
-            Status::ResampleStarted(position) => self.timeline.resample_start = Some(position),
+            Status::ResampleStarted(position) => self.timeline.resample.started_at(position),
             Status::MasterLoudness(loudness) => {
                 self.monitor.note_mix(&loudness);
                 self.levels.set_master_loudness(loudness);

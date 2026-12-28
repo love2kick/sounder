@@ -25,7 +25,7 @@ pub struct ExportSummary {
     /// The loudness of an MP3 mix before the encoder (after the margin), or
     /// `None` for other files.
     pub encoder_input: Option<sounder_engine::Loudness>,
-    /// The margin of an MP3 export in dB (see [`Mp3Options::margin_db`]), 0 for other files.
+    /// The margin of an MP3 export in dB (see [`super::Mp3Options::margin_db`]), 0 for other files.
     pub margin_db: f32,
     /// What the loudness target did, or `None` without a target.
     pub target: Option<LoudnessResult>,

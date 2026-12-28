@@ -7,7 +7,6 @@ use sounder_dsp::loudness::LoudnessMeter;
 use sounder_engine::{RenderSettings, render_with};
 use sounder_io::export::AudioExport;
 use sounder_io::import::{ImportOptions, ImportedSource, import_audio_file};
-use sounder_model::Project;
 use sounder_plugin::PluginHost;
 
 use super::export::{EXPORT_CANCELLED, EXPORT_CHANNELS, ExportContext, measure};
@@ -32,14 +31,13 @@ pub(super) struct Rendered {
 /// Gives a message if the file cannot be written or the export is
 /// cancelled. Then the file is removed.
 pub(super) fn render_job(
-    project: &Project,
     job: &ExportJob,
     context: &ExportContext<'_>,
     workers: usize,
     mut meter: Option<&mut LoudnessMeter>,
     done: impl FnMut(f32),
 ) -> Result<Rendered, String> {
-    let mut file = create_file(project, job, context)?;
+    let mut file = create_file(job, context)?;
     let mut scaled = Vec::new();
     let mut peak = 0.0_f32;
     let rendered = render_audio(
@@ -89,14 +87,16 @@ fn remove_unfinished(path: &Path) {
 
 /// Make the file of `job` with the format and the tags of the export.
 pub(super) fn create_file(
-    project: &Project,
     job: &ExportJob,
     context: &ExportContext<'_>,
 ) -> Result<AudioExport, String> {
     let request = context.request;
-    let mp3 = request
-        .mp3
-        .settings(&job.path, request.content, project, context.settings.tempo);
+    let mp3 = request.mp3.settings(
+        &job.path,
+        request.content,
+        context.project,
+        context.settings.tempo,
+    );
     AudioExport::create(
         &job.path,
         request.file_type,

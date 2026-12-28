@@ -2,16 +2,15 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, mpsc};
-use std::thread;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use sounder_model::project_file::write_atomic;
 
 use super::{TextMaker, project_name_of};
 use crate::controller::Controller;
-use crate::project_io::{self, AutosaveLock, autosave_path, lock_owner, process_runs};
+use crate::project_io::{AutosaveLock, autosave_path, lock_owner, process_runs};
 
 /// The time between two checks for an autosave.
 pub(super) const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
@@ -28,9 +27,70 @@ enum AutosaveDone {
     Failed(String),
 }
 
-/// An autosave on a worker thread.
-pub(super) struct AutosaveJob {
-    done: Receiver<AutosaveDone>,
+/// The autosave of the project: its text, its time and its owner.
+pub(super) struct Autosave {
+    /// The text of the last autosave.
+    text: Arc<str>,
+    /// The result of the autosave that a worker thread makes now.
+    job: Option<Receiver<AutosaveDone>>,
+    /// The time of the next autosave.
+    next: Instant,
+    /// Tells if the stop keeps the autosave: a stop by the system with unsaved
+    /// changes wrote it for the recovery at the next start.
+    keep: bool,
+    /// The lock of the autosave that this Sounder writes, or `None`.
+    lock: Option<AutosaveLock>,
+    /// The project file and the process ID of another Sounder that has the
+    /// project open, until the user answers the question.
+    elsewhere: Option<(PathBuf, u32)>,
+    /// Tells if the user chose "Open it here too": this Sounder then writes the
+    /// autosave although another Sounder holds its lock.
+    share: bool,
+}
+
+impl Default for Autosave {
+    fn default() -> Self {
+        Self {
+            text: Arc::from(""),
+            job: None,
+            next: Instant::now() + AUTOSAVE_INTERVAL,
+            keep: false,
+            lock: None,
+            elsewhere: None,
+            share: false,
+        }
+    }
+}
+
+impl Autosave {
+    /// Take the text of a save or an open: an autosave with this text is not necessary.
+    pub(super) fn set_text(&mut self, text: Arc<str>) {
+        self.text = text;
+    }
+
+    /// Tell if this Sounder holds the lock of the file `autosave`.
+    fn locks(&self, autosave: &Path) -> bool {
+        (self.lock.as_ref()).is_some_and(|lock| lock.autosave() == autosave)
+    }
+}
+
+/// What the tests see and set.
+#[cfg(test)]
+impl Autosave {
+    /// Make the next tick write an autosave.
+    pub(super) fn set_due(&mut self) {
+        self.next = Instant::now();
+    }
+
+    /// The text of the last autosave.
+    pub(super) fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// Tell if a worker makes an autosave.
+    pub(super) fn is_running(&self) -> bool {
+        self.job.is_some()
+    }
 }
 
 impl Controller {
@@ -38,6 +98,7 @@ impl Controller {
     /// project open, or `None`. `main` sets it at the start.
     pub fn open_elsewhere(&self) -> Option<(&Path, u32)> {
         self.file
+            .autosave
             .elsewhere
             .as_ref()
             .map(|(path, pid)| (path.as_path(), *pid))
@@ -45,7 +106,7 @@ impl Controller {
 
     /// Tell that another Sounder (process `pid`) has the project file `path` open.
     pub fn set_open_elsewhere(&mut self, path: PathBuf, pid: u32) {
-        self.file.elsewhere = Some((path, pid));
+        self.file.autosave.elsewhere = Some((path, pid));
     }
 
     /// Answer the question about a project that another Sounder has open:
@@ -55,14 +116,14 @@ impl Controller {
     ///
     /// Gives a message if the copy cannot be read.
     pub fn answer_open_elsewhere(&mut self, copy: bool) -> Result<(), String> {
-        let Some((path, _)) = self.file.elsewhere.take() else {
+        let Some((path, _)) = self.file.autosave.elsewhere.take() else {
             return Ok(());
         };
         if copy {
             let name = format!("{} (copy)", project_name_of(&path));
             self.open_template(&path, &name)?;
         } else {
-            self.file.share_autosave = true;
+            self.file.autosave.share = true;
         }
         // The next autosave check takes the lock of the copy.
         Ok(())
@@ -73,55 +134,65 @@ impl Controller {
     /// holds stays with it. `main` calls this at the start, the autosave
     /// check later.
     pub fn keep_autosave_lock(&mut self) {
-        if self.file.elsewhere.is_some() {
+        if self.file.autosave.elsewhere.is_some() {
             // Wait for the answer of the user.
             return;
         }
         let autosave = autosave_path(self.file.path.as_deref());
-        if self
-            .file
-            .lock
-            .as_ref()
-            .is_some_and(|lock| lock.autosave() == autosave)
-        {
+        if self.file.autosave.locks(&autosave) {
             return;
         }
-        self.file.lock = None;
+        self.file.autosave.lock = None;
         if lock_owner(&autosave, process_runs).is_some() {
             return;
         }
         match AutosaveLock::take(&autosave) {
-            Ok(lock) => self.file.lock = Some(lock),
+            Ok(lock) => self.file.autosave.lock = Some(lock),
             Err(error) => tracing::warn!(%error, "Cannot lock the autosave"),
         }
+    }
+
+    /// Follow a new project file: ask about another Sounder that has the project open, and
+    /// take the lock of the new autosave.
+    pub(super) fn follow_project_file(&mut self) {
+        // Another running Sounder with this project: ask before both write one autosave (D83).
+        self.file.autosave.share = false;
+        let Some(path) = self.file.path.clone() else {
+            // A project without a file waits for the next check: the tests do not lock the
+            // autosave of the data folder of the user.
+            return;
+        };
+        if let Some(pid) = lock_owner(&autosave_path(Some(&path)), process_runs) {
+            self.file.autosave.elsewhere = Some((path, pid));
+        }
+        // The lock follows a Save As or an Open at once, not at the next check.
+        self.keep_autosave_lock();
     }
 
     /// Tell if another running Sounder owns the autosave of the project: this
     /// Sounder then neither writes nor deletes it.
     fn autosave_of_other(&self) -> bool {
         let autosave = autosave_path(self.file.path.as_deref());
-        let ours = (self.file.lock.as_ref()).is_some_and(|lock| lock.autosave() == autosave);
-        if self.file.share_autosave || ours {
+        if self.file.autosave.share || self.file.autosave.locks(&autosave) {
             return false;
         }
-        self.file.elsewhere.is_some()
-            || project_io::lock_owner(&autosave, project_io::process_runs).is_some()
+        self.file.autosave.elsewhere.is_some() || lock_owner(&autosave, process_runs).is_some()
     }
 
     /// Stop the autosave for a test: the autosave file of the user stays as it is.
     #[cfg(test)]
     pub(crate) fn stop_autosave(&mut self) {
-        self.file.next_autosave = Instant::now() + Duration::from_secs(365 * 24 * 3600);
+        self.file.autosave.next = Instant::now() + Duration::from_secs(365 * 24 * 3600);
     }
 
     /// Start an autosave on a worker thread when the project changed, and
     /// take the result of the last one. `tick` calls this.
     pub(in crate::controller) fn autosave_tick(&mut self) {
         self.poll_autosave_job(false);
-        if Instant::now() < self.file.next_autosave || self.file.texts.autosave.is_some() {
+        if Instant::now() < self.file.autosave.next || self.file.autosave.job.is_some() {
             return;
         }
-        self.file.next_autosave = Instant::now() + AUTOSAVE_INTERVAL;
+        self.file.autosave.next = Instant::now() + AUTOSAVE_INTERVAL;
         self.keep_autosave_lock();
         if self.autosave_of_other() {
             return;
@@ -130,8 +201,8 @@ impl Controller {
             self.store_plugin_states();
         }
         let make = self.text_maker(self.file.path.as_deref().and_then(Path::parent));
-        let saved = Arc::clone(&self.file.saved_text);
-        let last = Arc::clone(&self.file.autosave_text);
+        let saved = Arc::clone(self.file.unsaved.saved_text());
+        let last = Arc::clone(&self.file.autosave.text);
         let path = autosave_path(self.file.path.as_deref());
         let wake = self.wake.clone();
         let (tx, rx) = mpsc::channel();
@@ -139,41 +210,37 @@ impl Controller {
             let _ = tx.send(write_autosave(make, &saved, &last, &path));
             wake.wake();
         };
-        if self.file.texts.inline {
-            work();
-        } else {
-            thread::spawn(work);
-        }
-        self.file.texts.autosave = Some(AutosaveJob { done: rx });
+        self.file.run_text_job(work);
+        self.file.autosave.job = Some(rx);
         self.poll_autosave_job(false);
     }
 
     /// Take the result of the autosave on the worker thread. `wait` waits
     /// for it: a stop, a save and an open must not race with the write.
     fn poll_autosave_job(&mut self, wait: bool) {
-        let Some(job) = &self.file.texts.autosave else {
+        let Some(done) = &self.file.autosave.job else {
             return;
         };
         let done = if wait {
-            job.done.recv().ok()
+            done.recv().ok()
         } else {
-            match job.done.try_recv() {
+            match done.try_recv() {
                 Ok(done) => Some(done),
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(mpsc::TryRecvError::Disconnected) => None,
             }
         };
-        self.file.texts.autosave = None;
+        self.file.autosave.job = None;
         match done {
             Some(AutosaveDone::Clean(text)) => {
-                if *text != *self.file.autosave_text {
+                if *text != *self.file.autosave.text {
                     self.remove_autosave();
-                    self.file.autosave_text = text;
+                    self.file.autosave.text = text;
                 }
             }
             Some(AutosaveDone::Written(text)) => {
                 tracing::debug!("Autosave");
-                self.file.autosave_text = text;
+                self.file.autosave.text = text;
             }
             Some(AutosaveDone::Failed(error)) => {
                 tracing::warn!(%error, "Cannot write the autosave");
@@ -192,18 +259,18 @@ impl Controller {
     pub fn autosave_now(&mut self) {
         self.drop_try();
         self.finish_autosave_job();
-        let inline = std::mem::replace(&mut self.file.texts.inline, true);
-        self.file.next_autosave = Instant::now();
+        let inline = std::mem::replace(&mut self.file.inline_texts, true);
+        self.file.autosave.next = Instant::now();
         self.autosave_tick();
-        self.file.texts.inline = inline;
-        self.file.keep_autosave = *self.file.autosave_text != *self.file.saved_text;
+        self.file.inline_texts = inline;
+        self.file.autosave.keep = *self.file.autosave.text != **self.file.unsaved.saved_text();
     }
 
     /// Delete the autosave file at a clean stop, unless [`Self::autosave_now`]
     /// wrote it for the recovery.
     pub(in crate::controller) fn remove_autosave_at_stop(&mut self) {
         self.finish_autosave_job();
-        if !self.file.keep_autosave {
+        if !self.file.autosave.keep {
             self.remove_autosave();
         }
     }

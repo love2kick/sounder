@@ -4,6 +4,8 @@ use sounder_engine::TrackId;
 use sounder_model::{AudioTimelineClip, ClipSource, SlotClip, WARP_TEMPO_RANGE};
 
 use super::warp::clip_warp_tempo;
+use crate::controller::edits::{MAX_FADE_MS, MAX_TRANSPOSE};
+use crate::controller::undo::Step;
 use crate::controller::{Controller, NoticeKind};
 
 impl Controller {
@@ -29,18 +31,19 @@ impl Controller {
         track: TrackId,
         scene: usize,
         label: &str,
-        merge: Option<&str>,
+        merge: Option<String>,
         change: impl FnOnce(&mut AudioTimelineClip),
     ) -> Result<(), String> {
         self.slot_audio(track, scene)?;
-        self.checkpoint(label, merge);
-        if let Some(slot) = self.project.slot_mut(track, scene)
-            && let SlotClip::Audio(audio) = &mut slot.clip
-        {
-            // The render stays until a new one comes: `render_key` tells if
-            // the change needs one (D79).
-            change(audio);
-        }
+        self.edit(Step::quiet(label).merge(merge), |project| {
+            if let Some(slot) = project.slot_mut(track, scene)
+                && let SlotClip::Audio(audio) = &mut slot.clip
+            {
+                // The render stays until a new one comes: `render_key` tells if
+                // the change needs one (D79).
+                change(audio);
+            }
+        });
         self.refresh_warp();
         self.rebuild_graph();
         Ok(())
@@ -76,9 +79,7 @@ impl Controller {
             return Err("The original tempo must be 20 to 999 BPM.".into());
         }
         let merge = (old.is_some() && bpm.is_some()).then(|| format!("warp slot {track} {scene}"));
-        self.edit_slot_audio(track, scene, "Warp", merge.as_deref(), |audio| {
-            audio.warp = bpm
-        })
+        self.edit_slot_audio(track, scene, "Warp", merge, |audio| audio.warp = bpm)
     }
 
     /// Turn warp on for the audio clip of a slot with the original tempo of
@@ -130,10 +131,7 @@ impl Controller {
         semitones: f32,
     ) -> Result<(), String> {
         self.slot_in_memory(track, scene)?;
-        let semitones = semitones.round().clamp(
-            -crate::controller::edits::MAX_TRANSPOSE,
-            crate::controller::edits::MAX_TRANSPOSE,
-        );
+        let semitones = semitones.round().clamp(-MAX_TRANSPOSE, MAX_TRANSPOSE);
         self.edit_slot_audio(track, scene, "Clip transpose", None, |audio| {
             audio.transpose = semitones
         })
@@ -169,9 +167,7 @@ impl Controller {
         fade_out_ms: f32,
     ) -> Result<(), String> {
         let rate = self.slot_audio(track, scene)?.clip.sample_rate as f32;
-        let frames = |ms: f32| {
-            (ms.clamp(0.0, crate::controller::edits::MAX_FADE_MS) / 1_000.0 * rate).round() as u32
-        };
+        let frames = |ms: f32| (ms.clamp(0.0, MAX_FADE_MS) / 1_000.0 * rate).round() as u32;
         let (fade_in, fade_out) = (frames(fade_in_ms), frames(fade_out_ms));
         self.edit_slot_audio(track, scene, "Clip fades", None, |audio| {
             audio.clip.params.fade_in = fade_in;

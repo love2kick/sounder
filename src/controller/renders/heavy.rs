@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 
 use sounder_engine::TrackId;
 
+use crate::controller::load::whole;
 use crate::controller::{Controller, NoticeKind};
 
 /// The engine load from which the project is heavy.
@@ -13,34 +14,51 @@ const HEAVY_TIME: Duration = Duration::from_secs(5);
 /// The shortest time between two "heavy project" notices.
 const HEAVY_REPEAT: Duration = Duration::from_secs(120);
 
+/// How long the engine load is high, and when the user got the notice.
+#[derive(Default)]
+pub(super) struct HeavyWatch {
+    /// The time since the load is over [`HEAVY_LOAD`], or `None`.
+    since: Option<Instant>,
+    /// The time of the last notice, or `None`.
+    told: Option<Instant>,
+}
+
+impl HeavyWatch {
+    /// Follow the load at the time `now`: `heavy` tells if it is over [`HEAVY_LOAD`]. Tell if
+    /// the user gets the notice now.
+    fn is_due(&mut self, heavy: bool, now: Instant) -> bool {
+        if !heavy {
+            self.since = None;
+            return false;
+        }
+        let since = *self.since.get_or_insert(now);
+        let told_lately = self
+            .told
+            .is_some_and(|told| now.duration_since(told) < HEAVY_REPEAT);
+        if now.duration_since(since) < HEAVY_TIME || told_lately {
+            return false;
+        }
+        self.told = Some(now);
+        true
+    }
+}
+
 impl Controller {
     /// Give a notice when the engine load stays over [`HEAVY_LOAD`] for
     /// [`HEAVY_TIME`] while the transport plays: it names the three tracks
     /// with the highest load and the way to freeze them.
     pub(in crate::controller) fn check_heavy(&mut self, now: Instant) {
         let load = &self.load;
-        if !load.playing || load.average < HEAVY_LOAD {
-            self.mix.heavy_since = None;
+        let heavy = load.playing && load.average >= HEAVY_LOAD;
+        if !self.renders.heavy.is_due(heavy, now) {
             return;
         }
-        let since = *self.mix.heavy_since.get_or_insert(now);
-        let told_lately = self
-            .mix
-            .heavy_told
-            .is_some_and(|told| now.duration_since(told) < HEAVY_REPEAT);
-        if now.duration_since(since) < HEAVY_TIME || told_lately {
-            return;
-        }
-        self.mix.heavy_told = Some(now);
         let names: Vec<String> = self
             .heaviest_tracks(3)
             .into_iter()
             .filter_map(|id| {
                 let name = &self.project.track(id)?.name;
-                Some(format!(
-                    "{name} {}",
-                    crate::controller::load::whole(load.track(id))
-                ))
+                Some(format!("{name} {}", whole(load.track(id))))
             })
             .collect();
         let costly = if names.is_empty() {

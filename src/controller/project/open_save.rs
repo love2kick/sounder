@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use sounder_core::file_name;
 use sounder_core::time::TimeSignature;
@@ -10,6 +9,7 @@ use sounder_engine::{Command, LoopRange};
 use sounder_model::project_file::write_atomic;
 use sounder_model::{LoadedProject, Project, ProjectFile, TransportFile};
 
+use super::audio_files::AudioFiles;
 use super::{UNTITLED, project_name_of, read_project, transport_file};
 use crate::controller::{Controller, ImportKind, NoticeKind};
 use crate::project_io::{self, add_recent_project};
@@ -213,10 +213,7 @@ impl Controller {
             .map_or_else(|| "Recovered".to_owned(), project_name_of);
         self.file.path = project;
         self.file.name = name;
-        // A text that no save gives: the project shows unsaved changes.
-        self.file.saved_text = Arc::from("");
-        self.file.saved_key = None;
-        self.file.dirty = None;
+        self.file.unsaved.forget_saved();
         self.notice(
             NoticeKind::Info,
             format!("Recovered {}.", autosave.display()),
@@ -269,9 +266,7 @@ impl Controller {
         self.notes.load(notes, last_edits);
         self.automation.touches.clear();
         self.automation.moved.clear();
-        self.file.missing.clear();
-        self.file.stream_warp_told = false;
-        self.file.waiting.clear();
+        self.file.audio = AudioFiles::default();
         self.apply_transport(&transport);
         self.rebuild_graph();
         self.check_route_ports();
@@ -290,6 +285,7 @@ impl Controller {
         }
     }
 
+    /// Take the transport settings of a project file and go to the start.
     fn apply_transport(&mut self, transport: &TransportFile) {
         self.apply_tempo(transport.tempo);
         if let Some(signature) = TimeSignature::new(transport.numerator, transport.denominator) {

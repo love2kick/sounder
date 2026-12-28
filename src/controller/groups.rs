@@ -3,6 +3,7 @@
 use sounder_engine::TrackId;
 use sounder_model::Project;
 
+use super::undo::Step;
 use super::{Controller, DropPlan};
 
 /// The place where the user drops a dragged track.
@@ -29,19 +30,10 @@ impl Controller {
         if let Some(missing) = members.iter().find(|m| self.project.track(**m).is_none()) {
             return Err(format!("Track {missing} is gone. Select another track."));
         }
-        self.checkpoint("Group tracks", None);
-        let name = format!(
-            "Group {}",
-            self.project
-                .tracks()
-                .iter()
-                .filter(|t| t.routing.group)
-                .count()
-                + 1
-        );
-        let id = self.project.add_group(name, index, members);
-        self.rebuild_graph();
-        Ok(id)
+        Ok(self.edit(Step::graph("Group tracks"), |project| {
+            let groups = project.tracks().iter().filter(|t| t.routing.group).count();
+            project.add_group(format!("Group {}", groups + 1), index, members)
+        }))
     }
 
     /// Remove a group track. Its member tracks send their output to the output of the group.
@@ -125,11 +117,11 @@ impl Controller {
         if from == index || from + 1 == index {
             return Ok(());
         }
-        self.checkpoint("Move track", None);
         // An index after the track counts without the track.
         let to = if index > from { index - 1 } else { index };
-        self.project.move_track(id, to);
-        self.rebuild_graph();
+        self.edit(Step::graph("Move track"), |project| {
+            project.move_track(id, to);
+        });
         Ok(())
     }
 
@@ -217,9 +209,7 @@ impl Controller {
             (true, Some(_)) => "Move track into group",
             (true, None) => "Move track out of group",
         };
-        self.checkpoint(label, None);
-        self.project = next;
-        self.rebuild_graph();
+        self.edit(Step::graph(label), |project| *project = next);
         Ok(Some(plan.done))
     }
 }

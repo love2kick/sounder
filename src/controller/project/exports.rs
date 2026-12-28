@@ -1,8 +1,8 @@
 //! The export: its start on a worker thread, its progress and its result.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::Receiver;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use sounder_core::file_name;
@@ -11,7 +11,9 @@ use sounder_io::import::ImportOptions;
 use sounder_model::Project;
 
 use crate::controller::{Controller, NoticeKind};
-use crate::project_io::{self, EXPORT_RATE, ExportProgress, ExportRequest, ExportSummary};
+use crate::project_io::{
+    self, EXPORT_RATE, ExportProgress, ExportRequest, ExportSummary, Exporter,
+};
 
 /// An export in a worker thread.
 pub(super) struct ExportJob {
@@ -19,10 +21,22 @@ pub(super) struct ExportJob {
     done: Receiver<Result<ExportSummary, String>>,
 }
 
+/// The running export and the result of the last one.
+#[derive(Default)]
+pub(super) struct Exports {
+    job: Option<ExportJob>,
+    /// The loudness of the last finished mix export, or `None`.
+    loudness: Option<sounder_engine::Loudness>,
+    /// The text of the loudness target of the last export, if it had one.
+    target: Option<String>,
+    /// The first file of the last finished export, for "Show in folder".
+    first_file: Option<PathBuf>,
+}
+
 impl Controller {
     /// The part of the running export that is done (0 to 1), or `None` without an export.
     pub fn export_progress(&self) -> Option<f32> {
-        let job = self.file.export.as_ref()?;
+        let job = self.file.exports.job.as_ref()?;
         Some(job.progress.fraction())
     }
 
@@ -30,7 +44,7 @@ impl Controller {
     /// removed, and a notice says that the export was cancelled. Nothing
     /// happens without an export.
     pub fn cancel_export(&self) {
-        if let Some(job) = &self.file.export {
+        if let Some(job) = &self.file.exports.job {
             job.progress.cancel();
         }
     }
@@ -42,7 +56,7 @@ impl Controller {
     ///
     /// Gives a message if an export runs already.
     pub fn start_export(&mut self, request: ExportRequest) -> Result<(), String> {
-        if self.file.export.is_some() {
+        if self.file.exports.job.is_some() {
             return Err("An export runs already.".into());
         }
         self.stop_try();
@@ -53,7 +67,7 @@ impl Controller {
             // The receiver is gone only when Sounder stops.
             let _ = tx.send(task());
         });
-        self.file.export = Some(ExportJob { progress, done: rx });
+        self.file.exports.job = Some(ExportJob { progress, done: rx });
         self.notice(NoticeKind::Info, "Export started.".into());
         Ok(())
     }
@@ -94,11 +108,8 @@ impl Controller {
     /// plugins and the import options. The worker can make the project later.
     pub fn exporter(&self) -> Exporter {
         let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
-        Exporter {
-            rate,
-            plugins: self.plugins.catalog().clone(),
-            options: self.importer.options(rate),
-        }
+        let plugins = self.plugins.catalog().clone();
+        Exporter::new(rate, plugins, self.importer.options(rate))
     }
 
     /// The import options of the disk thread for audio at `sample_rate` Hz.
@@ -108,7 +119,7 @@ impl Controller {
 
     /// The first file of the last finished export, or `None`.
     pub fn last_export_file(&self) -> Option<&Path> {
-        self.file.last_export_file.as_deref()
+        self.file.exports.first_file.as_deref()
     }
 
     /// Give the file of an export without a file dialog: the project name in
@@ -131,18 +142,18 @@ impl Controller {
 
     /// The integrated loudness and the true peak of the last finished mix export, or `None`.
     pub fn last_export_loudness(&self) -> Option<sounder_engine::Loudness> {
-        self.file.last_export
+        self.file.exports.loudness
     }
 
     /// Give the text of the loudness target of the last export, or `None`
     /// if it had no target.
     pub fn last_export_target(&self) -> Option<&str> {
-        self.file.last_export_target.as_deref()
+        self.file.exports.target.as_deref()
     }
 
     /// Give the result of a finished export as a notice. `tick` calls this.
     pub(in crate::controller) fn poll_export(&mut self) {
-        let Some(job) = &self.file.export else {
+        let Some(job) = &self.file.exports.job else {
             return;
         };
         let result = match job.done.try_recv() {
@@ -160,7 +171,7 @@ impl Controller {
     /// unfinished file. Call it before Sounder stops: else the export thread
     /// ends with the process and leaves its temporary file (D104).
     pub fn wait_export(&mut self, cancel: bool) {
-        let Some(job) = &self.file.export else {
+        let Some(job) = &self.file.exports.job else {
             return;
         };
         if cancel {
@@ -175,12 +186,12 @@ impl Controller {
 
     /// Forget the running export and give its result as a notice.
     fn finish_export(&mut self, result: Result<ExportSummary, String>) {
-        self.file.export = None;
+        self.file.exports.job = None;
         match result {
             Ok(summary) => {
-                self.file.last_export = summary.loudness;
-                self.file.last_export_target = summary.target_text();
-                self.file.last_export_file = summary.files.first().cloned();
+                self.file.exports.loudness = summary.loudness;
+                self.file.exports.target = summary.target_text();
+                self.file.exports.first_file = summary.files.first().cloned();
                 self.notice(NoticeKind::Info, export_text(&summary));
             }
             Err(message) if message == project_io::EXPORT_CANCELLED => {
@@ -199,19 +210,7 @@ pub fn export_text(summary: &ExportSummary) -> String {
         .iter()
         .map(|f| f.display().to_string())
         .collect();
-    let loudness = summary.loudness.map_or_else(String::new, |l| {
-        format!(
-            " Loudness {} LUFS, true peak {} dBTP{}.",
-            loudness_text(l.integrated),
-            loudness_text(l.true_peak),
-            summary
-                .encoder_input
-                .map_or_else(String::new, |input| format!(
-                    " (the decoded MP3, {} dBTP before the encoder)",
-                    loudness_text(input.true_peak)
-                ))
-        )
-    });
+    let loudness = loudness_part(summary);
     let warning = summary
         .target_text()
         .or_else(|| summary.lossy_warning())
@@ -226,6 +225,24 @@ pub fn export_text(summary: &ExportSummary) -> String {
         summary.seconds,
         summary.speed(),
         threads_text(summary.threads)
+    )
+}
+
+/// Give the part of [`export_text`] with the loudness of a mix, or an empty text.
+fn loudness_part(summary: &ExportSummary) -> String {
+    let Some(loudness) = summary.loudness else {
+        return String::new();
+    };
+    let encoder = summary.encoder_input.map_or_else(String::new, |input| {
+        format!(
+            " (the decoded MP3, {} dBTP before the encoder)",
+            loudness_text(input.true_peak)
+        )
+    });
+    format!(
+        " Loudness {} LUFS, true peak {} dBTP{encoder}.",
+        loudness_text(loudness.integrated),
+        loudness_text(loudness.true_peak)
     )
 }
 
@@ -253,38 +270,5 @@ fn loudness_text(value: f32) -> String {
         format!("{value:.1}")
     } else {
         "none".to_owned()
-    }
-}
-
-/// The parts of the controller that an export on a worker thread needs.
-#[derive(Clone)]
-pub struct Exporter {
-    rate: u32,
-    plugins: sounder_plugin::Catalog,
-    options: ImportOptions,
-}
-
-impl Exporter {
-    /// Export `project` with the transport `settings` (see [`project_io::export`]).
-    ///
-    /// # Errors
-    ///
-    /// Gives a message if a file cannot be written or the export is cancelled.
-    pub fn export(
-        &self,
-        project: &Project,
-        settings: &EngineSettings,
-        request: &ExportRequest,
-        progress: &ExportProgress,
-    ) -> Result<ExportSummary, String> {
-        project_io::export(
-            project,
-            settings,
-            request,
-            self.rate,
-            &self.plugins,
-            &self.options,
-            progress,
-        )
     }
 }

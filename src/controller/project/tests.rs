@@ -83,7 +83,7 @@ fn big_project_costs() {
         c.checkpoint("x", None);
         let checkpoint = ms(t);
         let t = Instant::now();
-        c.file.dirty = None;
+        c.forget_dirty_check();
         let _ = c.is_dirty();
         let dirty = ms(t);
         // The part of the window thread: the copy for the worker.
@@ -148,11 +148,11 @@ fn the_texts_of_the_check_and_the_autosave_come_from_a_worker() {
     let (mut c, ..) = saved_edit_project();
     let path = c.save_project(Some(dir.join("song"))).unwrap();
     let autosave = project_io::autosave_path(Some(&path));
-    c.file.texts.inline = false;
+    c.file.inline_texts = false;
     let settle = |c: &mut Controller| {
         for _ in 0..2_000 {
             let dirty = c.is_dirty();
-            if c.file.texts.dirty.is_none() {
+            if !c.file.unsaved.is_checking() {
                 return dirty;
             }
             std::thread::sleep(Duration::from_millis(1));
@@ -168,19 +168,19 @@ fn the_texts_of_the_check_and_the_autosave_come_from_a_worker() {
     assert!(!settle(&mut c));
     // The autosave of a change: the worker writes the file.
     c.add_track(NewTrack::Midi(None), None).unwrap();
-    c.file.next_autosave = Instant::now();
+    c.file.autosave.set_due();
     c.autosave_tick();
     c.finish_autosave_job();
     assert!(autosave.is_file());
     assert_eq!(
-        *c.file.autosave_text,
+        *c.file.autosave.text(),
         *fs::read_to_string(&autosave).unwrap()
     );
     // A save waits for a running autosave, and a clean stop removes the file.
-    c.file.next_autosave = Instant::now();
+    c.file.autosave.set_due();
     c.autosave_tick();
     c.save_project(None).unwrap();
-    assert!(c.file.texts.autosave.is_none());
+    assert!(!c.file.autosave.is_running());
     c.remove_autosave_at_stop();
     assert!(!autosave.exists());
 }
@@ -291,7 +291,7 @@ fn the_notes_and_the_last_edits_go_through_the_files() {
     c.autosave_now();
     let autosave = project_io::autosave_path(c.project_path());
     let mut other = crate::controller::offline_controller();
-    other.file.recovery = Some(autosave);
+    other.set_recovery(Some(autosave));
     other.recover().unwrap();
     let texts: Vec<&str> = other.notes().iter().map(|n| n.text.as_str()).collect();
     assert_eq!(texts, ["lost?", "hat too loud"]);
@@ -462,7 +462,7 @@ fn each_edit_of_a_clip_a_route_or_a_rack_is_unsaved() {
         edit(&mut c, clip, eq, audio, other);
         assert_ne!(
             c.document_text().unwrap().as_str(),
-            &*c.file.saved_text,
+            &**c.file.unsaved.saved_text(),
             "{name}"
         );
         assert!(c.is_dirty(), "{name} is not shown as unsaved");
@@ -476,23 +476,23 @@ fn the_check_for_changes_makes_the_text_only_after_a_change() {
     for _ in 0..100 {
         assert!(!controller.is_dirty());
     }
-    assert_eq!(controller.file.text_checks, 0);
+    assert_eq!(controller.file.unsaved.checks(), 0);
     controller.add_track(NewTrack::Audio, None).unwrap();
     assert!(controller.is_dirty());
     assert!(controller.is_dirty());
-    assert_eq!(controller.file.text_checks, 1);
+    assert_eq!(controller.file.unsaved.checks(), 1);
     // A drag of a value changes the project each frame: one compare in 500 ms.
     for _ in 0..50 {
         controller.set_crossfader(0.5);
         assert!(controller.is_dirty());
     }
-    assert_eq!(controller.file.text_checks, 1);
+    assert_eq!(controller.file.unsaved.checks(), 1);
     // An undo compares one time, then the result stays.
     controller.undo().unwrap();
     controller.undo().unwrap();
     assert!(!controller.is_dirty());
     assert!(!controller.is_dirty());
-    assert_eq!(controller.file.text_checks, 2);
+    assert_eq!(controller.file.unsaved.checks(), 2);
 }
 
 #[test]

@@ -353,16 +353,14 @@ fn export_headless(
     };
     let cache = controller::scan_cache_file(&cache_dir);
     let plugins = controller::scan_catalog(&saved.plugin_folders, Some(&cache));
-    let summary = project_io::export(
-        &loaded.project,
-        &settings,
-        &request,
-        cli.export_rate,
-        &plugins,
-        &options,
-        &project_io::ExportProgress::default(),
-    )
-    .map_err(anyhow::Error::msg)?;
+    let summary = project_io::Exporter::new(cli.export_rate, plugins, options)
+        .export(
+            &loaded.project,
+            &settings,
+            &request,
+            &project_io::ExportProgress::default(),
+        )
+        .map_err(anyhow::Error::msg)?;
     for file in &summary.files {
         println!("{}", file.display());
     }

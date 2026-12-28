@@ -2561,7 +2561,7 @@ render_track, gone = Err("Track 99 is gone. Select another track.")
   engine: nothing
 
 freeze_all_midi = Ok(2)
-  message: Freeze of 2 MIDI tracks started: up to 2 at a time. The status bar shows the progress.
+  message: Freeze of 2 MIDI tracks started: up to N at a time. The status bar shows the progress.
   message: Freeze track: Synth (classic) 1 and 1 session clips.
   message: Freeze track: Drum machine 1 and 1 session clips.
   message: The 2 tracks are

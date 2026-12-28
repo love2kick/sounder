@@ -88,7 +88,7 @@ impl Controller {
         self.set_play_values(Some(bpm), None);
         self.send(Command::SetTempo(bpm));
         // A drag sends many changes: the renders wait for the last one.
-        self.timeline.warp_queue.tempo_changed();
+        self.timeline.warp.tempo_changed();
         self.refresh_warp();
         // The changes of the tempo map carry the start tempo.
         if self.project.song().has_tempo_changes() {

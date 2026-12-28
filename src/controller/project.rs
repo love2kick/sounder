@@ -7,7 +7,7 @@
 //!
 //! The text of a big project takes milliseconds to make. The check for
 //! unsaved changes and the autosave make it on a worker thread from a copy of
-//! the project, so the window never waits for it (see [`TextJobs`]).
+//! the project, so the window never waits for it (see `text_maker`).
 
 mod audio_files;
 mod autosave;
@@ -19,20 +19,22 @@ mod versions;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::thread;
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::LoopRange;
 use sounder_model::{LoadedProject, Project, ProjectFile, TransportFile};
 
+use super::Controller;
 use super::compare::saved::drop_equal;
-use super::{Controller, ImportKind};
-use crate::project_io::{self, AutosaveLock, autosave_path};
-use autosave::{AUTOSAVE_INTERVAL, AutosaveJob};
-use exports::ExportJob;
-use unsaved::{DirtyJob, DocumentKey};
+use crate::project_io;
+use audio_files::AudioFiles;
+use autosave::Autosave;
+use exports::Exports;
+use unsaved::Unsaved;
 
-pub use exports::{Exporter, export_text, threads_text};
+pub use crate::project_io::Exporter;
+pub use exports::{export_text, threads_text};
 
 /// The name of a project without a file.
 const UNTITLED: &str = "Untitled";
@@ -40,82 +42,27 @@ const UNTITLED: &str = "Untitled";
 /// The work that gives a project file text on another thread.
 type TextMaker = Box<dyn FnOnce() -> Result<String, String> + Send>;
 
-/// The project file texts that worker threads make.
-///
-/// A copy of the project is cheap (the audio and the MIDI data are shared), so
-/// the window thread copies the project and a worker makes the text. Tests
-/// make the text at once on the calling thread (`inline`), so a check gives
-/// its answer without a wait. The test of the worker turns `inline` off.
-struct TextJobs {
-    dirty: Option<DirtyJob>,
-    autosave: Option<AutosaveJob>,
-    inline: bool,
-}
-
-#[allow(
-    clippy::derivable_impls,
-    reason = "the tests make the texts on the calling thread"
-)]
-impl Default for TextJobs {
-    fn default() -> Self {
-        Self {
-            dirty: None,
-            autosave: None,
-            inline: cfg!(test),
-        }
-    }
-}
-
 /// The project file state of the controller.
 pub(super) struct ProjectState {
     /// The project file, or `None` for a project without a file.
     path: Option<PathBuf>,
     /// The name for people: the file name, or a name for a project without a file.
     name: String,
-    /// The project file text at the last save or open.
-    saved_text: Arc<str>,
-    /// The key of the saved text, or `None` when no save gave the saved text.
-    saved_key: Option<DocumentKey>,
-    /// The key, the result and the time of the last text compare for unsaved
-    /// changes, or `None` when the next check must compare the text.
-    dirty: Option<(DocumentKey, bool, Instant)>,
-    /// The number of text compares of the check for unsaved changes.
-    #[cfg(test)]
-    text_checks: usize,
-    /// The text of the last autosave.
-    autosave_text: Arc<str>,
-    /// The texts that worker threads make.
-    texts: TextJobs,
-    /// Tells if the stop keeps the autosave: a stop by the system with unsaved
-    /// changes wrote it for the recovery at the next start.
-    keep_autosave: bool,
-    next_autosave: Instant,
-    /// The audio files that a load did not find.
-    missing: Vec<PathBuf>,
-    /// Tells if the user got the notice about warped clips that stream from
-    /// disk after the last load.
-    stream_warp_told: bool,
+    unsaved: Unsaved,
+    autosave: Autosave,
+    /// Tells if the calling thread makes the project file texts, not a worker thread.
+    ///
+    /// A copy of the project is cheap (the audio and the MIDI data are shared), so
+    /// the window thread copies the project and a worker makes the text. The tests
+    /// make the text at once, so a check gives its answer without a wait. The test of
+    /// the worker turns this off.
+    inline_texts: bool,
     /// The autosave file to offer after a crash.
     recovery: Option<PathBuf>,
     /// The folder of the copies before "Replace the arrangement".
     replace_copies: PathBuf,
-    /// The lock of the autosave that this Sounder writes, or `None`.
-    lock: Option<AutosaveLock>,
-    /// The project file and the process ID of another Sounder that has the
-    /// project open, until the user answers the question.
-    elsewhere: Option<(PathBuf, u32)>,
-    /// Tells if the user chose "Open it here too": this Sounder then writes the
-    /// autosave although another Sounder holds its lock.
-    share_autosave: bool,
-    export: Option<ExportJob>,
-    /// The loudness of the last finished mix export, or `None`.
-    last_export: Option<sounder_engine::Loudness>,
-    /// The text of the loudness target of the last export, if it had one.
-    last_export_target: Option<String>,
-    /// The first file of the last finished export, for "Show in folder".
-    last_export_file: Option<PathBuf>,
-    /// The audio files of an opened project that wait for a running output.
-    waiting: Vec<(PathBuf, ImportKind)>,
+    exports: Exports,
+    audio: AudioFiles,
     /// The number of project loads (open, new, recover). A new number tells
     /// the views that the IDs of the old project are gone.
     loads: u64,
@@ -126,28 +73,25 @@ impl Default for ProjectState {
         Self {
             path: None,
             name: UNTITLED.to_owned(),
-            saved_text: Arc::from(""),
-            saved_key: None,
-            dirty: None,
-            #[cfg(test)]
-            text_checks: 0,
-            autosave_text: Arc::from(""),
-            texts: TextJobs::default(),
-            keep_autosave: false,
-            next_autosave: Instant::now() + AUTOSAVE_INTERVAL,
-            missing: Vec::new(),
-            stream_warp_told: false,
+            unsaved: Unsaved::default(),
+            autosave: Autosave::default(),
+            inline_texts: cfg!(test),
             recovery: None,
             replace_copies: project_io::replace_copies_dir(),
-            lock: None,
-            elsewhere: None,
-            share_autosave: false,
-            export: None,
-            last_export: None,
-            last_export_target: None,
-            last_export_file: None,
-            waiting: Vec::new(),
+            exports: Exports::default(),
+            audio: AudioFiles::default(),
             loads: 0,
+        }
+    }
+}
+
+impl ProjectState {
+    /// Run `work`, which makes a project file text, on a worker thread.
+    fn run_text_job(&self, work: impl FnOnce() + Send + 'static) {
+        if self.inline_texts {
+            work();
+        } else {
+            thread::spawn(work);
         }
     }
 }
@@ -201,7 +145,6 @@ impl Controller {
     fn set_project_file_with_text(&mut self, path: Option<PathBuf>, text: Option<String>) {
         // An autosave of the old state must not land after the new saved state.
         self.finish_autosave_job();
-        self.file.texts.dirty = None;
         // An absolute path keeps the folder of the project when the working folder changes.
         // The agent path check also needs it (see `mcp::paths`).
         let path = path.map(|p| std::path::absolute(&p).unwrap_or(p));
@@ -212,24 +155,9 @@ impl Controller {
         // The text depends on the path: the paths of the audio files are relative to its folder.
         let text: Arc<str> =
             Arc::from(text.unwrap_or_else(|| self.document_text().unwrap_or_default()));
-        self.file.autosave_text = Arc::clone(&text);
-        self.file.saved_text = text;
-        self.file.saved_key = Some(self.document_key());
-        self.file.dirty = None;
-        // Another running Sounder with this project: ask before both write one autosave (D83).
-        self.file.share_autosave = false;
-        if let Some(path) = self.file.path.clone()
-            && let Some(pid) =
-                project_io::lock_owner(&autosave_path(Some(&path)), project_io::process_runs)
-        {
-            self.file.elsewhere = Some((path, pid));
-        }
-        // The lock follows a Save As or an Open at once, not at the next check. A
-        // project without a file waits for the check: the tests do not lock the
-        // autosave of the data folder of the user.
-        if self.file.path.is_some() {
-            self.keep_autosave_lock();
-        }
+        self.file.autosave.set_text(Arc::clone(&text));
+        self.set_saved_text(text);
+        self.follow_project_file();
     }
 }
 
@@ -275,6 +203,7 @@ pub fn read_project(path: &Path) -> Result<LoadedProject, String> {
     Ok(file.into_project(path.parent()))
 }
 
+/// Give the name of a project from its file name.
 fn project_name_of(path: &Path) -> String {
     path.file_stem().map_or_else(
         || path.display().to_string(),

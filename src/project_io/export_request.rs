@@ -108,6 +108,11 @@ impl Default for Mp3Options {
 }
 
 impl Mp3Options {
+    /// The margin in dB in its range.
+    pub(super) fn margin(&self) -> f32 {
+        self.margin_db.clamp(0.0, MAX_MP3_MARGIN_DB)
+    }
+
     /// Give the MP3 settings of the file at `path`: the bit rate and the tags
     /// with the tempo and the key of the project.
     pub(super) fn settings(

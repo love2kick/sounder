@@ -1,26 +1,22 @@
 //! The files that a save, an open, an autosave, a collect and an export write and remove.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use sounder_io::export::{FileType, WavExport, WavFormat};
-use sounder_model::{AudioTimelineClip, ClipParams, ClipSource, MidiClip, Monitor, SlotModel};
+use sounder_model::{
+    AudioTimelineClip, ClipModel, ClipParams, ClipSource, MidiClip, Monitor, Project, SlotClip,
+    SlotModel, TimelineContent,
+};
 use sounder_test_dir::TestDir;
 
 use super::tests::saved_edit_project;
-
-use std::fs;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::thread;
-use std::time::{Duration, Instant};
-
-use sounder_model::{ClipModel, Project, SlotClip, TimelineContent};
-
-use crate::controller::{Controller, NoticeKind};
-use crate::project_io::{self, ExportRequest, autosave_path};
-
-use crate::controller::{NewTrack, offline_controller};
-use crate::project_io::{ExportContent, ExportRange};
+use crate::controller::{Controller, NewTrack, NoticeKind, offline_controller};
+use crate::project_io::{self, ExportContent, ExportRange, ExportRequest, autosave_path};
 
 /// Give the paths of all files below `dir`, sorted. The versions of a project are one name with
 /// their number, because their names have the time.
@@ -517,7 +513,7 @@ fn the_files_in_the_data_folder() {
 
     // A project without a file has its autosave in the data folder. A clean stop removes it.
     change(&mut c);
-    c.file.next_autosave = Instant::now();
+    c.file.autosave.set_due();
     c.tick();
     let autosave = ["untitled.sounder", "untitled.sounder.lock"];
     assert_eq!(files(&data.join("autosave")), autosave);

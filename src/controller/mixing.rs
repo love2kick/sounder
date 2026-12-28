@@ -8,6 +8,7 @@ use sounder_engine::{ChannelTarget, Command, DeviceId, DeviceKind, TrackId};
 use sounder_model::{AudioInput, AutomationTarget, Crossfade, Project, Sidechain};
 
 use super::Controller;
+use super::undo::Step;
 
 impl Controller {
     /// Send the output of a track to the master (`None`) or to another track.
@@ -103,9 +104,11 @@ impl Controller {
 
     /// Move the crossfader: -1 is side A, 1 is side B. Changes in a row are one undo step.
     pub fn set_crossfader(&mut self, position: f32) {
-        self.checkpoint("Crossfader", Some("crossfader"));
-        self.project.set_crossfader(position);
-        let position = self.project.crossfader();
+        let step = Step::quiet("Crossfader").merge("crossfader".to_owned());
+        let position = self.edit(step, |project| {
+            project.set_crossfader(position);
+            project.crossfader()
+        });
         self.send(Command::SetCrossfader(position));
         self.touch_parameter(
             ChannelTarget::Master,
@@ -128,9 +131,7 @@ impl Controller {
     ) -> Result<(), String> {
         let mut project = self.project.clone();
         edit(&mut project)?;
-        self.checkpoint(label, None);
-        self.project = project;
-        self.rebuild_graph();
+        self.edit(Step::graph(label), |old| *old = project);
         Ok(())
     }
 }

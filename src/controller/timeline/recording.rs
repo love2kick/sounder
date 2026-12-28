@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use sounder_engine::{ResampleSet, TrackId};
+use sounder_engine::TrackId;
 use sounder_io::record::{AudioRecorder, RecordOutput};
 
 use super::capture::Capture;
@@ -56,50 +56,10 @@ impl Controller {
         self.stop_try();
         self.sample_rate()
             .ok_or("The audio output does not run. Try again later.")?;
-        let tracks: Vec<TrackId> = self
-            .project
-            .tracks()
-            .iter()
-            .filter(|t| {
-                t.armed
-                    && !t.is_midi()
-                    && !t.routing.group
-                    && !t.routing.resample
-                    && t.routing.audio_input.is_none()
-            })
-            .map(|t| t.id)
-            .collect();
+        let tracks = self.input_tracks();
         self.start_resample()?;
         if !tracks.is_empty() {
-            self.timeline.takes += 1;
-            let take = self.timeline.takes;
-            let outputs: Vec<RecordOutput> = tracks
-                .iter()
-                .filter_map(|&id| self.project.track(id))
-                .map(|track| RecordOutput {
-                    path: self.timeline.record_dir.join(take_name(take, &track.name)),
-                    channels: track.routing.external.channels(),
-                })
-                .collect();
-            // The recorder feeds the monitoring too: one stream for each device.
-            self.timeline.monitor = None;
-            let recorder = AudioRecorder::start(
-                self.timeline.input_device.as_deref(),
-                &outputs,
-                self.midi.clock().origin(),
-                self.input_link(),
-            )
-            .map_err(|error| format!("Cannot start the audio input: {error}."))?;
-            self.notice(
-                NoticeKind::Info,
-                format!(
-                    "Recording {} tracks from {} into {}.",
-                    outputs.len(),
-                    recorder.device_name(),
-                    self.timeline.record_dir.display()
-                ),
-            );
-            self.timeline.recorder = Some(recorder);
+            self.start_recorder(&tracks)?;
         }
         self.timeline.record_tracks = tracks;
         self.start_capture();
@@ -111,6 +71,56 @@ impl Controller {
         if !self.settings.playing {
             self.send(sounder_engine::Command::CountIn(self.timeline.count_in));
         }
+        Ok(())
+    }
+
+    /// The armed audio tracks that take the input device.
+    fn input_tracks(&self) -> Vec<TrackId> {
+        self.project
+            .tracks()
+            .iter()
+            .filter(|t| {
+                t.armed
+                    && !t.is_midi()
+                    && !t.routing.group
+                    && !t.routing.resample
+                    && t.routing.audio_input.is_none()
+            })
+            .map(|t| t.id)
+            .collect()
+    }
+
+    /// Start the recorder of the input device with one file for each of `tracks`.
+    fn start_recorder(&mut self, tracks: &[TrackId]) -> Result<(), String> {
+        self.timeline.takes += 1;
+        let take = self.timeline.takes;
+        let outputs: Vec<RecordOutput> = tracks
+            .iter()
+            .filter_map(|&id| self.project.track(id))
+            .map(|track| RecordOutput {
+                path: self.timeline.record_dir.join(take_name(take, &track.name)),
+                channels: track.routing.external.channels(),
+            })
+            .collect();
+        // The recorder feeds the monitoring too: one stream for each device.
+        self.timeline.monitor.stop();
+        let recorder = AudioRecorder::start(
+            self.timeline.input_device.as_deref(),
+            &outputs,
+            self.midi.clock().origin(),
+            self.input_link(),
+        )
+        .map_err(|error| format!("Cannot start the audio input: {error}."))?;
+        self.notice(
+            NoticeKind::Info,
+            format!(
+                "Recording {} tracks from {} into {}.",
+                outputs.len(),
+                recorder.device_name(),
+                self.timeline.record_dir.display()
+            ),
+        );
+        self.timeline.recorder = Some(recorder);
         Ok(())
     }
 
@@ -186,12 +196,7 @@ impl Controller {
         if let Some(recorder) = self.timeline.recorder.take() {
             results.push(recorder.finish());
         }
-        if let Some((recorder, _)) = self.timeline.resample.take() {
-            self.send(sounder_engine::Command::Resample(ResampleSet::default()));
-            let (result, consumer) = recorder.finish();
-            if let (Some(consumer), Some(engine)) = (consumer, self.output.engine()) {
-                engine.put_resample(consumer);
-            }
+        if let Some((result, _)) = self.stop_resample() {
             results.push(result);
         }
         for path in results.into_iter().flatten().flat_map(|r| r.paths) {

@@ -1,9 +1,10 @@
 //! The place of recorded audio on the timeline: the block timings, the loop passes and the punch.
 
 use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sounder_engine::BlockStatus;
+use sounder_engine::{BlockStatus, TrackId};
 use sounder_io::record::RecordingResult;
 
 use crate::controller::{Controller, NoticeKind};
@@ -46,18 +47,7 @@ impl Controller {
         let spt = self.timeline_spt();
         let seconds_per_tick = spt / f64::from(rate);
         let length = result.frames as f64 * f64::from(rate) / f64::from(result.sample_rate) / spt;
-        let settings = &self.settings;
-        let placements = take_placements(
-            Take {
-                tick,
-                length,
-                record_start: self.timeline.record_start,
-            },
-            (settings.loop_range.start(), settings.loop_range.end()),
-            settings.loop_enabled,
-            (self.timeline.punch_in, self.timeline.punch_out),
-            seconds_per_tick,
-        );
+        let placements = self.placements(tick, length, seconds_per_tick);
         self.notice(
             NoticeKind::Info,
             format!(
@@ -67,10 +57,43 @@ impl Controller {
             ),
         );
         let tracks = std::mem::take(&mut self.timeline.record_tracks);
-        for (track, path) in tracks.into_iter().zip(result.paths) {
+        self.import_takes(tracks, result.paths, &placements, rate);
+    }
+
+    /// Give the placements of a recording of `length` ticks whose first frame is at `tick`, for
+    /// the loop and the punch settings.
+    pub(super) fn placements(
+        &self,
+        tick: f64,
+        length: f64,
+        seconds_per_tick: f64,
+    ) -> Vec<ClipPlacement> {
+        let settings = &self.settings;
+        take_placements(
+            Take {
+                tick,
+                length,
+                record_start: self.timeline.record_start,
+            },
+            (settings.loop_range.start(), settings.loop_range.end()),
+            settings.loop_enabled,
+            (self.timeline.punch_in, self.timeline.punch_out),
+            seconds_per_tick,
+        )
+    }
+
+    /// Import the recorded file of each track at `placements`, as takes.
+    pub(super) fn import_takes(
+        &mut self,
+        tracks: Vec<TrackId>,
+        paths: Vec<PathBuf>,
+        placements: &[ClipPlacement],
+        rate: u32,
+    ) {
+        for (track, path) in tracks.into_iter().zip(paths) {
             let kind = ImportKind::Place {
                 track,
-                placements: placements.clone(),
+                placements: placements.to_vec(),
                 replace: true,
                 takes: true,
             };

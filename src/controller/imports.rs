@@ -13,15 +13,15 @@ use crate::importer::{ClipPlacement, ImportDone, ImportKind};
 use crate::preview_level::PreviewLevel;
 
 /// An imported file for the timeline or for the clip slots.
-struct Loaded {
-    path: PathBuf,
+pub(super) struct Loaded {
+    pub(super) path: PathBuf,
     /// The file name for people.
-    name: String,
+    pub(super) name: String,
     /// The length in frames at the sample rate of the clip.
-    frames: u64,
-    clip: ClipModel,
+    pub(super) frames: u64,
+    pub(super) clip: ClipModel,
     /// The tempo of a loop in BPM, or `None`.
-    loop_tempo: Option<f64>,
+    pub(super) loop_tempo: Option<f64>,
 }
 
 impl Controller {
@@ -201,7 +201,7 @@ impl Controller {
                     None => ImportKind::ReloadClips,
                     Some((scene, ..)) => ImportKind::ReloadSlot(track, *scene),
                 };
-                self.place_rendered_audio(track, slot, &regions, file.path, file.clip, file.frames);
+                self.place_rendered_audio(track, slot, &regions, file);
                 Some(reload)
             }
             ImportKind::Sample(..)

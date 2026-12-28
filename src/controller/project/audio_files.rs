@@ -4,15 +4,28 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use sounder_core::file_name;
+use sounder_engine::TrackId;
 use sounder_model::{ClipModel, SlotClip, TimelineContent};
 
 use crate::controller::{Controller, ImportKind, NoticeKind};
 use crate::project_io;
 
+/// The audio files of an opened project that are not there yet.
+#[derive(Default)]
+pub(super) struct AudioFiles {
+    /// The files that a load did not find.
+    missing: Vec<PathBuf>,
+    /// The files that wait for a running output.
+    waiting: Vec<(PathBuf, ImportKind)>,
+    /// Tells if the user got the notice about warped clips that stream from
+    /// disk after the last load.
+    stream_warp_told: bool,
+}
+
 impl Controller {
     /// The audio files that the last load did not find.
     pub fn missing_files(&self) -> &[PathBuf] {
-        &self.file.missing
+        &self.file.audio.missing
     }
 
     /// Copy all audio files of the project into the `audio` folder next to
@@ -49,21 +62,8 @@ impl Controller {
     pub fn relink(&mut self, old: &Path, new: PathBuf) -> Result<(), String> {
         let paths = HashMap::from([(old.to_owned(), new.clone())]);
         self.apply_everywhere(|project| project_io::replace_files(project, &paths));
-        self.file.missing.retain(|f| f != old);
-        let samples: Vec<_> = self
-            .project
-            .tracks()
-            .iter()
-            .filter_map(|t| t.instrument.as_ref().map(|i| (t.id, i)))
-            .flat_map(|(track, instrument)| {
-                instrument
-                    .samples
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, s)| s.as_ref().is_some_and(|s| s.file.as_ref() == Some(&new)))
-                    .map(move |(index, _)| (track, index))
-            })
-            .collect();
+        self.file.audio.missing.retain(|f| f != old);
+        let samples = self.samples_of(&new);
         self.start_project_import(new.clone(), ImportKind::Open)?;
         for (track, index) in samples {
             self.start_project_import(new.clone(), ImportKind::ReloadSample(track, index))?;
@@ -71,9 +71,23 @@ impl Controller {
         Ok(())
     }
 
+    /// Give the samples of the file `file`: the track and the index of the sample.
+    fn samples_of(&self, file: &Path) -> Vec<(TrackId, usize)> {
+        let mut found = Vec::new();
+        for track in self.project.tracks() {
+            let samples = track.instrument.iter().flat_map(|i| i.samples.iter());
+            for (index, sample) in samples.enumerate() {
+                if sample.as_ref().and_then(|s| s.file.as_deref()) == Some(file) {
+                    found.push((track.id, index));
+                }
+            }
+        }
+        found
+    }
+
     /// Forget the list of missing files. Their clips stay silent and keep their paths.
     pub fn skip_missing(&mut self) {
-        self.file.missing.clear();
+        self.file.audio.missing.clear();
     }
 
     /// Start an import for a project load, or keep it for the next audio start.
@@ -88,7 +102,7 @@ impl Controller {
                 Ok(())
             }
             None => {
-                self.file.waiting.push((file, kind));
+                self.file.audio.waiting.push((file, kind));
                 Err("The audio output does not run. The file loads when it starts.".into())
             }
         }
@@ -96,7 +110,7 @@ impl Controller {
 
     /// Start the imports that wait for the audio output. `start_audio` calls this.
     pub(crate) fn start_waiting_imports(&mut self, rate: u32) {
-        for (file, kind) in std::mem::take(&mut self.file.waiting) {
+        for (file, kind) in std::mem::take(&mut self.file.audio.waiting) {
             self.importer.start(file, kind, rate);
         }
     }
@@ -150,9 +164,9 @@ impl Controller {
         });
         if warped
             && matches!(clip.source, sounder_model::ClipSource::Stream(_))
-            && !self.file.stream_warp_told
+            && !self.file.audio.stream_warp_told
         {
-            self.file.stream_warp_told = true;
+            self.file.audio.stream_warp_told = true;
             self.notice(
                 NoticeKind::Info,
                 "A warped clip streams from disk: it follows the tempo with a real-time \
@@ -166,8 +180,8 @@ impl Controller {
 
     /// Remember a file of a project load that did not load.
     pub(in crate::controller) fn add_missing(&mut self, path: PathBuf) {
-        if !self.file.missing.contains(&path) {
-            self.file.missing.push(path);
+        if !self.file.audio.missing.contains(&path) {
+            self.file.audio.missing.push(path);
         }
     }
 }

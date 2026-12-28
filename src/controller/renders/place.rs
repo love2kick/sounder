@@ -1,13 +1,16 @@
 //! The rendered files of a track go on an audio track.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use sounder_engine::{ChannelTarget, TrackId};
-use sounder_model::{SlotClip, SlotModel, TrackModel};
+use sounder_model::{AudioTimelineClip, ClipModel, ClipParams, SlotClip, SlotModel, TrackModel};
 
-use super::{RenderJob, RenderMode, channel_lanes, is_channel_lane};
+use super::queue::RenderJob;
+use super::{RenderMode, channel_lanes, is_channel_lane};
+use crate::controller::imports::Loaded;
+use crate::controller::render_project::audio_clip;
 use crate::controller::{Controller, NoticeKind, RenderRegion};
-use crate::importer::ImportKind;
+use crate::importer::{ImportKind, SlotTemplate};
 use crate::project_io::EXPORT_RATE;
 
 impl RenderRegion {
@@ -23,8 +26,13 @@ impl RenderRegion {
 }
 
 impl Controller {
-    /// Put the rendered files of `job` on a new audio track.
-    pub(super) fn place_render(&mut self, job: &RenderJob) -> Result<(), String> {
+    /// Put the rendered files of `job` on a new audio track. `regions` are the places of the
+    /// timeline clips (a freeze or a conversion), or empty.
+    pub(super) fn place_render(
+        &mut self,
+        job: &RenderJob,
+        regions: &[RenderRegion],
+    ) -> Result<(), String> {
         let source = self
             .project
             .track(job.source)
@@ -39,44 +47,24 @@ impl Controller {
         }
         let id = match job.mode {
             RenderMode::Range(bounce) => {
-                let end = self.region_end(job).unwrap_or(bounce.end);
+                let end = self.region_end(regions).unwrap_or(bounce.end);
                 self.put_bounce_track(&source, index, &bounce, end)
             }
             _ => self.put_render_track(&source, index, job.mode),
         };
         self.rebuild_graph();
-        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
         // A freeze gives one short file for each clip (D94): the clips load
         // into memory like a normal sample. A bounce gives one clip.
-        let own_files: Vec<(PathBuf, RenderRegion)> = job
-            .regions
+        let own_files: Vec<(PathBuf, RenderRegion)> = regions
             .iter()
             .filter_map(|r| Some((r.file.clone()?, r.in_own_file())))
             .collect();
-        if !own_files.is_empty() && own_files.len() == job.regions.len() {
+        if !own_files.is_empty() && own_files.len() == regions.len() {
             for (file, region) in own_files {
-                self.mix.importing += 1;
-                self.importer.start(
-                    file,
-                    ImportKind::Render {
-                        track: id,
-                        slot: None,
-                        regions: vec![region],
-                    },
-                    rate,
-                );
+                self.import_render(id, file, None, vec![region]);
             }
         } else if let Some(file) = &job.file {
-            self.mix.importing += 1;
-            self.importer.start(
-                file.clone(),
-                ImportKind::Render {
-                    track: id,
-                    slot: None,
-                    regions: job.regions.clone(),
-                },
-                rate,
-            );
+            self.import_render(id, file.clone(), None, regions.to_vec());
         }
         for (scene, file) in &job.slots {
             let Some(template) = source.slots.get(*scene).cloned().flatten() else {
@@ -86,20 +74,8 @@ impl Controller {
                 SlotClip::Midi(clip) => clip.looped,
                 SlotClip::Audio(audio) => audio.clip.params.looped,
             };
-            self.mix.importing += 1;
-            self.importer.start(
-                file.clone(),
-                ImportKind::Render {
-                    track: id,
-                    slot: Some((
-                        *scene,
-                        looped,
-                        crate::importer::SlotTemplate(Box::new(template)),
-                    )),
-                    regions: Vec::new(),
-                },
-                rate,
-            );
+            let slot = (*scene, looped, SlotTemplate(Box::new(template)));
+            self.import_render(id, file.clone(), Some(slot), Vec::new());
         }
         let what = if job.slots.is_empty() {
             String::new()
@@ -113,9 +89,28 @@ impl Controller {
         Ok(())
     }
 
+    /// Start the import of a rendered file onto the audio track `track` (see
+    /// [`ImportKind::Render`]).
+    fn import_render(
+        &mut self,
+        track: TrackId,
+        file: PathBuf,
+        slot: Option<(usize, bool, SlotTemplate)>,
+        regions: Vec<RenderRegion>,
+    ) {
+        let rate = self.sample_rate().unwrap_or(EXPORT_RATE);
+        let kind = ImportKind::Render {
+            track,
+            slot,
+            regions,
+        };
+        self.renders.add_import();
+        self.importer.start(file, kind, rate);
+    }
+
     /// Give the tick where the audio of the render ends, with its tail.
-    fn region_end(&self, job: &RenderJob) -> Option<f64> {
-        let region = job.regions.last()?;
+    fn region_end(&self, regions: &[RenderRegion]) -> Option<f64> {
+        let region = regions.last()?;
         let rate = f64::from(self.sample_rate().unwrap_or(EXPORT_RATE));
         let map = self.tempo_timeline(rate);
         let start = map.ticks_to_samples(region.start);
@@ -130,59 +125,27 @@ impl Controller {
         track: TrackId,
         slot: Option<(usize, bool, SlotModel)>,
         regions: &[RenderRegion],
-        file: PathBuf,
-        clip: sounder_model::ClipModel,
-        frames: u64,
+        file: Loaded,
     ) {
         self.render_import_done();
         if self.project.track(track).is_none_or(TrackModel::is_midi) {
             // The user took the render back before its audio came.
             return;
         }
-        let name = crate::controller::file_name(&file);
         match slot {
-            None if !regions.is_empty() => {
-                self.place_render_regions(track, regions, &file, &clip, frames);
-            }
+            None if !regions.is_empty() => self.place_render_regions(track, regions, &file),
             None => {
-                let params = sounder_model::ClipParams::full(frames, 0.0, clip.sample_rate as f32);
-                let clip_id = self.project.new_clip_id();
-                self.project.insert_clip(
-                    track,
-                    sounder_model::TimelineClip {
-                        id: clip_id,
-                        name,
-                        file: Some(file),
-                        content: sounder_model::TimelineContent::Audio(
-                            sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
-                                params,
-                                ..clip
-                            }),
-                        ),
-                        color: None,
-                        envelopes: Vec::new(),
-                    },
-                );
+                let params = ClipParams::full(file.frames, 0.0, file.clip.sample_rate as f32);
+                let clip = ClipModel {
+                    params,
+                    ..file.clip
+                };
+                let id = self.project.new_clip_id();
+                let clip = audio_clip(id, file.name, Some(file.path), clip);
+                self.project.insert_clip(track, clip);
             }
             Some((scene, looped, template)) => {
-                let params = sounder_model::ClipParams {
-                    looped,
-                    ..sounder_model::ClipParams::full(frames, 0.0, clip.sample_rate as f32)
-                };
-                let audio = sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
-                    params,
-                    ..clip
-                });
-                let slot = SlotModel {
-                    file: Some(file),
-                    clip: SlotClip::Audio(audio),
-                    envelopes: template
-                        .envelopes
-                        .into_iter()
-                        .filter(|lane| is_channel_lane(lane.target))
-                        .collect(),
-                    ..template
-                };
+                let slot = rendered_slot(file, looped, template);
                 let _ = self.project.set_slot(track, scene, Some(slot));
             }
         }
@@ -191,47 +154,31 @@ impl Controller {
 
     /// Put one audio clip for each MIDI clip place of a render onto track
     /// `track`: the clip from its start, then the tail of the instrument and
-    /// the effects until it falls under [`TAIL_LEVEL`] or the next place
+    /// the effects until it falls under the silence level or the next place
     /// starts. The bars without clips get no audio, so no silence plays.
-    fn place_render_regions(
-        &mut self,
-        track: TrackId,
-        regions: &[RenderRegion],
-        file: &Path,
-        clip: &sounder_model::ClipModel,
-        frames: u64,
-    ) {
-        let rate = clip.sample_rate;
+    fn place_render_regions(&mut self, track: TrackId, regions: &[RenderRegion], file: &Loaded) {
+        let rate = file.clip.sample_rate;
         for region in regions {
-            let start = region.from.min(frames);
-            let source_end = region.end.max(region.to).min(frames);
+            let start = region.from.min(file.frames);
+            let source_end = region.end.max(region.to).min(file.frames);
             if source_end <= start {
                 continue;
             }
-            let params = sounder_model::ClipParams {
+            let params = ClipParams {
                 source_start: start,
                 source_end,
                 fade_in: 0,
                 fade_out: region.fade_out,
-                ..sounder_model::ClipParams::full(frames, region.start, rate as f32)
+                ..ClipParams::full(file.frames, region.start, rate as f32)
             };
-            let clip_id = self.project.new_clip_id();
-            self.project.insert_clip(
-                track,
-                sounder_model::TimelineClip {
-                    id: clip_id,
-                    name: region.name.clone(),
-                    file: Some(file.to_path_buf()),
-                    content: sounder_model::TimelineContent::Audio(
-                        sounder_model::AudioTimelineClip::new(sounder_model::ClipModel {
-                            params,
-                            ..clip.clone()
-                        }),
-                    ),
-                    color: region.color,
-                    envelopes: Vec::new(),
-                },
-            );
+            let clip = ClipModel {
+                params,
+                ..file.clip.clone()
+            };
+            let id = self.project.new_clip_id();
+            let mut clip = audio_clip(id, region.name.clone(), Some(file.path.clone()), clip);
+            clip.color = region.color;
+            self.project.insert_clip(track, clip);
         }
     }
 
@@ -291,5 +238,28 @@ impl Controller {
             }
         }
         id
+    }
+}
+
+/// Give the audio slot for the rendered `file` of a MIDI slot. The automation of the mixer
+/// stays: a freeze renders before the channel.
+fn rendered_slot(file: Loaded, looped: bool, template: SlotModel) -> SlotModel {
+    let params = ClipParams {
+        looped,
+        ..ClipParams::full(file.frames, 0.0, file.clip.sample_rate as f32)
+    };
+    let audio = AudioTimelineClip::new(ClipModel {
+        params,
+        ..file.clip
+    });
+    SlotModel {
+        file: Some(file.path),
+        clip: SlotClip::Audio(audio),
+        envelopes: template
+            .envelopes
+            .into_iter()
+            .filter(|lane| is_channel_lane(lane.target))
+            .collect(),
+        ..template
     }
 }
