@@ -329,12 +329,17 @@ fn a_try_at_another_place_ends_the_first_one() {
 fn a_try_keeps_the_learn_connections_until_the_choice() {
     let (mut c, track) = song();
     let target = LearnTarget::Instrument(track, 0);
-    c.learn.map.push(((0, 20), target));
+    c.learn
+        .map
+        .push((sounder_model::MidiSource::Control(0, 20), target));
     let place = Place::Replace(Owner::Instrument(track));
     let sampler = || BrowserItem::Instrument(builtin(InstrumentKind::Sampler));
     c.try_sound(request(sampler(), place)).unwrap();
     c.drop_try();
-    assert_eq!(c.learned(), [((0, 20), target)]);
+    assert_eq!(
+        c.learned(),
+        [(sounder_model::MidiSource::Control(0, 20), target)]
+    );
     c.try_sound(request(sampler(), place)).unwrap();
     assert!(c.try_is_silent());
     c.keep_try().unwrap();

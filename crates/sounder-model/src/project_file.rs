@@ -186,6 +186,8 @@
 //! 56. Gate: each peak over the closing level starts the hold time again. A gate of an older file
 //!     keeps its old hold time, which adds up over the peaks (`old_ranges`).
 //! 57. Slot clips: the repeats on the grid of the line (`line`). A clip of an older file has none.
+//! 58. MIDI learn connections of notes and transport messages: `source` in place of `channel` and
+//!     `controller` (`midi_map`). A connection of an older file has a controller as its source.
 
 use std::io;
 
@@ -211,7 +213,7 @@ pub const PROJECT_EXTENSION: &str = "sounder";
 pub const FORMAT_NAME: &str = "sounder-project";
 
 /// The version of the file format that this build writes.
-pub const FORMAT_VERSION: u32 = 57;
+pub const FORMAT_VERSION: u32 = 58;
 
 /// An error of a project file.
 #[derive(Debug, thiserror::Error)]

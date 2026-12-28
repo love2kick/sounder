@@ -1,3 +1,5 @@
+use sounder_model::{LearnTarget, MidiSource, ProgramButton};
+
 use super::*;
 
 fn temp_file(name: &str) -> PathBuf {
@@ -25,6 +27,14 @@ fn save_and_load_round_trip() {
         midi_outputs: vec!["out-1".into()],
         clock_outputs: vec!["Synth".into()],
         clock_follow: Some("Drum machine".into()),
+        program_midi: vec![MidiMapping {
+            source: MidiSource::Machine(2),
+            target: LearnTarget::Program(ProgramButton::Play),
+        }],
+        program_keys: vec![KeyMapping {
+            key: "F9".into(),
+            target: LearnTarget::Program(ProgramButton::Record),
+        }],
         theme: Theme::Light,
         line_light: LineLight {
             mode: LightMode::Strobe,
@@ -423,5 +433,55 @@ fn the_browser_state_round_trips_and_old_files_get_defaults() {
     assert_eq!(
         (old.browser_search.as_str(), old.browser_selected),
         ("", None)
+    );
+}
+
+/// Phase 236: a file of a newer version loses only the mappings that this version does not know.
+#[test]
+fn an_unknown_program_mapping_does_not_lose_the_other_settings() {
+    let dir = sounder_test_dir::TestDir::new("unknown-mapping");
+    let path = dir.join(FILE_NAME);
+    let text = r#"(
+        block_size: Some(256),
+        program_midi: [
+            (source: Machine(2), target: Program(Play)),
+            (source: Machine(3), target: Program(Teleport)),
+            (source: Gesture(finger: 1, name: "up"), target: Program(Loop)),
+            (source: Control(0, 20), target: Program(Stop)),
+        ],
+        program_keys: [
+            (key: "F8", target: Program(Undo)),
+            (key: "F9", target: Program(Teleport(3, "x"))), // not known
+            (key: "F10", target: Program(Record)),
+        ],
+        theme: Light,
+    )"#;
+    fs::write(&path, text).unwrap();
+    let read = Settings::load(&path).unwrap();
+    assert_eq!((read.block_size, read.theme), (Some(256), Theme::Light));
+    let program = LearnTarget::Program;
+    let midi: Vec<_> = read
+        .program_midi
+        .iter()
+        .map(|m| (m.source, m.target))
+        .collect();
+    assert_eq!(
+        midi,
+        [
+            (MidiSource::Machine(2), program(ProgramButton::Play)),
+            (MidiSource::Control(0, 20), program(ProgramButton::Stop)),
+        ]
+    );
+    let keys: Vec<_> = read
+        .program_keys
+        .iter()
+        .map(|m| (m.key.as_str(), m.target))
+        .collect();
+    assert_eq!(
+        keys,
+        [
+            ("F8", program(ProgramButton::Undo)),
+            ("F10", program(ProgramButton::Record)),
+        ]
     );
 }

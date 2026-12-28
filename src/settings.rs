@@ -10,11 +10,14 @@
 //! default settings and a warning. Command line flags change the settings for
 //! one run, but not the file.
 
+mod mappings;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use sounder_model::{KeyMapping, MidiMapping};
 use sounder_plugin::PluginFolders;
 
 use crate::browser::sort::SortOrder;
@@ -476,6 +479,12 @@ pub struct Settings {
     pub clock_outputs: Vec<String>,
     /// The name of the MIDI input port with the external clock to follow, or `None`.
     pub clock_follow: Option<String>,
+    /// The MIDI connections of the program buttons (play, stop and others).
+    #[serde(deserialize_with = "mappings::known")]
+    pub program_midi: Vec<MidiMapping>,
+    /// The keys of the program buttons.
+    #[serde(deserialize_with = "mappings::known")]
+    pub program_keys: Vec<KeyMapping>,
     /// The MIDI input port ID of older settings files. [`Settings::load`] moves it to `midi_inputs`.
     #[serde(skip_serializing)]
     midi_input: Option<String>,
@@ -725,6 +734,8 @@ impl Default for Settings {
             midi_outputs: Vec::new(),
             clock_outputs: Vec::new(),
             clock_follow: None,
+            program_midi: Vec::new(),
+            program_keys: Vec::new(),
             midi_input: None,
             midi_output: None,
             theme: Theme::Dark,

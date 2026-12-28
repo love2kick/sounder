@@ -3,6 +3,7 @@
 mod browsing;
 mod editing;
 mod opening;
+mod presses;
 
 use sounder_ui::wheel;
 
@@ -33,6 +34,7 @@ impl SounderApp {
             }
             self.run_action(frame, action);
         }
+        self.run_presses(frame);
         if let Some(before) = plugins {
             frame.controller.open_new_plugin_window(&before);
         }
@@ -52,6 +54,9 @@ impl SounderApp {
 
     /// Run one action: the window its own ones, the controller the others.
     fn run_action(&mut self, frame: &mut FrameState, mut action: Action) {
+        if self.refuses_mapping(&action) {
+            return;
+        }
         let controller = &mut frame.controller;
         if let Action::Transport(play @ (TransportAction::PlayStart | TransportAction::Continue)) =
             action

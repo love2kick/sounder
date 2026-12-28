@@ -60,6 +60,7 @@ mod impulse_jobs;
 #[cfg(test)]
 mod journal_tests;
 mod keys;
+mod learn_input;
 pub mod level_history;
 mod levels;
 mod lines;
@@ -86,6 +87,7 @@ mod plugin_links;
 mod plugins;
 mod presets;
 mod preview;
+mod program_buttons;
 mod project;
 mod racks;
 mod render_project;

@@ -61,7 +61,7 @@ impl SounderApp {
         self.notes
             .show_park(&frame.ctx, &frame.controller, &mut frame.actions);
         let status = line_light::show_panel(egui::Panel::bottom("status"), ui, |ui| {
-            self.status_bar(ui, &mut frame.controller);
+            self.status_bar(ui, &mut frame.controller, &mut frame.actions);
         });
         self.info_panel(ui);
         self.run_start_choices(frame);
@@ -149,8 +149,7 @@ impl SounderApp {
             };
             transport::show(
                 ui,
-                controller.settings(),
-                controller.project().song().scale,
+                controller,
                 automation,
                 &self.record_press(controller),
                 play_state(controller),

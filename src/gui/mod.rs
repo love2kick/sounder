@@ -102,6 +102,7 @@ mod patch_window;
 mod picture;
 mod plugin_params;
 mod point_editor;
+mod program_buttons;
 mod project_view;
 mod racks;
 mod redux_panel;

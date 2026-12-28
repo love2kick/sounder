@@ -14,8 +14,10 @@ pub mod line_repeat;
 pub mod lines;
 pub mod mapping;
 pub mod midi;
+mod midi_source;
 pub mod notes;
 pub mod plugin;
+mod program_button;
 pub mod project;
 pub mod project_file;
 pub mod rack;
@@ -46,10 +48,12 @@ pub use midi::{
     SampleZone, SamplerSample, controls_from_recording, early_notes_at_start, humanize_notes,
     legato_notes, notes_from_recording, quantize_notes,
 };
+pub use midi_source::MidiSource;
 pub use notes::{
     LastEdits, MAX_LAST_EDITS, MAX_NOTE_CHARS, MAX_NOTES, ProjectNote, checked_notes, note_text,
 };
 pub use plugin::{PRESET_EXTENSION, PluginFormat, PluginParam, PluginPreset, PluginRef};
+pub use program_button::ProgramButton;
 pub use project::{
     ChainRef, ChannelModel, ChannelTarget, MAX_TRACK_HEIGHT, MIN_TRACK_HEIGHT, MidiInputRoute,
     MidiOutputRoute, Monitor, Project, RackOwner, ReturnId, ReturnModel, SendModel, TrackId,

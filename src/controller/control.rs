@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use sounder_engine::Command;
 use sounder_model::{HistoryMark, KeyMapping, LearnTarget};
 
+use super::learn_input::{acting, stays};
 use super::{Controller, NoticeKind};
 
 /// The controller value of a pressed key and of a key toggle that is on.
@@ -46,7 +47,7 @@ impl Controller {
 
     /// Wait for a computer key to connect to `target`. The next key press makes the connection.
     pub fn start_key_learn(&mut self, target: LearnTarget) {
-        self.learn.waiting = None;
+        self.cancel_learn();
         self.learn.key_waiting = Some(target);
     }
 
@@ -78,17 +79,24 @@ impl Controller {
     /// target, or act on the targets of the key.
     ///
     /// A button target acts on each press. Another target switches between
-    /// its lowest and its highest value. Gives `true` if the key has a
-    /// mapping or made one: then the piano and the shortcuts do not get it.
+    /// its lowest and its highest value. A program button waits for the
+    /// window or for [`Self::run_program_presses`]. Gives `true` if the key
+    /// has a mapping or made one: then the piano and the shortcuts do not get it.
     pub fn press_key(&mut self, key: &str) -> bool {
         if let Some(target) = self.learn.key_waiting.take() {
-            self.learn.keys.retain(|(k, t)| k != key && *t != target);
+            let waits = |old: &LearnTarget| stays(*old, target);
+            let shared = self.learn.keys.iter().find(|(k, t)| k == key && waits(t));
+            let shared = shared.map(|(_, old)| *old);
+            self.learn
+                .keys
+                .retain(|(k, t)| *t != target && (k != key || waits(t)));
             self.learn.keys.push((key.to_owned(), target));
             self.notice(
                 NoticeKind::Info,
                 format!(
-                    "Key map: the key {key} controls the {}.",
-                    self.control_name(target)
+                    "Key map: the key {key} controls the {}{}.",
+                    self.control_name(target),
+                    self.shared_text(shared)
                 ),
             );
             return true;
@@ -103,7 +111,7 @@ impl Controller {
         if targets.is_empty() {
             return false;
         }
-        for target in targets {
+        for target in acting(targets) {
             let value = if target.is_button() {
                 KEY_ON
             } else {
@@ -121,6 +129,7 @@ impl Controller {
         self.learn
             .keys
             .iter()
+            .filter(|(_, target)| !target.is_program())
             .map(|(key, target)| KeyMapping {
                 key: key.clone(),
                 target: *target,
@@ -128,11 +137,15 @@ impl Controller {
             .collect()
     }
 
-    /// Use the key mappings of a project file.
+    /// Use the key mappings of a project file. The program buttons keep theirs.
     pub(super) fn set_key_map(&mut self, map: &[KeyMapping]) {
         self.learn.key_waiting = None;
         self.learn.key_toggles.clear();
-        self.learn.keys = map.iter().map(|m| (m.key.clone(), m.target)).collect();
+        self.learn.keys.retain(|(_, target)| target.is_program());
+        let map = map.iter().filter(|m| !m.target.is_program());
+        self.learn
+            .keys
+            .extend(map.map(|m| (m.key.clone(), m.target)));
     }
 
     // --- Tap tempo and nudge ---

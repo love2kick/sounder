@@ -4,24 +4,33 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Align, Label, Layout, RichText, Ui};
 use sounder_engine::ChannelTarget;
+use sounder_model::ProgramButton;
 
 use super::SounderApp;
 use super::toasts::StatusNote;
 use crate::controller::{ClipRef, Controller, Notice, NoticeKind, percent};
+use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 use crate::gui::keyboard::ComputerKeyboard;
 use crate::gui::messages::notice_text;
-use crate::gui::{compressor_panel, distortion_panel, engine_load, line_light, midi, theme};
+use crate::gui::{
+    compressor_panel, distortion_panel, engine_load, line_light, midi, program_buttons, theme,
+};
 
 /// The width of an error beside such a text in points, at least.
 const ERROR_NOTE_WIDTH: f32 = 90.0;
 
 impl SounderApp {
-    pub(super) fn status_bar(&mut self, ui: &mut Ui, controller: &mut Controller) {
+    pub(super) fn status_bar(
+        &mut self,
+        ui: &mut Ui,
+        controller: &mut Controller,
+        actions: &mut Vec<Action>,
+    ) {
         // The buttons first, from the right: they stay in the window, and the
         // texts on the left are cut when the window is narrow.
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            self.status_buttons(ui, controller);
+            self.status_buttons(ui, controller, actions);
             line_light::separator(ui);
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 // A text that does not fit ends at the buttons, not under them.
@@ -103,8 +112,12 @@ impl SounderApp {
         if self.status_note.is_none() {
             self.edit_key_texts(ui, controller);
         }
-        let tool = if controller.learn_waiting().is_some() {
-            Some("MIDI learn: move a controller")
+        let tool = if let Some(target) = controller.learn_waiting() {
+            Some(if target.is_button() {
+                "MIDI learn: press a button"
+            } else {
+                "MIDI learn: move a controller"
+            })
         } else if controller.key_learn_waiting().is_some() {
             Some("Key map: press a key")
         } else {
@@ -157,7 +170,7 @@ impl SounderApp {
     }
 
     /// Show the buttons of the status bar, from the right to the left.
-    fn status_buttons(&mut self, ui: &mut Ui, controller: &Controller) {
+    fn status_buttons(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         if ui.button("Help").hint("F1").clicked() {
             self.help.open = !self.help.open;
         }
@@ -176,11 +189,12 @@ impl SounderApp {
         {
             self.update_settings(move |s| s.show_info = !show_info);
         }
-        if ui
+        let history = ui
             .selectable_label(self.windows.history, "History")
-            .hint("The undo history: go back to an earlier state (Ctrl+H)")
-            .clicked()
-        {
+            .hint("The undo history: go back to an earlier state (Ctrl+H). Right-click: a MIDI button or a \
+                 key for Undo");
+        program_buttons::menu(&history, controller, &[ProgramButton::Undo], actions);
+        if history.clicked() {
             self.windows.history = !self.windows.history;
         }
         let mapping =

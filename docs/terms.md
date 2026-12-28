@@ -136,8 +136,9 @@ The documentation uses these terms. Each term has one meaning.
 | Arm        | The state of a track that records: a MIDI track gets the MIDI input, an audio track gets the audio input. |
 | Keys track | The MIDI track that the computer keyboard and the MIDI inputs play without the arm. It follows the selection. |
 | Note       | A MIDI note in a clip: start, length, pitch, velocity and chance.      |
-| MIDI learn | A connection from a MIDI controller (CC) to a parameter.               |
-| Key mapping | A connection from a computer key to a parameter, a scene or a clip slot. |
+| MIDI learn | A connection from a MIDI controller (CC) to a parameter, or from a button of a MIDI device to a button. |
+| Key mapping | A connection from a computer key to a parameter, a scene, a clip slot or a program button. |
+| Program button | A button of the program that belongs to no project, for example play, stop or undo. |
 | Template   | A project file in the templates folder. A new project starts as a copy of it. |
 | Dither     | Low noise before the rounding to fewer bits. It removes the distortion of quiet signals. |
 | Oversampling | A device calculates at a multiple of the sample rate, for example 2x or 4x. This gives less aliasing. |

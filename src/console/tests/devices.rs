@@ -257,6 +257,16 @@ fn reads_parameter_and_learn_commands() {
             LearnTarget::Mute(ChannelTarget::Master)
         ))))
     );
+    let button = LearnTarget::Program(sounder_model::ProgramButton::PlayStop);
+    assert_eq!(
+        parse("mapkey F9 button playstop"),
+        Ok(Some(ConsoleCommand::Learn(LearnCommand::MapKey(
+            "F9".into(),
+            button
+        ))))
+    );
+    assert!(parse("learnbutton record").is_ok());
+    assert!(parse("learnbutton volume").is_err());
     assert!(parse("mapkey notakey scene 1").is_err());
     assert!(parse("mapkey q volume 1").is_err());
     assert_eq!(

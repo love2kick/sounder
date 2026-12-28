@@ -3,13 +3,13 @@ What the edits of journal_tests do to the test song. See journal_tests.rs.
 == Transport and song ==
 
 set_tempo = ()
-  step "Tempo", project f1ad5a3c
+  step "Tempo", project 6fda32b7
   engine: SetTempo [64eeb9ae]
   undo ok: SetTempo, graph [0adbf56a]
   redo ok: SetTempo, graph [17d71442]
 
 set_tempo, one drag = ()
-  step "Tempo", project 3fba6d17
+  step "Tempo", project 260ba85c
   engine: SetTempo x3 [2c6cd625]
   undo ok: SetTempo, graph [0adbf56a]
   redo ok: SetTempo, graph [cbc5fd29]
@@ -19,19 +19,19 @@ set_tempo, no change = ()
   engine: SetTempo [9cb973d6]
 
 tap_tempo = Some(119.05)
-  step "Tempo", project f404cd91
+  step "Tempo", project bf05d458
   engine: SetTempo x4 [49a04a42]
   undo ok: SetTempo, graph [0adbf56a]
   redo ok: SetTempo, graph [1293a77b]
 
 set_signature = ()
-  step "Time signature", project 31a828c3
+  step "Time signature", project d31bf578
   engine: SetTimeSignature [765fc2c2]
   undo ok: SetTimeSignature, graph [6b5b84f9]
   redo ok: SetTimeSignature, graph [c88c9f1e]
 
 set_loop_bars = Ok(())
-  step "Loop", project 4788456d
+  step "Loop", project b4ed2d1e
   engine: SetLoopRange, SetLoopEnabled [c510bc1c]
   undo ok: SetLoopRange, SetLoopEnabled, graph [a2f27f21]
   redo ok: SetLoopRange, SetLoopEnabled, graph [08339904]
@@ -41,25 +41,25 @@ set_loop_bars, too long = Err("The loop must end before bar 10001 Give a smaller
   engine: nothing
 
 set_loop_ticks = Ok(())
-  step "Loop", project 23252c66
+  step "Loop", project df66dd6d
   engine: SetLoopRange, SetLoopEnabled [97dfb659]
   undo ok: SetLoopRange, SetLoopEnabled, graph [a2f27f21]
   redo ok: SetLoopRange, SetLoopEnabled, graph [8e41a8c1]
 
 set_loop_ticks, one drag = [Ok(()), Ok(()), Ok(())]
-  step "Loop", project 23252c66
+  step "Loop", project df66dd6d
   engine: SetLoopRange, SetLoopEnabled, SetLoopRange, SetLoopEnabled, SetLoopRange, SetLoopEnabled [fb6f9059]
   undo ok: SetLoopRange, SetLoopEnabled, graph [a2f27f21]
   redo ok: SetLoopRange, SetLoopEnabled, graph [8e41a8c1]
 
 set_loop_enabled = ()
-  step "Loop", project 93ad131b
+  step "Loop", project e4b04c56
   engine: SetLoopEnabled [9a53ce41]
   undo ok: SetLoopEnabled, graph [4fc570e8]
   redo ok: SetLoopEnabled, graph [138a17e9]
 
 set_project_scale = ()
-  step "Project scale", project d727866b
+  step "Project scale", project 4e8fa4ca
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -69,7 +69,7 @@ set_metronome = ()
   engine: SetMetronome [c79b484e]
 
 set_launch_quantization = ()
-  no step, project 8ea9c087
+  no step, project 0fae76e0
   engine: SetLaunchQuantization [87cb2f68]
 
 locate, play, stop = ()
@@ -79,25 +79,25 @@ locate, play, stop = ()
 == Locators, tempo changes and sections ==
 
 add_locator = 0
-  step "Add locator", project a094da0f
+  step "Add locator", project be59ae72
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 add_tempo_point = Ok(0)
-  step "Add tempo point", project f9ae8000
+  step "Add tempo point", project 5ed133af
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_signature_change = Ok(0)
-  step "Add time signature change", project 51fdd006
+  step "Add time signature change", project 0e7e45b3
   engine: graph
   undo ok: graph
   redo ok: graph
 
 rename_locator = Ok(())
-  step "Rename locator", project 47c4366a
+  step "Rename locator", project 67ba6461
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -107,85 +107,85 @@ rename_locator, gone = Err("Locator 10 is gone. Select another locator.")
   engine: nothing
 
 move_locator = Ok(1)
-  step "Move locator", project 78f35426
+  step "Move locator", project a45dc2cb
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 move_locator, one drag = [Ok(1), Ok(1), Ok(1)]
-  step "Move locator", project 23df8529
+  step "Move locator", project cc2bcd4c
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 remove_locator = Ok(())
-  step "Remove locator", project cbc0dc62
+  step "Remove locator", project 0abfefdf
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 move_tempo_point = Ok(0)
-  step "Move tempo point", project d8c887b0
+  step "Move tempo point", project 64452341
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_tempo_point, one drag = [Ok(0), Ok(0)]
-  step "Move tempo point", project 69b47885
+  step "Move tempo point", project 07362dd8
   engine: graph x2
   undo ok: graph
   redo ok: graph
 
 set_tempo_ramp = Ok(())
-  step "Tempo ramp", project 037323ec
+  step "Tempo ramp", project f2e425e7
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_tempo_point = Ok(())
-  step "Remove tempo point", project cfa274ee
+  step "Remove tempo point", project 470067fb
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_signature_change = Ok(())
-  step "Remove time signature change", project e25168a8
+  step "Remove time signature change", project 88dfb597
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_tempo, with tempo changes = ()
-  step "Tempo", project 76826ee3
+  step "Tempo", project f4a0ddae
   engine: SetTempo, graph [17d71442]
   undo ok: SetTempo, graph x2 [0ec42d92]
   redo ok: SetTempo, graph x2 [b1629dda]
 
 set_signature, with tempo changes = ()
-  step "Time signature", project bca17ec2
+  step "Time signature", project cbbbc977
   engine: SetTimeSignature, graph [c88c9f1e]
   undo ok: SetTimeSignature, graph x2 [1989559d]
   redo ok: SetTimeSignature, graph x2 [8865a206]
 
 move_section = Ok(Some(Section { name: "Verse", start: 0, end: 3840 }))
-  step "Move section", project 3e1b2133
+  step "Move section", project 3fa78db2
   engine: graph
   undo ok: graph
   redo ok: graph
 
 duplicate_section = Ok(Section { name: "Intro", start: 3840, end: 7680 })
-  step "Duplicate section", project b056d281
+  step "Duplicate section", project 69ff59ea
   engine: graph
   undo ok: graph
   redo ok: graph
 
 delete_section = Ok(Section { name: "Intro", start: 0, end: 3840 })
-  step "Delete section", project 8b9a4964
+  step "Delete section", project ae3fdacd
   engine: graph
   undo ok: graph
   redo ok: graph
 
 section_to_line = Ok("Line 5 /"Intro/" made from the section: 2 clips in 1 bar.")
-  step "Section to the Session", project 993a1903
+  step "Section to the Session", project f8f8b494
   engine: graph
   undo ok: nothing
   redo ok: nothing
@@ -193,13 +193,13 @@ section_to_line = Ok("Line 5 /"Intro/" made from the section: 2 clips in 1 bar."
 == Tracks ==
 
 add_track, audio = Ok(TrackId(10))
-  step "Add audio track", project 65ce582d
+  step "Add audio track", project 12e02348
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_track, plugin = Ok(TrackId(10))
-  step "Add MIDI track", project d7ec2efe
+  step "Add MIDI track", project acb1a7a1
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
@@ -209,31 +209,31 @@ add_track, missing plugin = Err("plugin org.example.missing not found")
   engine: nothing
 
 add_track_at = Ok(TrackId(10))
-  step "Add MIDI track", project e0c3c460
+  step "Add MIDI track", project 8dafe309
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
 
 add_default_midi_track = Ok(TrackId(10))
-  step "Add MIDI track", project 116ad3b0
+  step "Add MIDI track", project d27b6205
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
 
 duplicate_track = Ok(TrackId(10))
-  step "Duplicate track", project c1587146
+  step "Duplicate track", project ab37fea9
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
 
 duplicate_track, plugin = Ok(TrackId(10))
-  step "Duplicate track", project 977ff2a4
+  step "Duplicate track", project c5f3dfe7
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
 
 rename_track = Ok(())
-  step "Rename track", project a739fec3
+  step "Rename track", project 17a3bdb2
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -243,25 +243,25 @@ rename_track, empty = Err("A track name cannot be empty.")
   engine: nothing
 
 set_track_color = Ok(())
-  step "Track color", project d52d2524
+  step "Track color", project 4b5d20b3
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 set_track_color, one drag = [Ok(()), Ok(()), Ok(())]
-  step "Track color", "Track color", "Track color", project d52d2524
+  step "Track color", "Track color", "Track color", project 4b5d20b3
   engine: nothing
   undo ok: graph x3
   redo ok: graph x3
 
 set_instrument = Ok(())
-  step "Replace instrument", project c2749f83
+  step "Replace instrument", project 0463bd86
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_instrument, none = Ok(())
-  step "Remove instrument", project eec60ad7
+  step "Remove instrument", project bcede744
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -275,19 +275,19 @@ set_instrument, audio track = Err("Track 3 is not a MIDI track.")
   engine: nothing
 
 copy_instrument = Ok(())
-  step "Copy instrument", project d07bef14
+  step "Copy instrument", project 52149df1
   engine: graph
   undo ok: graph
   redo ok: graph
 
 convert_synth = Ok(())
-  step "Convert to the new synth", project 813a2108
+  step "Convert to the new synth", project bcc903c7
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_track = Ok(())
-  step "Move track", project 393f2811
+  step "Move track", project eb4fcf26
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -297,7 +297,7 @@ move_track, same place = Ok(())
   engine: nothing
 
 remove_track = Ok(())
-  step "Remove track", project 17192231
+  step "Remove track", project 7fbe6468
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -307,7 +307,7 @@ remove_track, gone = Err("Track 99 is gone. Select another track.")
   engine: nothing
 
 group_tracks = Ok(TrackId(10))
-  step "Group tracks", project 42eefce7
+  step "Group tracks", project 7ec08700
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -317,7 +317,7 @@ ungroup, no group = Err("Track 1 is not a group track.")
   engine: nothing
 
 drop_track = Ok(Some("3 Audio 1 moved into the group Group 1"))
-  step "Move track into group", project 06f861a3
+  step "Move track into group", project 3089aa60
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -327,19 +327,19 @@ drop_track, into itself = Err("The group Group 1 cannot go into itself.")
   engine: nothing
 
 move_track, group = Ok(())
-  step "Move track", project 7b047d9f
+  step "Move track", project fb4de4c8
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_track, group = Ok(())
-  step "Remove track", project 8ea9c087
+  step "Remove track", project 0fae76e0
   engine: graph
   undo ok: graph
   redo ok: graph
 
 ungroup = Ok(())
-  step "Remove track", project 8ea9c087
+  step "Remove track", project 0fae76e0
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -347,43 +347,43 @@ ungroup = Ok(())
 == Mixer and routing ==
 
 set_channel, volume = Ok(())
-  step "Volume", project 81a26cfd
+  step "Volume", project 630798c6
   engine: SetChannel [1f622ee7]
   undo ok: graph
   redo ok: graph
 
 set_channel, pan = Ok(())
-  step "Pan", project ab9c3577
+  step "Pan", project bb60588c
   engine: SetChannel [16b076bf]
   undo ok: graph
   redo ok: graph
 
 set_channel, mute = Ok(())
-  step "Mute", project 55f2fc34
+  step "Mute", project 1f2850f9
   engine: SetChannel [16754817]
   undo ok: graph
   redo ok: graph
 
 set_channel, solo = Ok(())
-  step "Solo", project 5dc0355a
+  step "Solo", project ed2063d3
   engine: SetChannel [77dfc50d]
   undo ok: graph
   redo ok: graph
 
 set_channel, one drag = [Ok(()), Ok(()), Ok(())]
-  step "Volume", project 2cff5167
+  step "Volume", project 6df3ae94
   engine: SetChannel x3 [75dbe898]
   undo ok: graph
   redo ok: graph
 
 set_channel, two faders = [Ok(()), Ok(()), Ok(())]
-  step "Volume", "Volume", "Volume", project 24965087
+  step "Volume", "Volume", "Volume", project 1ae2ef38
   engine: SetChannel x3 [bb785afd]
   undo ok: graph x3
   redo ok: graph x3
 
 set_channel, two drags = [Ok(()), Ok(())]
-  step "Volume", "Volume", project 4abc07b0
+  step "Volume", "Volume", project b5a29bb3
   engine: SetChannel x2 [37b940ee]
   undo ok: graph x2
   redo ok: graph x2
@@ -393,7 +393,7 @@ set_channel, solo of the master = Err("The master track has no solo.")
   engine: nothing
 
 solo_exclusive = Ok(())
-  step "Solo", project 5dc0355a
+  step "Solo", project ed2063d3
   engine: SetChannel [77dfc50d]
   undo ok: graph
   redo ok: graph
@@ -409,7 +409,7 @@ solo_exclusive, master = Err("The master track has no solo.")
   engine: nothing
 
 set_solo_safe = Ok(())
-  step "Solo safe", project d84f53e0
+  step "Solo safe", project 141b9ab5
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -419,13 +419,13 @@ set_solo_safe, no change = Ok(())
   engine: nothing
 
 add_return = ReturnId(2)
-  step "Add return track", project 395921df
+  step "Add return track", project 555985cc
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_return = Ok(())
-  step "Remove return track", project 8809756f
+  step "Remove return track", project 013b2f3a
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -435,13 +435,13 @@ remove_return, gone = Err("Return track r9 is gone. Select another return track.
   engine: nothing
 
 set_send = Ok(())
-  step "Send", project 993f0764
+  step "Send", project cf00d115
   engine: SetSend [b1711e4c]
   undo ok: graph
   redo ok: graph
 
 set_send, one drag = [Ok(()), Ok(()), Ok(())]
-  step "Send", project 07433575
+  step "Send", project ed478bb2
   engine: SetSend x3 [08213246]
   undo ok: graph
   redo ok: graph
@@ -451,7 +451,7 @@ set_send, gone = Err("Track 1 or return track r9 is gone. Select others.")
   engine: nothing
 
 set_track_output = Ok(())
-  step "Track output", project 84836ee1
+  step "Track output", project af951718
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -461,25 +461,25 @@ set_track_output, to itself = Err("A track cannot send its output to itself.")
   engine: nothing
 
 set_audio_input = Ok(())
-  step "Audio input", project 4caa69bb
+  step "Audio input", project 427bcce8
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_resample = Ok(())
-  step "Resampling", project f5f96b89
+  step "Resampling", project 4c8cfd92
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_external_input = Ok(())
-  step "Input channels", project 78109449
+  step "Input channels", project 4d8e06c6
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_sidechain = Ok(())
-  step "Side-chain", project af1c5395
+  step "Side-chain", project 47070e12
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -489,43 +489,43 @@ set_sidechain, no side-chain input = Err("A LFO takes no side-chain.")
   engine: nothing
 
 set_track_delay = Ok(())
-  step "Track delay", project a2d3685c
+  step "Track delay", project bad64a0b
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_track_delay, one drag = [Ok(()), Ok(())]
-  step "Track delay", "Track delay", project b7895e98
+  step "Track delay", "Track delay", project 470a2bc5
   engine: graph x2
   undo ok: graph x2
   redo ok: graph x2
 
 set_crossfade = Ok(())
-  step "Crossfade", project b3796f8f
+  step "Crossfade", project 3cab3354
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_crossfader = ()
-  step "Crossfader", project 59b173e2
+  step "Crossfader", project ac5525fd
   engine: SetCrossfader [05dbd1f9]
   undo ok: graph
   redo ok: graph
 
 set_crossfader, one drag = [(), ()]
-  step "Crossfader", project fe4d593f
+  step "Crossfader", project 1ea54712
   engine: SetCrossfader x2 [9f31d906]
   undo ok: graph
   redo ok: graph
 
 set_midi_input = Ok(())
-  step "MIDI input", project 1234b3e6
+  step "MIDI input", project 8509ea1b
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_midi_output = Ok(())
-  step "MIDI output", project 5c6f625e
+  step "MIDI output", project 3199c0bd
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -533,13 +533,13 @@ set_midi_output = Ok(())
 == Clips of the timeline ==
 
 move_clip = Ok(())
-  step "Move clip", project b5273eb5
+  step "Move clip", project 79fdd45a
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_clip, other track = Ok(())
-  step "Move clip", project 4f8183f5
+  step "Move clip", project e7749328
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -549,7 +549,7 @@ move_clip, wrong track = Err("A MIDI clip needs a MIDI track, an audio clip an a
   engine: nothing
 
 move_clip, one drag = [Ok(()), Ok(()), Ok(())]
-  step "Move clip", "Move clip", "Move clip", project dffc2e25
+  step "Move clip", "Move clip", "Move clip", project 95b272fa
   engine: graph x3
   undo ok: graph x3
   redo ok: graph x3
@@ -559,19 +559,19 @@ move_clip, gone = Err("Clip c9999 is gone. Select another clip.")
   engine: nothing
 
 trim_clip_start = Ok(())
-  step "Trim clip", project 3a840edc
+  step "Trim clip", project 31fb4f83
   engine: graph
   undo ok: graph
   redo ok: graph
 
 trim_clip_end = Ok(())
-  step "Trim clip", project 97c79793
+  step "Trim clip", project f4619400
   engine: graph
   undo ok: graph
   redo ok: graph
 
 trim_clip_end, one drag = [Ok(()), Ok(())]
-  step "Trim clip", "Trim clip", project ad0078bd
+  step "Trim clip", "Trim clip", project 171c268e
   engine: graph x2
   undo ok: graph x2
   redo ok: graph x2
@@ -581,19 +581,19 @@ trim_clip_end, gone = Err("Clip c9999 is gone. Select another clip.")
   engine: nothing
 
 stretch_clip = Ok(())
-  step "Stretch clip", project e768fcd3
+  step "Stretch clip", project fc60fee6
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_clip_loop = Ok(())
-  step "Clip loop", project e47f0946
+  step "Clip loop", project 560fc3ad
   engine: graph
   undo ok: graph
   redo ok: graph
 
 split_clip = Ok(ClipId(5))
-  step "Split clip", project 927eade8
+  step "Split clip", project cc79b093
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -603,13 +603,13 @@ split_clip, outside = Err("The split position must be inside the clip.")
   engine: nothing
 
 duplicate_clip = Ok(ClipId(5))
-  step "Duplicate clip", project f50f786e
+  step "Duplicate clip", project 6ecc1f69
   engine: graph
   undo ok: graph
   redo ok: graph
 
 delete_clip = Ok(())
-  step "Delete clip", project 8ef29ab5
+  step "Delete clip", project 4dc50498
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -619,31 +619,31 @@ delete_clip, gone = Err("Clip c9999 is gone. Select another clip.")
   engine: nothing
 
 rename_clip = Ok(())
-  step "Rename clip", project 7d61b367
+  step "Rename clip", project 5171af02
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 rename_clip, slot = Ok(())
-  step "Rename clip", project 8b34b6d5
+  step "Rename clip", project 83f54120
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 set_clip_color = Ok(())
-  step "Clip color", project 53a1e001
+  step "Clip color", project 928ce126
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 delete_clips = ()
-  step "Delete clips", project da3656ab
+  step "Delete clips", project 4c34f4b8
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_clips = Ok(())
-  step "Move clips", project 31847204
+  step "Move clips", project 0ebce861
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -653,98 +653,98 @@ move_clips, wrong track = Err("A MIDI clip needs a MIDI track, an audio clip an 
   engine: nothing
 
 copy_clips_by = Ok([ClipId(5), ClipId(6)])
-  step "Copy clips", project b37a0832
+  step "Copy clips", project 89fa5bcf
   engine: graph
   undo ok: graph
   redo ok: graph
 
 nudge_clips = 960
-  step "Nudge clips", project db8a9a1c
+  step "Nudge clips", project 40f7f01f
   engine: graph
   undo ok: graph
   redo ok: graph
 
 nudge_clips, ripple = 960
-  step "Nudge clips", project 47ef3cb5
+  step "Nudge clips", project 954c184e
   engine: graph
   undo ok: graph
   redo ok: graph
 
 ripple_delete_clips = ()
-  step "Delete clips (ripple)", project 3f21e818
+  step "Delete clips (ripple)", project 670cd213
   engine: graph
   undo ok: graph
   redo ok: graph
 
 ripple_move_clips = Ok(())
-  step "Move clips (ripple)", project 8e2a0d52
+  step "Move clips (ripple)", project 7eef38a7
   engine: graph
   undo ok: graph
   redo ok: graph
 
 duplicate_clips = [ClipId(5), ClipId(6)]
-  step "Duplicate clips", project b37a0832
+  step "Duplicate clips", project 89fa5bcf
   engine: graph
   undo ok: graph
   redo ok: graph
 
 cut_clips = Ok(1)
-  step "Cut clips", project 8ef29ab5
+  step "Cut clips", project 4dc50498
   engine: graph
   undo ok: graph
   redo ok: graph
 
 paste_clip = Ok([ClipId(5)])
-  step "Paste clip", project 5fc5c194
+  step "Paste clip", project 66660c5d
   engine: graph
   undo ok: graph
   redo ok: graph
 
 cut_range = Ok(2)
-  step "Cut time", project 01c74350
+  step "Cut time", project 19becf65
   engine: graph
   undo ok: graph
   redo ok: graph
 
 delete_range = ()
-  step "Delete time", project 01c74350
+  step "Delete time", project 19becf65
   engine: graph
   undo ok: graph
   redo ok: graph
 
 duplicate_range = Ok([ClipId(5), ClipId(6)])
-  step "Duplicate time", project 915b8ca5
+  step "Duplicate time", project db5f5e52
   engine: graph
   undo ok: graph
   redo ok: graph
 
 insert_time = ()
-  step "Insert time", project b77f51aa
+  step "Insert time", project f927e66b
   engine: graph
   undo ok: graph
   redo ok: graph
 
 delete_time = true
-  step "Delete time (close the gap)", project 2965fbca
+  step "Delete time (close the gap)", project 0e09738b
   engine: graph
   undo ok: graph
   redo ok: graph
 
 copy_to_arrangement = Ok(([(TrackId(1), ClipId(5), 7680, 11520), (TrackId(3), ClipId(6), 7680, 11520)], "2 clips copied to… [b7b33a29]
-  step "Copy to the arrangement", project bf99a6f2
+  step "Copy to the arrangement", project c291338d
   engine: graph
   undo ok: graph
   redo ok: graph
 
 put_on_timeline = Ok(())
   message: 1 clip copied to the arrangement, bars 5 to 6
-  step "Copy to the arrangement", project c6b06357
+  step "Copy to the arrangement", project 79aa7142
   engine: graph
   undo ok: graph
   redo ok: graph
 
 consolidate = Ok(())
-  step "Consolidate", project 1753be8e
+  step "Consolidate", project 0406b561
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -752,13 +752,13 @@ consolidate = Ok(())
 == Audio clips ==
 
 set_clip_gain = Ok(())
-  step "Clip gain", project dcc5b986
+  step "Clip gain", project 9ed066f9
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_clip_gain, one drag = [Ok(()), Ok(()), Ok(())]
-  step "Clip gain", "Clip gain", "Clip gain", project c855fca6
+  step "Clip gain", "Clip gain", "Clip gain", project cdb14999
   engine: graph x3
   undo ok: graph x3
   redo ok: graph x3
@@ -768,31 +768,31 @@ set_clip_gain, MIDI clip = Err("This edit is for audio clips only.")
   engine: nothing
 
 set_clip_transpose = Ok(())
-  step "Transpose clip", project fd8ca3d5
+  step "Transpose clip", project 53c7a83e
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_clip_reverse = Ok(())
-  step "Reverse clip", project 60c8115e
+  step "Reverse clip", project 997c98c3
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_clip_fades = Ok(())
-  step "Clip fades", project 641e5e5e
+  step "Clip fades", project f3f3eec1
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_seam_fade = Ok(())
-  step "Loop seam fade", project 9d4978f9
+  step "Loop seam fade", project ca16aff2
   engine: graph
   undo ok: graph
   redo ok: graph
 
 crossfade_next = Ok(())
-  step "Crossfade", project 89dc6057
+  step "Crossfade", project 6be2fc38
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -802,13 +802,13 @@ crossfade_next, no clip after it = Err("No audio clip starts directly after this
   engine: nothing
 
 set_warp_mode = Ok(())
-  step "Warp mode", project 2c2716e0
+  step "Warp mode", project 9555421b
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_warp_marker = Ok(0)
-  step "Add warp marker", project 5c3a9404
+  step "Add warp marker", project 147952c3
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -820,7 +820,7 @@ detect_tempo = Ok(120)
   redo ok: graph
 
 set_warp = Ok(())
-  step "Warp", project bd4e685d
+  step "Warp", project d58df2f6
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -834,38 +834,38 @@ turn_warp_on = Ok(120)
 
 set_clips_warp = Ok(())
   message: Warp on for 2 clips: they follow the project tempo.
-  step "Warp on", project da24f92f
+  step "Warp on", project fb6da95e
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_warp_bars = Ok(240)
-  step "Warp", project 20706ed4
+  step "Warp", project c676e633
   engine: graph
   undo ok: graph
   redo ok: graph
 
 quantize_audio = Ok(3)
   message: Quantize audio: 3 hits on the grid. Ctrl+Z takes it back.
-  step "Quantize audio", project dbe40d52
+  step "Quantize audio", project 8d0a6dbd
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_warp_marker = Ok(())
-  step "Move warp marker", project 4836b468
+  step "Move warp marker", project 96171481
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_warp_marker, one drag = [Ok(()), Ok(())]
-  step "Move warp marker", "Move warp marker", project 73c6d062
+  step "Move warp marker", "Move warp marker", project 99f39d2f
   engine: graph x2
   undo ok: graph x2
   redo ok: graph x2
 
 remove_warp_marker = Ok(())
-  step "Remove warp marker", project 0b9b5f0f
+  step "Remove warp marker", project ea24f7fc
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -876,7 +876,7 @@ remove_warp_marker, gone = Err("The clip has no warp marker 8")
 
 set_clips_warp, off = Ok(())
   message: Warp off: the clip plays at its own speed.
-  step "Warp off", project 2f175fe4
+  step "Warp off", project 995aa439
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -888,7 +888,7 @@ consolidate, audio = Err("The audio output does not run. Try again later.")
 slice_clip = Ok(TrackId(10))
   message: Track 10: 4 slices of loop_1wav.
   imports 4
-  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project dd1da889
+  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project 16b8b250
   engine: graph, SetKeys, graph [97ba54b1]
   undo ok: graph x5, SetKeys [a29dd3ae]
   redo ok: graph, SetKeys, graph x4 [db87032d]
@@ -896,14 +896,14 @@ slice_clip = Ok(TrackId(10))
 slice_clip, transients = Ok(TrackId(10))
   message: Track 10: 4 slices of loop_1wav.
   imports 4
-  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project 5a848349
+  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project 7aa4f614
   engine: graph, SetKeys, graph [97ba54b1]
   undo ok: graph x5, SetKeys [a29dd3ae]
   redo ok: graph, SetKeys, graph x4 [db87032d]
 
 drums_to_midi = Ok(TrackId(10))
   message: Track 10: 4 drum hits.
-  step "Add MIDI track", project b5be275b
+  step "Add MIDI track", project b7bddb26
   engine: graph, SetKeys, graph [97ba54b1]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
@@ -913,13 +913,13 @@ comp_take, no takes = Err("Track 3 has no take 1")
   engine: nothing
 
 comp_take = Ok(())
-  step "Comp take", project 52016d7b
+  step "Comp take", project caceda52
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_take = Ok(())
-  step "Remove take", project 7387cffd
+  step "Remove take", project bde5b95e
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -927,13 +927,13 @@ remove_take = Ok(())
 == MIDI clips ==
 
 set_notes = Ok(())
-  step "Draw notes", project 070fa226
+  step "Draw notes", project 8774d2a1
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_notes, slot = Ok(())
-  step "Draw notes", project 312ed534
+  step "Draw notes", project f428b531
   engine: graph [a9db5cd0]
   undo ok: graph
   redo ok: graph
@@ -943,19 +943,19 @@ set_notes, audio clip = Err("The clip is not a MIDI clip.")
   engine: nothing
 
 set_controls = Ok(())
-  step "Pitch bend", project c5358509
+  step "Pitch bend", project 8be7a0c0
   engine: graph
   undo ok: graph
   redo ok: graph
 
 quantize_clip = Ok(())
-  step "Quantize", project 6f93c199
+  step "Quantize", project 3ab314f2
   engine: graph
   undo ok: graph
   redo ok: graph
 
 legato_clip = Ok(())
-  step "Legato", project 7fcf822e
+  step "Legato", project 7d031d51
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -967,19 +967,19 @@ humanize_clip = Ok(())
   redo ok: graph
 
 set_midi_clip_length = Ok(())
-  step "Clip length", project 7b104793
+  step "Clip length", project 72d44bc0
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_midi_clip_length, slot = Ok(())
-  step "Clip length", project d2c0c539
+  step "Clip length", project 92d8b2e6
   engine: graph [a9db5cd0]
   undo ok: graph
   redo ok: graph
 
 insert_timeline_midi_clip = Ok(ClipId(5))
-  step "Insert MIDI clip", project 7da3a3b0
+  step "Insert MIDI clip", project 1bcbdb75
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -989,43 +989,43 @@ insert_timeline_midi_clip, audio track = Err("Track 3 is not a MIDI track.")
   engine: nothing
 
 apply_note_tool, invert = Ok([Note { start: 0, length: 480, pitch: 67, velocity: 100, chance: 100, muted: false, velocity_rang… [34eec6bc]
-  step "Invert", project 41a5d316
+  step "Invert", project faaf61d1
   engine: graph
   undo ok: graph
   redo ok: graph
 
 apply_note_tool, chop = Ok([Note { start: 0, length: 240, pitch: 60, velocity: 100, chance: 100, muted: false, velocity_rang… [1636b99b]
-  step "Chop", project b3ad594c
+  step "Chop", project 7b084811
   engine: graph
   undo ok: graph
   redo ok: graph
 
 apply_note_tool, mute = Ok([Note { start: 0, length: 480, pitch: 60, velocity: 100, chance: 100, muted: true, velocity_range… [7dafa0c2]
-  step "Mute notes", project 95e6254a
+  step "Mute notes", project 22e23bb7
   engine: graph
   undo ok: graph
   redo ok: graph
 
 apply_note_tool, transpose = Ok([Note { start: 0, length: 480, pitch: 62, velocity: 100, chance: 100, muted: false, velocity_rang… [75c25ff4]
-  step "Transpose in scale", project 35c2b326
+  step "Transpose in scale", project 3c169269
   engine: graph
   undo ok: graph
   redo ok: graph
 
 generate_notes = Ok([Note { start: 0, length: 480, pitch: 40, velocity: 100, chance: 100, muted: false, velocity_rang… [4fd30887]
-  step "Generate rhythm", project 1bb2635d
+  step "Generate rhythm", project e4b81350
   engine: graph
   undo ok: graph
   redo ok: graph
 
 generate_notes, melody = Ok([Note { start: 0, length: 960, pitch: 67, velocity: 100, chance: 100, muted: false, velocity_rang… [cde9e814]
-  step "Generate melody", project 68482d35
+  step "Generate melody", project 26017c76
   engine: graph [a9db5cd0]
   undo ok: graph
   redo ok: graph
 
 set_midi_clip_loop = Ok(())
-  step "Clip loop", project 5038f7f7
+  step "Clip loop", project 064919f2
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1035,68 +1035,68 @@ set_midi_clip_loop, empty = Err("The loop end must come after the loop start.")
   engine: nothing
 
 crop_midi_clip = Ok(())
-  step "Clip loop", "Crop clip", project dbb5bca6
+  step "Clip loop", "Crop clip", project 0a7c6ff7
   engine: graph x2
   undo ok: graph x2
   redo ok: graph x2
 
 duplicate_midi_loop = Ok(())
-  step "Duplicate loop", project 5d854870
+  step "Duplicate loop", project 2c86c3fb
   engine: graph
   undo ok: graph
   redo ok: graph
 
 shift_midi_time = Ok(())
-  step "Insert time", project 7b878367
+  step "Insert time", project d2286822
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_step = Ok(())
-  step "Set step", project 73ff35f3
+  step "Set step", project 526a8200
   engine: graph [4bec8843]
   undo ok: graph
   redo ok: graph
 
 set_step, one stroke = [Ok(()), Ok(()), Ok(())]
-  step "Set step", "Set step", "Set step", project 17ccbd79
+  step "Set step", "Set step", "Set step", project dc1ae58a
   engine: graph x3 [b766448f]
   undo ok: graph x3
   redo ok: graph x3
 
 set_steps = Ok(())
-  step "Steps", project fdcd2aaa
+  step "Steps", project 2520ffe3
   engine: graph [4bec8843]
   undo ok: graph
   redo ok: graph
 
 add_factory_groove = Ok(0)
-  step "Add groove", project 1a8c05b9
+  step "Add groove", project 30fd2154
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 extract_groove = Ok(0)
-  step "Extract groove", project 55ba2051
+  step "Extract groove", project 2ac46f5a
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 set_live_groove = Ok(())
-  step "Live groove", project d79de780
+  step "Live groove", project 180ca069
   engine: graph
   undo ok: graph
   redo ok: graph
 
 commit_groove = Ok(())
   message: The groove "Swing 16 58%" is in the clip now.
-  step "Commit groove", project 532ea80b
+  step "Commit groove", project dc9150a0
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_groove = Ok(())
-  step "Remove groove", project 0b9b5f0f
+  step "Remove groove", project ea24f7fc
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -1108,19 +1108,19 @@ remove_groove, gone = Err("Groove 6 is not in the pool. Add a groove first.")
 == Clip slots and scenes ==
 
 add_scene = 4
-  step "Add scene", project 0e6f0814
+  step "Add scene", project cb54ea53
   engine: graph
   undo ok: nothing
   redo ok: nothing
 
 add_scene, name = 4
-  step "Add scene", project 9cd1c40a
+  step "Add scene", project 3de8ff73
   engine: graph
   undo ok: nothing
   redo ok: nothing
 
 add_scenes_until = true
-  step "Add scene", project 6c83ee6a
+  step "Add scene", project 75cabeb5
   engine: graph
   undo ok: nothing
   redo ok: nothing
@@ -1130,43 +1130,43 @@ add_scenes_until, no change = false
   engine: nothing
 
 insert_scene = Ok(1)
-  step "Insert scene", project c1e5b614
+  step "Insert scene", project 35edd8b3
   engine: nothing
   undo ok: nothing
   redo ok: nothing
 
 insert_named_scene = Ok(1)
-  step "Insert scene", project 51240070
+  step "Insert scene", project 6071be2b
   engine: nothing
   undo ok: nothing
   redo ok: nothing
 
 name_scene = Ok(())
-  step "Rename scene", project 74df88be
+  step "Rename scene", project 08a3e935
   engine: graph
   undo ok: graph
   redo ok: graph
 
 rename_scene = Ok(())
-  step "Rename scene", project 74df88be
+  step "Rename scene", project 08a3e935
   engine: graph
   undo ok: graph
   redo ok: graph
 
 duplicate_scene = Ok(1)
-  step "Duplicate scene", project 71a36bc9
+  step "Duplicate scene", project ce81f300
   engine: nothing
   undo ok: nothing
   redo ok: nothing
 
 move_scene = Ok(())
-  step "Move scene", project b5e9135b
+  step "Move scene", project 21a1aa20
   engine: nothing
   undo ok: nothing
   redo ok: nothing
 
 remove_scene = Ok(())
-  step "Remove scene", project 7bf27861
+  step "Remove scene", project 6c5df24c
   engine: nothing
   undo ok: nothing
   redo ok: nothing
@@ -1180,55 +1180,55 @@ capture_scene, nothing plays = Err("No session clip plays. Launch clips first.")
   engine: nothing
 
 capture_scene = Ok(3)
-  step "Capture and insert scene", project 8dc38fc3
+  step "Capture and insert scene", project cb7e54a8
   engine: nothing
   undo ok: nothing
   redo ok: nothing
 
 set_scene_color = Ok(())
-  step "Scene color", project f22b0dde
+  step "Scene color", project 9426f151
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_scene_tempo = Ok(())
-  step "Scene tempo", project 9a38904e
+  step "Scene tempo", project dc507dd5
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_scene_tempo, one drag = [Ok(()), Ok(())]
-  step "Scene tempo", project 7db7ed2e
+  step "Scene tempo", project 24046bcd
   engine: graph x2
   undo ok: graph
   redo ok: graph
 
 set_scene_signature = Ok(())
-  step "Scene time signature", project ad61bd8c
+  step "Scene time signature", project 8dbb658d
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_scene_bars = Ok(())
-  step "Line length", project a70a59c0
+  step "Line length", project 2f8df7b5
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_scene_repeats = Ok(())
-  step "Line repeats", project 8f5458f4
+  step "Line repeats", project bd59ee2f
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_scene_follow = Ok(())
-  step "Scene follow action", project e94f66fa
+  step "Scene follow action", project 4c30b5db
   engine: graph
   undo ok: graph
   redo ok: graph
 
 insert_midi_clip = Ok(())
-  step "Insert MIDI clip", project 9472ef62
+  step "Insert MIDI clip", project 35b4563d
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1238,7 +1238,7 @@ insert_midi_clip, gone = Err("Slot 100 does not exist.")
   engine: nothing
 
 clear_slot = Ok(())
-  step "Clear slot", project 7a4476d4
+  step "Clear slot", project d0d6e4f3
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1252,7 +1252,7 @@ clear_slot, gone = Err("Track 99 is gone. Select another track.")
   engine: nothing
 
 set_slot_mode = Ok(())
-  step "Launch mode", project 8e18dc6c
+  step "Launch mode", project 2ab92cc7
   engine: SetSlotMode [09822796]
   undo ok: graph
   redo ok: graph
@@ -1262,55 +1262,55 @@ set_slot_mode, empty = Err("The slot of track 1 in scene 3 is empty.")
   engine: nothing
 
 set_slot_launch = Ok(())
-  step "Clip launch settings", project 66f60b4f
+  step "Clip launch settings", project cfc07a9c
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_slot_gain = Ok(())
-  step "Clip gain", project 0f1ed4de
+  step "Clip gain", project 7b34afb9
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_slot_gain, one drag = [Ok(()), Ok(())]
-  step "Clip gain", "Clip gain", project 6c02c88e
+  step "Clip gain", "Clip gain", project dff502dd
   engine: graph x2
   undo ok: graph x2
   redo ok: graph x2
 
 set_slots_repeat = Ok(())
-  step "Slot loop", project 95318365
+  step "Slot loop", project f6a3c4be
   engine: graph [898dca45]
   undo ok: graph
   redo ok: graph
 
 set_slots_looped = Ok(())
-  step "Slot loop", project ca94d141
+  step "Slot loop", project 3acbe1de
   engine: graph [898dca45]
   undo ok: graph
   redo ok: graph
 
 set_slot_looped = Ok(())
-  step "Slot loop", project 9456e7c6
+  step "Slot loop", project e43f13ab
   engine: graph [3b104986]
   undo ok: graph
   redo ok: graph
 
 set_slot_bars = Ok(())
-  step "Clip length", project d2c0c539
+  step "Clip length", project 92d8b2e6
   engine: graph [a9db5cd0]
   undo ok: graph
   redo ok: graph
 
 move_slot = Ok(())
-  step "Move clip", project ac07a9c5
+  step "Move clip", project 6eca1c9e
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_slot, copy = Ok(())
-  step "Copy clip", project 8ae32188
+  step "Copy clip", project b3c2b81f
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1320,86 +1320,86 @@ move_slot, wrong track = Err("Track 3 is an audio track. Put MIDI clips on MIDI 
   engine: nothing
 
 move_slots = Ok(([TrackId(1), TrackId(2)], 1..2))
-  step "Move clips", project 62b9eb47
+  step "Move clips", project e0bbc76c
   engine: graph
   undo ok: graph
   redo ok: graph
 
 duplicate_slot = Ok(1)
-  step "Duplicate clip", project 8ae32188
+  step "Duplicate clip", project b3c2b81f
   engine: graph
   undo ok: graph
   redo ok: graph
 
 duplicate_slots = Ok(1)
-  step "Duplicate clips", project 02ab9bf4
+  step "Duplicate clips", project da9f1099
   engine: graph
   undo ok: graph
   redo ok: graph
 
 clear_slots = 2
-  step "Clear slots", project b3d5be00
+  step "Clear slots", project 0b674fe1
   engine: graph
   undo ok: graph
   redo ok: graph
 
 cut_slots = Ok(())
-  step "Clear slots", project b3d5be00
+  step "Clear slots", project 0b674fe1
   engine: graph
   undo ok: graph
   redo ok: graph
 
 paste_slot = Ok(())
-  step "Paste clip", project 80082fa8
+  step "Paste clip", project 1743e607
   engine: graph
   undo ok: graph
   redo ok: graph
 
 copy_arrangement_to_slot = Ok(())
-  step "Copy from the arrangement", project 0226b9bf
+  step "Copy from the arrangement", project ff43ee30
   engine: graph
   undo ok: graph
   redo ok: graph
 
 copy_clip_to_slot = Ok(())
-  step "Copy from the arrangement", project a9d5a83f
+  step "Copy from the arrangement", project 12cbee28
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_slot_warp = Ok(())
-  step "Warp", project 99fc7721
+  step "Warp", project 16632538
   engine: graph
   undo ok: graph
   redo ok: graph
 
 turn_slot_warp_on = Ok(120)
   message: Warp on: 2 beats at 120 BPM. Change the BPM, or use ÷2 or ×2, if the clip has another length.
-  step "Warp", project adc4d3bb
+  step "Warp", project fe1fa43a
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_slot_warp_mode = Ok(())
-  step "Warp mode", project d353d572
+  step "Warp mode", project 69fc2795
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_slot_transpose = Ok(())
-  step "Clip transpose", project 525e7516
+  step "Clip transpose", project 26229513
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_slot_reverse = Ok(())
-  step "Clip reverse", project 82a93d04
+  step "Clip reverse", project 93d55af5
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_slot_fades = Ok(())
-  step "Clip fades", project 2dbd8e93
+  step "Clip fades", project 9b3313c8
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1415,7 +1415,7 @@ launch_slot, launch_scene, stop_clips = ()
 == Automation ==
 
 add_automation_lane = Ok(())
-  step "Add automation lane", project 9adfdd8b
+  step "Add automation lane", project 818a9c98
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1425,55 +1425,55 @@ add_automation_lane, no target = Err("The 1 has no inst:10000")
   engine: nothing
 
 add_automation_point = Ok(0)
-  step "Add automation point", project 18846ed6
+  step "Add automation point", project 4d081eff
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_automation_point, clip = Ok(0)
-  step "Add automation point", project 14b478d9
+  step "Add automation point", project de61777a
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_automation_point, slot = Ok(0)
-  step "Add automation point", project 376245f8
+  step "Add automation point", project 1d6cc479
   engine: graph
   undo ok: graph
   redo ok: graph
 
 draw_automation = Ok(())
-  step "Draw automation", project 535d12fe
+  step "Draw automation", project 5ae7225d
   engine: graph
   undo ok: graph
   redo ok: graph
 
 draw_automation, one stroke = [Ok(()), Ok(()), Ok(())]
-  step "Draw automation", project 20246a37
+  step "Draw automation", project 97a888be
   engine: graph x3
   undo ok: graph
   redo ok: graph
 
 write_automation_shape = Ok(())
-  step "Automation shape", project c888a544
+  step "Automation shape", project 34f66451
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_automation_point = Ok(1)
-  step "Move automation point", project 98db5513
+  step "Move automation point", project 5fae255e
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_automation_point, one drag = [Ok(1), Ok(1)]
-  step "Move automation point", "Move automation point", project f2229c7e
+  step "Move automation point", "Move automation point", project a376ea09
   engine: graph x2
   undo ok: graph x2
   redo ok: graph x2
 
 remove_automation_point = Ok(())
-  step "Remove automation point", project 4d356e14
+  step "Remove automation point", project 92acaf81
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1483,49 +1483,49 @@ remove_automation_point, gone = Err("Point 10 is gone. Select another point.")
   engine: nothing
 
 set_automation_curve = Ok(())
-  step "Automation curve", project 52d4ff1e
+  step "Automation curve", project 81fbbe79
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_automation_points = Ok([0, 1])
-  step "Move automation points", project 1f83f8e8
+  step "Move automation points", project a055c88d
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_automation_points = Ok(())
-  step "Remove automation points", project a8783a59
+  step "Remove automation points", project 82fab8fa
   engine: graph
   undo ok: graph
   redo ok: graph
 
 scale_automation_points = Ok(())
-  step "Scale automation points", project f6622939
+  step "Scale automation points", project 4b28d4f2
   engine: graph
   undo ok: graph
   redo ok: graph
 
 stretch_automation_points = Ok(())
-  step "Stretch automation points", project b2f41dd7
+  step "Stretch automation points", project 7423e5ca
   engine: graph
   undo ok: graph
   redo ok: graph
 
 clear_automation = Ok(())
-  step "Clear automation", project 4c3f776b
+  step "Clear automation", project 1ff49e40
   engine: graph
   undo ok: graph
   redo ok: graph
 
 clear_automation, all = Ok(())
-  step "Clear automation", project 4c3f776b
+  step "Clear automation", project 1ff49e40
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_automation_lane = Ok(())
-  step "Remove automation lane", project 0b9b5f0f
+  step "Remove automation lane", project ea24f7fc
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1537,7 +1537,7 @@ remove_automation_lane, gone = Err("The track 1 has no lane for Pan.")
 == Devices ==
 
 insert_device = Ok(DeviceId(9))
-  step "Add device", project fce0d7e7
+  step "Add device", project 3ced7b2c
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1551,13 +1551,13 @@ insert_device, gone = Err("Channel 99 is gone. Select another track.")
   engine: nothing
 
 replace_device = Ok(DeviceId(9))
-  step "Replace device", project 02c235ca
+  step "Replace device", project 81d648b3
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_device = Ok(())
-  step "Remove device", project d567b7b8
+  step "Remove device", project f8b272fb
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1567,7 +1567,7 @@ remove_device, gone = Err("Device d9999 is gone. Select another device.")
   engine: nothing
 
 move_device = Ok(())
-  step "Move device", project 5470e79f
+  step "Move device", project 7a7f95fc
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1577,7 +1577,7 @@ move_device, same place = Ok(())
   engine: nothing
 
 duplicate_device = Ok(DeviceId(9))
-  step "Duplicate device", project 3aa50ab8
+  step "Duplicate device", project 3631e9eb
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1587,31 +1587,31 @@ copy_device = Ok(())
   engine: nothing
 
 paste_device = Ok(DeviceId(9))
-  step "Paste device", project bd44b59c
+  step "Paste device", project 29c2db01
   engine: graph
   undo ok: graph
   redo ok: graph
 
 cut_device = Ok("EQ")
-  step "Remove device", project d567b7b8
+  step "Remove device", project f8b272fb
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_device_to = Ok(DeviceId(9))
-  step "Move device", project c4edb05b
+  step "Move device", project 0a9610be
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_device_to, copy = Ok(DeviceId(9))
-  step "Copy device", project bd44b59c
+  step "Copy device", project 29c2db01
   engine: graph
   undo ok: graph
   redo ok: graph
 
 move_device_to_chain = Ok(DeviceId(9))
-  step "Move device", project 8a810391
+  step "Move device", project 2e2f4aac
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1621,25 +1621,25 @@ move_device_to_chain, no chain = Err("The chain cannot take a EQ.")
   engine: nothing
 
 set_device_bypass = Ok(())
-  step "Bypass", project 12308c32
+  step "Bypass", project 41f3a64b
   engine: SetDeviceBypass [21a3c0f9]
   undo ok: graph
   redo ok: graph
 
 set_device_param = Ok(0.7)
-  step "Device parameter", project fc06d99c
+  step "Device parameter", project bb44caf3
   engine: SetDeviceParam [dde1ff78]
   undo ok: graph
   redo ok: graph
 
 set_device_param, one drag = [Ok(0.5), Ok(0.6), Ok(0.7)]
-  step "Device parameter", project fc06d99c
+  step "Device parameter", project bb44caf3
   engine: SetDeviceParam x3 [a5b4ba3b]
   undo ok: graph
   redo ok: graph
 
 set_device_param, two knobs = [Ok(0.7), Ok(0.7)]
-  step "Device parameter", "Device parameter", project 6d7a4969
+  step "Device parameter", "Device parameter", project bc5b46aa
   engine: SetDeviceParam x2 [057dd376]
   undo ok: graph x2
   redo ok: graph x2
@@ -1653,31 +1653,31 @@ set_device_param, no parameter = Err("The EQ has no parameter 10000")
   engine: nothing
 
 set_device_params = Ok(())
-  step "Device parameters", project 058341f6
+  step "Device parameters", project b6b9ed15
   engine: SetDeviceParam x2 [ef422be1]
   undo ok: graph
   redo ok: graph
 
 draw_device_params = [Ok(()), Ok(()), Ok(())]
-  step "Draw values", "Draw values", project 058341f6
+  step "Draw values", "Draw values", project b6b9ed15
   engine: SetDeviceParam x6 [9cf61981]
   undo ok: graph x2
   redo ok: graph x2
 
 edit_device = Ok(())
-  step "Edit values", project 058341f6
+  step "Edit values", project b6b9ed15
   engine: SetDeviceParam x2 [ef422be1]
   undo ok: graph
   redo ok: graph
 
 draw_device = [Ok(()), Ok(())]
-  step "Draw values", project 904ec297
+  step "Draw values", project 3dcfc610
   engine: SetDeviceParam x2 [b3c4d442]
   undo ok: graph
   redo ok: graph
 
 split_distortion_band = Ok(2)
-  step "Split band", project a82182ee
+  step "Split band", project 74fde6f9
   engine: SetDeviceParam x22 [090e372a]
   undo ok: graph
   redo ok: graph
@@ -1687,88 +1687,94 @@ split_distortion_band, no distortion = Err("Device d1 is not a Distortion. Selec
   engine: nothing
 
 copy_distortion_band = Ok(())
-  step "Copy band", project aa49b070
+  step "Copy band", project fce11cb7
   engine: SetDeviceParam x38 [2a583588]
   undo ok: graph
   redo ok: graph
 
 remove_distortion_band = Ok(())
-  step "Remove band", project a768fc31
+  step "Remove band", project c400c83c
   engine: SetDeviceParam x40 [d17ec8ca]
   undo ok: graph
   redo ok: graph
 
 add_eq_point = Ok(5)
-  step "Add EQ point", project 0a4feb46
+  step "Add EQ point", project 8a2fb5e9
   engine: SetDeviceParam x5 [1f6afdde]
   undo ok: graph
   redo ok: graph
 
 set_impulse = Ok(())
-  step "Impulse", project beeb9728
+  step "Impulse", project 12371585
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_impulse, no file = Ok(())
-  step "Impulse", project 4a59a414
+  step "Impulse", project b2143d39
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_lfo_on = Ok(DeviceId(9))
-  step "New LFO on a knob", project fdbacabd
+  step "New LFO on a knob", project 7bc180f2
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_modulation = Ok(())
-  step "Add modulation", project 7ba3ae4f
+  step "Add modulation", project df007e12
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_modulation, one drag = [Ok(()), Ok(())]
-  step "Add modulation", "Modulation amount", project 68599216
+  step "Add modulation", "Modulation amount", project 95ff4753
   engine: graph, SetModulation [49525cf9]
   undo ok: graph x2
   redo ok: graph x2
 
 map_modulation = Ok("The modulator moves Distortion: Input.")
-  step "Add modulation", project 7ba3ae4f
+  step "Add modulation", project df007e12
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_modulation_polarity = Ok(())
-  step "Modulation directions", project 4204dbea
+  step "Modulation directions", project 7c53e4b7
   engine: SetModulation [829ce338]
   undo ok: graph
   redo ok: graph
 
 set_modulation, amount = Ok(())
-  step "Modulation amount", project 6b1398a8
+  step "Modulation amount", project ed2b594b
   engine: SetModulation [03b66013]
   undo ok: graph
   redo ok: graph
 
 set_modulation, remove = Ok(())
-  step "Remove modulation", project 0b9b5f0f
+  step "Remove modulation", project ea24f7fc
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_device, with its modulation = Ok(())
-  step "Remove device", project c6cdb972
+  step "Remove device", project 4299a9a5
   engine: graph
   undo ok: graph
   redo ok: graph
 
 press_key = true
-  step "Mute", project 4215efa9
+  step "Mute", project d0c7a332
   engine: SetChannel [16754817]
   undo ok: graph
   redo ok: graph
+
+run_program_presses = ()
+  step "Loop", project 47de249a
+  engine: SetLoopEnabled [9a53ce41]
+  undo ok: SetLoopEnabled, graph [4fc570e8]
+  redo ok: SetLoopEnabled, graph [138a17e9]
 
 toggle_favorite, no plugin = Err("The device has no plugin.")
   no step, project same
@@ -1777,25 +1783,25 @@ toggle_favorite, no plugin = Err("The device has no plugin.")
 == Racks ==
 
 insert_chain_device = Ok(DeviceId(9))
-  step "Add device", project 0e5d5386
+  step "Add device", project d6a4e30f
   engine: graph
   undo ok: graph
   redo ok: graph
 
 group_into_rack = Ok(DeviceId(9))
-  step "Group into a rack", project ee2e3383
+  step "Group into a rack", project 19c0334e
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_rack_chain = Ok(1)
-  step "Add chain", project 701fd2bb
+  step "Add chain", project 05836e9c
   engine: graph
   undo ok: graph
   redo ok: graph
 
 remove_rack_chain = Ok(())
-  step "Remove chain", project 7095f5cd
+  step "Remove chain", project cf79ec64
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1805,43 +1811,43 @@ remove_rack_chain, gone = Err("The rack chain is gone. Select another chain.")
   engine: nothing
 
 change_rack_chain, name = Ok(())
-  step "Chain setting", project 68bb1e30
+  step "Chain setting", project 7e250b39
   engine: graph
   undo ok: graph
   redo ok: graph
 
 change_rack_chain, volume = Ok(())
-  step "Chain setting", project 2a733d4f
+  step "Chain setting", project c38bebc6
   engine: graph
   undo ok: graph
   redo ok: graph
 
 change_rack_chain, pan = Ok(())
-  step "Chain setting", project c86269d7
+  step "Chain setting", project 4c7a0a46
   engine: graph
   undo ok: graph
   redo ok: graph
 
 change_rack_chain, mute = Ok(())
-  step "Chain setting", project eb5b9249
+  step "Chain setting", project f64dd172
   engine: graph
   undo ok: graph
   redo ok: graph
 
 change_rack_chain, solo = Ok(())
-  step "Chain setting", project 19f32f4b
+  step "Chain setting", project ac85f82c
   engine: graph
   undo ok: graph
   redo ok: graph
 
 change_rack_chain, keys = Ok(())
-  step "Chain setting", project b1da89fb
+  step "Chain setting", project 589838f6
   engine: graph
   undo ok: graph
   redo ok: graph
 
 change_rack_chain, one drag = [Ok(()), Ok(())]
-  step "Chain setting", project 15f12668
+  step "Chain setting", project affbb411
   engine: graph x2
   undo ok: graph
   redo ok: graph
@@ -1851,7 +1857,7 @@ change_rack_chain, gone = Err("The rack chain is gone. Select another chain.")
   engine: nothing
 
 set_chain_instrument = Ok(())
-  step "Chain instrument", project f1941030
+  step "Chain instrument", project 9ad6605f
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1861,55 +1867,55 @@ set_chain_instrument, wrong kind = Err("A rack chain can have a synth, a Sounder
   engine: nothing
 
 set_chain_plugin = Ok(())
-  step "Chain instrument", project 0839642c
+  step "Chain instrument", project e7c5d811
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_chain_instrument_param = Ok(0.4)
-  step "Chain instrument parameter", project b37d692e
+  step "Chain instrument parameter", project da2cbf4f
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_chain_instrument_param, one drag = [Ok(0.4), Ok(0.5)]
-  step "Chain instrument parameter", project 24d39f2b
+  step "Chain instrument parameter", project 5404fdc2
   engine: graph x2
   undo ok: graph
   redo ok: graph
 
 set_chain_plugin_param = Ok(0.4)
-  step "Chain instrument parameter", project 89fb7094
+  step "Chain instrument parameter", project 4f53e91f
   engine: graph
   undo ok: graph
   redo ok: graph
 
 map_macro = Ok(())
-  step "Map macro", project 0a3220e4
+  step "Map macro", project 4973c26f
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 map_macro, not in the rack = Ok(())
-  step "Map macro", project 9fbf2f08
+  step "Map macro", project 0f48ec0b
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 set_macro_range = Ok(())
-  step "Macro range", project ec76d18f
+  step "Macro range", project 1dad0de0
   engine: graph
   undo ok: graph
   redo ok: graph
 
 rename_macro = Ok(())
-  step "Rename macro", project d088df08
+  step "Rename macro", project ed5eba83
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 unmap_macro = Ok(())
-  step "Remove macro mapping", project cf27c7d8
+  step "Remove macro mapping", project 567c087d
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -1919,7 +1925,7 @@ unmap_macro, gone = Err("The macro mapping is gone. Map the parameter again.")
   engine: nothing
 
 set_device_param, macro = Ok(0.5)
-  step "Device parameter", project b0fb5709
+  step "Device parameter", project 7d7492b2
   engine: SetDeviceParam [cc8a7a9e]
   undo ok: graph
   redo ok: graph
@@ -1927,7 +1933,7 @@ set_device_param, macro = Ok(0.5)
 == Synths ==
 
 set_instrument_param = Ok(0.4)
-  step "Instrument parameter", project fde8ea2d
+  step "Instrument parameter", project c8efcda8
   engine: SetInstrumentParam [ef8db168]
   undo ok: graph
   redo ok: graph
@@ -1939,7 +1945,7 @@ set_instrument_param, one drag = [Ok(0.3), Ok(0.4), Ok(0.5)]
   redo ok: graph
 
 set_instrument_param, plugin = Ok(0.4)
-  step "Instrument parameter", project fbedadaa
+  step "Instrument parameter", project 143331d3
   engine: SetInstrumentParam [e3adb2cc]
   undo ok: graph
   redo ok: graph
@@ -1949,19 +1955,19 @@ set_instrument_param, gone = Err("Parameter 10000 is gone. Select another parame
   engine: nothing
 
 set_instrument_params = Ok(())
-  step "Instrument parameters", project 36576036
+  step "Instrument parameters", project 1326b2e3
   engine: SetInstrumentParam x2 [1db01c39]
   undo ok: graph
   redo ok: graph
 
 set_pad_mute = Ok(())
-  step "Mute pad", project 959410d1
+  step "Mute pad", project 4fb15b44
   engine: SetInstrumentParam [31017395]
   undo ok: graph
   redo ok: graph
 
 set_pad_solo = Ok(())
-  step "Solo pad", project 642328b7
+  step "Solo pad", project ae9b7a0e
   engine: SetInstrumentParam [17604528]
   undo ok: graph
   redo ok: graph
@@ -1971,13 +1977,13 @@ clear_pad_mutes, no change = Ok(())
   engine: nothing
 
 copy_pad = Ok(())
-  step "Copy pad", project 6e23ff31
+  step "Copy pad", project 2ea46506
   engine: graph
   undo ok: graph
   redo ok: graph
 
 apply_synth_edit = Ok(())
-  step "Agent sound", project 4ef20a35
+  step "Agent sound", project 7e01e7ba
   engine: EditInstrumentMods x8, SetInstrumentParam [1dbc69df]
   undo ok: graph
   redo ok: graph
@@ -1997,19 +2003,19 @@ compare_select, first time = Ok(())
   engine: nothing
 
 compare_select = Ok(())
-  step "A/B compare: B", project 194029a9
+  step "A/B compare: B", project a4e07430
   engine: graph
   undo ok: graph
   redo ok: graph
 
 mutate = Ok(10)
-  step "Mutate", project 33d7766e
+  step "Mutate", project 1ccbd477
   engine: SetInstrumentParam x10 [433c0c11]
   undo ok: graph
   redo ok: graph
 
 mutate, plugin = Ok(49)
-  step "Mutate", project 1b1c055f
+  step "Mutate", project 1351273e
   engine: SetInstrumentParam x49 [53eebafb]
   undo ok: graph
   redo ok: graph
@@ -2021,7 +2027,7 @@ apply_state = Ok(())
   redo ok: graph
 
 apply_state, wrong state = Ok(())
-  step "Agent sound", project 10f0ba69
+  step "Agent sound", project 3d3974a2
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2033,31 +2039,31 @@ apply_builtin_state = Ok(())
   redo ok: graph
 
 toggle_favorite = Ok(true)
-  step "Favorite parameter", project 28b716be
+  step "Favorite parameter", project e4124039
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 set_plugin_isolated = Ok(())
-  step "Run plugin in own process", project f454bc9c
+  step "Run plugin in own process", project 2ae265ef
   engine: graph
   undo ok: graph
   redo ok: graph
 
 restart_plugin_defaults = Ok(())
-  step "Restart plugin with default values", project 65d1880b
+  step "Restart plugin with default values", project 14d956f0
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_mods = Ok(())
-  step "Modulation", project 8c9ad409
+  step "Modulation", project 4f66aa76
   engine: EditInstrumentMods x8 [a309cdb5]
   undo ok: graph
   redo ok: graph
 
 add_mod_route = Ok(0)
-  step "Modulation", project 8c9ad409
+  step "Modulation", project 4f66aa76
   engine: EditInstrumentMods x8 [a309cdb5]
   undo ok: graph
   redo ok: graph
@@ -2067,25 +2073,25 @@ add_mod_route, no kit = Err("The instrument of the track 1 has no Mod kit. Synth
   engine: nothing
 
 set_mod_modulator = Ok(())
-  step "Modulation", project cb36c2fa
+  step "Modulation", project de2c17d9
   engine: EditInstrumentMods x6 [cdb1f33e]
   undo ok: graph
   redo ok: graph
 
 change_mod_route = Ok(())
-  step "Modulation", project 643421fb
+  step "Modulation", project 0cad054e
   engine: EditInstrumentMods [8aa1b245]
   undo ok: graph
   redo ok: graph
 
 change_mod_route, one drag = [Ok(()), Ok(())]
-  step "Modulation", project f8992872
+  step "Modulation", project 120842f5
   engine: EditInstrumentMods x2 [d3e6414c]
   undo ok: graph
   redo ok: graph
 
 remove_mod_route = Ok(())
-  step "Modulation", project 4dad9beb
+  step "Modulation", project b3996b10
   engine: EditInstrumentMods [86c3301c]
   undo ok: graph
   redo ok: graph
@@ -2095,25 +2101,25 @@ remove_mod_route, gone = Err("Route 10 does not exist.")
   engine: nothing
 
 set_route = Ok(())
-  step "Voice route", project 8aec54bd
+  step "Voice route", project eaf8dc60
   engine: SetInstrumentParam, graph [96ca17cb]
   undo ok: graph
   redo ok: graph
 
 route_preset = Ok(())
-  step "Voice route", project 00b433a8
+  step "Voice route", project a4409837
   engine: SetInstrumentParam, graph [8dcff8ef]
   undo ok: graph
   redo ok: graph
 
 link_nodes = Ok(())
-  step "Voice route", project 18bcb5b2
+  step "Voice route", project 42a6a2e9
   engine: graph
   undo ok: graph
   redo ok: graph
 
 link_nodes, one drag = [Ok(()), Ok(())]
-  step "Voice route", "Voice route", project c4ada43d
+  step "Voice route", "Voice route", project 3500945e
   engine: graph x2
   undo ok: graph x2
   redo ok: graph x2
@@ -2123,71 +2129,71 @@ link_nodes, wrong way = Err("Out has no output.")
   engine: nothing
 
 unlink_nodes = Ok(())
-  step "Voice route", project 942d91d8
+  step "Voice route", project 8b524bcb
   engine: graph
   undo ok: graph
   redo ok: graph
 
 clear_route_links = Ok(())
-  step "Voice route", project 27bb336f
+  step "Voice route", project 8edec450
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_filter_response = Ok(())
-  step "Voice route", project 408a7eae
+  step "Voice route", project 6e5c84bf
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_wavetable = Ok(())
-  step "Wavetable", project f9e9ebe2
+  step "Wavetable", project 741ad3b7
   engine: SetInstrumentParam x2, graph [ee4fe9f7]
   undo ok: graph
   redo ok: graph
 
 set_waves = Ok(())
-  step "Wavetable", project 6be1dc12
+  step "Wavetable", project 5769e7ed
   engine: SetInstrumentParam, graph [96ca17cb]
   undo ok: graph
   redo ok: graph
 
 factory_wavetable = Ok(())
   message: Oscillator 1 plays the table 'PWM' with 32 frame(s).
-  step "Wavetable", project 792abcff
+  step "Wavetable", project c2bbdf6a
   engine: SetInstrumentParam x2, graph [ee4fe9f7]
   undo ok: graph
   redo ok: graph
 
 import_wavetable = Ok(())
   message: Oscillator 1 plays the table 'loop_2' with 8 frame(s).
-  step "Wavetable", project b67aba75
+  step "Wavetable", project 88fa89ae
   engine: SetInstrumentParam x2, graph [ee4fe9f7]
   undo ok: graph
   redo ok: graph
 
 wavetable_from_clip = Ok(())
   message: Oscillator 1 plays the table 'loop_2wav' with 8 frame(s).
-  step "Wavetable", project aa66fd4d
+  step "Wavetable", project 7cf0fc2c
   engine: SetInstrumentParam x2, graph [ee4fe9f7]
   undo ok: graph
   redo ok: graph
 
 wavetable_from_clip_part = Ok(())
   message: Oscillator 1 plays the table 'loop_2wav' with 4 frame(s).
-  step "Wavetable", project af998588
+  step "Wavetable", project 7bdeaff5
   engine: SetInstrumentParam x2, graph [ee4fe9f7]
   undo ok: graph
   redo ok: graph
 
 set_remap = Ok(())
-  step "Wavetable", project 84c74561
+  step "Wavetable", project 225fb766
   engine: graph
   undo ok: graph
   redo ok: graph
 
 edit_wavetable = Ok(())
-  step "Remove frame", project 6b9900d3
+  step "Remove frame", project 435377e4
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2197,44 +2203,44 @@ edit_wavetable, no frame = Err("The table has no frame 10000")
   engine: nothing
 
 add_zone_files = Ok(2)
-  step "Sample zones", project 154caa2e
+  step "Sample zones", project a36076b7
   engine: SetInstrumentParam [15390b2e]
   undo ok: graph
   redo ok: graph
 
 add_zone_clip = Ok(())
-  step "Sample zones", project 43f6c464
+  step "Sample zones", project c44fb3d3
   engine: SetInstrumentParam [15390b2e]
   undo ok: graph
   redo ok: graph
 
 set_zones = Ok(())
-  step "Sample zones", project 1606586a
+  step "Sample zones", project 97b72413
   engine: SetInstrumentParam [15390b2e]
   undo ok: graph
   redo ok: graph
 
 set_sample_warp = Ok(())
-  step "Sampler warp", project 71d9bbe5
+  step "Sampler warp", project ad20e6c2
   engine: graph
   undo ok: graph
   redo ok: graph
 
 turn_sample_warp_on = Ok(120)
   message: Warp on: 2 beats at 120 BPM. Change the BPM, or use ÷2 or ×2, if the clip has another length.
-  step "Sampler warp", project 501db934
+  step "Sampler warp", project 8774d717
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_sample_zones = Ok(())
-  step "Sampler zones", project 575fba4b
+  step "Sampler zones", project 2ed11a3a
   engine: graph
   undo ok: graph
   redo ok: graph
 
 clear_sample = Ok(())
-  step "Clear sample", project 26d47e7b
+  step "Clear sample", project bc379206
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2244,7 +2250,7 @@ clear_sample, no sampler = Err("Track 1 has no sampler, drum machine or Sounder 
   engine: nothing
 
 edit_patch = Ok(ModuleId(9))
-  step "Add module", project 39a887a2
+  step "Add module", project 2c5205fd
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2254,13 +2260,13 @@ edit_patch, no patch = Err("Track 1 has no Sounder Patch instrument.")
   engine: nothing
 
 set_patch = Ok(())
-  step "Patch name", project 1a1f5f29
+  step "Patch name", project 5fc78480
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_patch_merged = [Ok(()), Ok(())]
-  step "Patch name", project 62516e81
+  step "Patch name", project e0fcb664
   engine: graph x2
   undo ok: graph
   redo ok: graph
@@ -2270,13 +2276,13 @@ load_patch, gone = Err("Cannot load the patch: cannot use no such patch: <system
   engine: nothing
 
 clear_patch_sample, no sample = Ok(())
-  step "Clear sample", project 6dd49cee
+  step "Clear sample", project d6832cbd
   engine: graph
   undo ok: graph
   redo ok: graph
 
 set_instrument, patch = Ok(())
-  step "Replace instrument", project 22e2408c
+  step "Replace instrument", project 44e8b61b
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2286,7 +2292,7 @@ set_instrument, patch = Ok(())
 load = Ok(())
   message: Track 10: loop_1wav (2 s, in memory).
   imports 1
-  step "Load loop_1.wav", project 980ea8e6
+  step "Load loop_1.wav", project 329e01ff
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -2299,7 +2305,7 @@ load, no file = Ok(())
 
 add_clip_from_file = Ok(())
   imports 1
-  step "Add loop_1.wav", project 5a638e31
+  step "Add loop_1.wav", project efb11dd0
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -2310,21 +2316,21 @@ add_clip_from_file, MIDI track = Err("Track 1 is not an audio track.")
 
 load_into_slot = Ok(())
   imports 1
-  step "Load into slot", project ddf8cc6e
+  step "Load into slot", project dab97e19
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 load_into_slot, one time = Ok(())
   imports 1
-  step "Load into slot", project d854c7aa
+  step "Load into slot", project fe773389
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 load_sample = Ok(())
   imports 1
-  step "Load sample", project 8753d282
+  step "Load sample", project 81d9f143
   engine: nothing
   undo ok: graph
   redo ok: graph
@@ -2337,14 +2343,14 @@ load_sample, no file = Ok(())
 
 load_chain_sample = Ok(())
   imports 1
-  step "Chain instrument", "Load sample", project 3b3fb85d
+  step "Chain instrument", "Load sample", project 74042b24
   engine: graph
   undo ok: graph x2
   redo ok: graph x2
 
 load_sample_folder = Ok(2)
   message: Sampler: 2 zones from <folder>. The samples load now.
-  step "Load sample folder", project 30a86730
+  step "Load sample folder", project ef5e1b91
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2352,7 +2358,7 @@ load_sample_folder = Ok(2)
 load_midi_track = Ok(TrackId(10))
   message: riff.mid has the tempo 120 BPM. The project tempo does not change.
   message: Imported 3 notes from riff.mid.
-  step "Add MIDI track", project 4dbd17a9
+  step "Add MIDI track", project ed47caf6
   engine: graph, SetKeys, graph [97ba54b1]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
@@ -2363,36 +2369,36 @@ load_midi_track, no file = true
 
 add_midi_clip_from_file = Ok(())
   message: Imported 3 notes from riff.mid.
-  step "Load MIDI file", project 5122db23
+  step "Load MIDI file", project 61d38766
   engine: graph
   undo ok: graph
   redo ok: graph
 
 load_midi_into_slot = Ok(())
   message: Imported 3 notes from riff.mid.
-  step "Load MIDI file", project 2480534a
+  step "Load MIDI file", project a7202561
   engine: graph
   undo ok: graph
   redo ok: graph
 
 ReloadClips = ()
   imports 1
-  no step, project a17cd943
+  no step, project 92cd1478
   engine: nothing
 
 ReloadClips, back = ()
   imports 1
-  no step, project 27bb336f
+  no step, project 8edec450
   engine: nothing
 
 ReloadSlot = ()
   imports 1
-  no step, project f4668893
+  no step, project 8026d49c
   engine: nothing
 
 ReloadSlot, back = ()
   imports 1
-  no step, project 27bb336f
+  no step, project 8edec450
   engine: nothing
 
 ReloadSample = ()
@@ -2423,7 +2429,7 @@ Impulse, no file = ()
   engine: nothing
 
 load_preset = Ok(())
-  step "Load preset Pluck", project 49009349
+  step "Load preset Pluck", project 4c1560ea
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2439,19 +2445,19 @@ load_preset, plugin = Ok(())
   redo ok: graph
 
 step_preset = Ok(())
-  step "Load preset Soft bass", project 3299d303
+  step "Load preset Soft bass", project 8f503b54
   engine: graph
   undo ok: graph
   redo ok: graph
 
 add_track_preset = Ok(TrackId(10))
-  step "Add track preset", project 2c020e3d
+  step "Add track preset", project 62eec85a
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
 
 load_kit = Ok(())
-  step "Load kit", project 47e53f78
+  step "Load kit", project de3f443b
   engine: graph
   undo ok: graph
   redo ok: graph
@@ -2461,32 +2467,32 @@ load_kit, no drum machine = Err("Track 1 has no drum machine.")
   engine: nothing
 
 use_item, new track = Ok(())
-  step "Make a new MIDI track with Synth", project 9c2e76d8
+  step "Make a new MIDI track with Synth", project 2d5ee719
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
 
 use_item, effect = Ok(())
-  step "Add Delay to the end of 1 Synth (classic) 1", project 23fd8e5c
+  step "Add Delay to the end of 1 Synth (classic) 1", project 25371c2d
   engine: graph
   undo ok: graph
   redo ok: graph
 
 use_item, sample on a pad = Ok(())
   imports 1
-  step "Load sample", project 73dccb19
+  step "Load sample", project 9ac83c1c
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 use_item, effect on a pad = Ok(())
-  step "Add Delay to the end of pad 3 of 2 Drum machine 1", project 14abac5d
+  step "Add Delay to the end of pad 3 of 2 Drum machine 1", project adb0af56
   engine: graph
   undo ok: graph
   redo ok: graph
 
 use_item_owner = Ok(Some(Instrument(TrackId(10))))
-  step "Add Synth after 1 Synth (classic) 1", project 98bf7d2c
+  step "Add Synth after 1 Synth (classic) 1", project 57427489
   engine: graph, SetKeys [980bd9fd]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [980bd9fd]
@@ -2494,13 +2500,13 @@ use_item_owner = Ok(Some(Instrument(TrackId(10))))
 use_item, sample on a new track = Ok(())
   message: Track 10: loop_2wav (1 s, in memory).
   imports 1
-  step "Load loop_2.wav", project acc96a17
+  step "Load loop_2.wav", project f524e9e0
   engine: nothing
   undo ok: graph
   redo ok: graph
 
 try_sound, keep_try = Some("Synth replaces Synth (classic) on 1 Synth (classic) 1")
-  step "Replace Synth (classic) with Synth on 1 Synth (classic) 1", project 8fe248e1
+  step "Replace Synth (classic) with Synth on 1 Synth (classic) 1", project 9123b0d2
   engine: graph, SetKeys, TrackNote [ee0de750]
   undo ok: graph
   redo ok: graph
@@ -2511,13 +2517,13 @@ try_sound, drop_try = true
 
 try_sound, then an edit = Ok(())
   message: Synth replaces Synth (classic) on 1 Synth (classic) 1 The edit after it keeps the sound that you tri… [95be4843]
-  step "Replace Synth (classic) with Synth on 1 Synth (classic) 1", "Rename track", project 2c4c9133
+  step "Replace Synth (classic) with Synth on 1 Synth (classic) 1", "Rename track", project 76d1b572
   engine: graph, TrackNote [af668bb4]
   undo ok: graph x2
   redo ok: graph x2
 
 try_sound, sample = Some("Sound is on pad 3 of 2 Drum machine 1")
-  step "Sample Sound on pad 3 of 2 Drum machine 1", project 73dccb19
+  step "Sample Sound on pad 3 of 2 Drum machine 1", project 9ac83c1c
   engine: TrackNote, graph, TrackNote [7560e4be]
   undo ok: graph
   redo ok: graph
@@ -2525,7 +2531,7 @@ try_sound, sample = Some("Sound is on pad 3 of 2 Drum machine 1")
 render_track, bounce = Ok(1)
   message: Bounce track started.
   message: Bounce track: Synth (classic) 1
-  step "Bounce track", project 2181f8bb
+  step "Bounce track", project 09c23bbc
   engine: graph x2
   undo ok: graph
   redo ok: graph
@@ -2533,7 +2539,7 @@ render_track, bounce = Ok(1)
 render_track, freeze = Ok(1)
   message: Freeze track started.
   message: Freeze track: Synth (classic) 1 and 1 session clips.
-  step "Freeze track", project e4f0d504
+  step "Freeze track", project 6fab9da3
   engine: graph, SetKeys, graph x2 [75329dee]
   undo ok: graph, SetKeys [fa618041]
   redo ok: graph, SetKeys [1a80e32e]
@@ -2541,7 +2547,7 @@ render_track, freeze = Ok(1)
 render_track, flatten = Ok(1)
   message: Convert to audio started.
   message: Convert to audio: Synth (classic) 1 and 1 session clips.
-  step "Convert to audio", project 3b68840b
+  step "Convert to audio", project 4a4a34ca
   engine: graph, SetKeys, graph x2 [75329dee]
   undo ok: graph, SetKeys [fa618041]
   redo ok: graph, SetKeys [1a80e32e]
@@ -2555,7 +2561,7 @@ freeze_all_midi = Ok(2)
   message: Freeze track: Synth (classic) 1 and 1 session clips.
   message: Freeze track: Drum machine 1 and 1 session clips.
   message: The 2 tracks are
-  step "Freeze all MIDI tracks", project 343c13a3
+  step "Freeze all MIDI tracks", project ac1ca13e
   engine: graph, SetKeys, graph x4 [a29dd3ae]
   undo ok: graph, SetKeys [fa618041]
   redo ok: graph, SetKeys [1a80e32e]
@@ -2563,7 +2569,7 @@ freeze_all_midi = Ok(2)
 bounce_range = Ok(1)
   message: Bounce in place started.
   message: Bounce to audio: Synth (classic) 1
-  step "Bounce in place", project 9b57d541
+  step "Bounce in place", project d5d7d9ca
   engine: graph x2
   undo ok: graph
   redo ok: graph
@@ -2571,7 +2577,7 @@ bounce_range = Ok(1)
 bounce_export_range = Ok(1)
   message: Bounce to a new track started.
   message: Bounce to audio: Synth (classic) 1
-  step "Bounce to a new track", project 5e6662d8
+  step "Bounce to a new track", project d8e7b481
   engine: graph x2
   undo ok: graph
   redo ok: graph
@@ -2581,7 +2587,7 @@ unfreeze, not frozen = Err("Track 1 is not frozen.")
   engine: nothing
 
 unfreeze = Ok(())
-  step "Unfreeze track", project f32dba05
+  step "Unfreeze track", project b9721f32
   engine: graph, SetKeys [fa618041]
   undo ok: graph, SetKeys [1a80e32e]
   redo ok: graph, SetKeys [fa618041]
@@ -2591,13 +2597,13 @@ capture_midi, no notes = Err("No notes to capture: select a MIDI track and play 
   engine: nothing
 
 capture_midi = Ok([ClipId(5)])
-  step "Capture MIDI", project 7b5ddfa8
+  step "Capture MIDI", project 1db68801
   engine: graph
   undo ok: graph
   redo ok: graph
 
 capture_midi_to_slot = Ok(())
-  step "Capture MIDI", project 7528b9bb
+  step "Capture MIDI", project e1da619e
   engine: graph
   undo ok: graph
   redo ok: graph

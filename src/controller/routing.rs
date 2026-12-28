@@ -71,6 +71,8 @@ impl Controller {
     /// Close a MIDI input port by its ID.
     pub fn close_midi_input(&mut self, id: &str) {
         self.midi.close_input(id);
+        // A button that was down on this port has no release.
+        self.learn.buttons.clear();
         self.rebuild_graph();
     }
 
@@ -293,15 +295,24 @@ impl Controller {
         self.send(Command::SetClock(ClockSettings { ports }));
     }
 
-    /// Use the clock messages of the followed input port.
+    /// Give the test whether Sounder follows the clock of an input port (index).
+    pub(super) fn clock_ports(&self) -> impl Fn(u8) -> bool + use<> {
+        let follow = self.clock.follow.clone();
+        let names = self.midi.input_names();
+        move |port| follow.is_some() && names.get(usize::from(port)) == follow.as_ref()
+    }
+
+    /// Use the clock messages of the followed input port. Start, stop and continue of another
+    /// port are buttons for MIDI learn.
     pub(super) fn handle_sync(&mut self) {
         let messages = self.midi.take_sync();
-        let Some(follow) = self.clock.follow.clone() else {
+        if messages.is_empty() {
             return;
-        };
-        let names = self.midi.input_names();
+        }
+        let followed = self.clock_ports();
         for (time, port, message) in messages {
-            if names.get(usize::from(port)) != Some(&follow) {
+            if !followed(port) {
+                self.use_clock_button(time, port, message);
                 continue;
             }
             match message {

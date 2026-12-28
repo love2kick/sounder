@@ -132,5 +132,6 @@ impl SounderApp {
         }
         self.keep_candidates(controller);
         self.keep_monitor_choices(controller);
+        self.keep_program_mappings(controller);
     }
 }

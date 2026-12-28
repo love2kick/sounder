@@ -40,6 +40,24 @@ impl SounderApp {
         }
     }
 
+    /// Keep the mappings of the program buttons in the settings after a change: they hold for all
+    /// projects.
+    pub(super) fn keep_program_mappings(&mut self, controller: &Controller) {
+        let saved = self.settings.saved();
+        if !controller
+            .program_midi()
+            .eq(saved.program_midi.iter().copied())
+            || !controller
+                .program_keys()
+                .eq(saved.program_keys.iter().cloned())
+        {
+            self.update_settings(|s| {
+                s.program_midi = controller.program_midi().collect();
+                s.program_keys = controller.program_keys().collect();
+            });
+        }
+    }
+
     /// Put changed candidates into the settings: a person, an agent or the console
     /// changed them.
     pub(super) fn keep_candidates(&mut self, controller: &Controller) {

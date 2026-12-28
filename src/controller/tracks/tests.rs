@@ -121,7 +121,10 @@ fn convert_synth_keeps_the_settings_and_moves_lanes_and_mappings() {
         )
         .unwrap();
     let learned = LearnTarget::Instrument(track, classic::CUTOFF);
-    controller.learn.map.push(((0, 20), learned));
+    controller
+        .learn
+        .map
+        .push((sounder_model::MidiSource::Control(0, 20), learned));
     controller.convert_synth(track).unwrap();
 
     let model = controller.project().track(track).unwrap();
@@ -206,15 +209,30 @@ fn remove_track_removes_its_learn_connections() {
         )
         .unwrap();
     controller.learn.map = vec![
-        ((0, 1), LearnTarget::Volume(ChannelTarget::Track(a))),
-        ((0, 2), LearnTarget::Instrument(a, 0)),
-        ((0, 3), LearnTarget::Device(device, 0)),
-        ((0, 4), LearnTarget::Volume(ChannelTarget::Track(b))),
+        (
+            sounder_model::MidiSource::Control(0, 1),
+            LearnTarget::Volume(ChannelTarget::Track(a)),
+        ),
+        (
+            sounder_model::MidiSource::Control(0, 2),
+            LearnTarget::Instrument(a, 0),
+        ),
+        (
+            sounder_model::MidiSource::Control(0, 3),
+            LearnTarget::Device(device, 0),
+        ),
+        (
+            sounder_model::MidiSource::Control(0, 4),
+            LearnTarget::Volume(ChannelTarget::Track(b)),
+        ),
     ];
     controller.remove_track(a).unwrap();
     assert_eq!(
         controller.learn.map,
-        [((0, 4), LearnTarget::Volume(ChannelTarget::Track(b)))]
+        [(
+            sounder_model::MidiSource::Control(0, 4),
+            LearnTarget::Volume(ChannelTarget::Track(b))
+        )]
     );
 }
 

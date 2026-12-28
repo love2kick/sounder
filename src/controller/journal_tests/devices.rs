@@ -1,6 +1,8 @@
 //! Edits of the devices and their parameters.
 
-use sounder_model::{AutomationTarget, ChainRef, ChannelTarget, DeviceId, DeviceKind, LearnTarget};
+use sounder_model::{
+    AutomationTarget, ChainRef, ChannelTarget, DeviceId, DeviceKind, LearnTarget, ProgramButton,
+};
 use sounder_plugin::Owner;
 
 use super::Journal;
@@ -128,6 +130,12 @@ fn modulation(j: &mut Journal, p: &Parts) {
         c.press_key("K")
     });
     j.edit("press_key", |c| c.press_key("K"));
+    j.prepare(|c| {
+        c.start_key_learn(LearnTarget::Program(ProgramButton::Loop));
+        c.press_key("L");
+        c.press_key("L")
+    });
+    j.edit("run_program_presses", |c| c.run_program_presses());
     j.edit("toggle_favorite, no plugin", |c| {
         c.toggle_favorite(Owner::Device(p.eq), 0)
     });

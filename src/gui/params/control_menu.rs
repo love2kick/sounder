@@ -5,7 +5,6 @@ use sounder_dsp::ParamInfo;
 use sounder_engine::DeviceId;
 use sounder_model::{MacroTarget, RackOwner};
 
-use super::learn::learned_cc;
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::{Action, MidiAction, ModulationAction, RackAction};
 use crate::gui::info::Hint;
@@ -160,9 +159,9 @@ fn midi_items(ui: &mut Ui, controller: &Controller, learn: LearnTarget, actions:
         actions.push(MidiAction::Learn(learn).into());
         ui.close();
     }
-    if let Some(cc) = learned_cc(controller, learn)
+    if let Some(source) = controller.midi_source(learn)
         && ui
-            .button(format!("Remove MIDI connection (CC {cc})"))
+            .button(format!("Remove MIDI connection ({})", source.name()))
             .clicked()
     {
         actions.push(MidiAction::ForgetLearn(learn).into());

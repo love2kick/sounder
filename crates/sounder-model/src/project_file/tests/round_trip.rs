@@ -498,11 +498,11 @@ fn routes_and_midi_map_round_trip() {
         mpe: false,
     });
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::LaunchScene(2),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::LaunchScene(2),
+    )];
     file.key_map = vec![KeyMapping {
         key: "Q".into(),
         target: crate::LearnTarget::LaunchSlot(id, 1),

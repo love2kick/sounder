@@ -3,9 +3,11 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::device::DeviceId;
+use crate::midi_source::MidiSource;
+use crate::program_button::ProgramButton;
 use crate::project::{ChannelTarget, ReturnId, TrackId, TrackModel};
 
 /// A value that MIDI learn can connect to a MIDI controller.
@@ -41,6 +43,8 @@ pub enum LearnTarget {
     PreviousLocator,
     /// A button that launches the clip slot of a track (track, scene index).
     LaunchSlot(TrackId, usize),
+    /// A button of the program: play, stop, record and others. Its mapping holds for all projects.
+    Program(ProgramButton),
 }
 
 impl LearnTarget {
@@ -59,11 +63,12 @@ impl LearnTarget {
             | Self::SceneDown
             | Self::Crossfader
             | Self::NextLocator
-            | Self::PreviousLocator => false,
+            | Self::PreviousLocator
+            | Self::Program(_) => false,
         }
     }
 
-    /// Tell if the target is a button: it acts when the value goes from below 64 to 64 or more.
+    /// Tell if the target is a button: it acts at a press of its source, not at each value.
     pub fn is_button(self) -> bool {
         matches!(
             self,
@@ -74,7 +79,14 @@ impl LearnTarget {
                 | Self::NextLocator
                 | Self::PreviousLocator
                 | Self::LaunchSlot(..)
+                | Self::Program(_)
         )
+    }
+
+    /// Tell if the target is a button of the program. The settings keep its mappings, not the
+    /// project file.
+    pub fn is_program(self) -> bool {
+        matches!(self, Self::Program(_))
     }
 
     /// The effect device of the target, or `None`.
@@ -106,19 +118,57 @@ impl fmt::Display for LearnTarget {
             Self::LaunchSlot(track, scene) => {
                 write!(f, "launch of slot {} of track {track}", scene + 1)
             }
+            Self::Program(button) => write!(f, "button \"{button}\""),
         }
     }
 }
 
-/// A MIDI learn connection: a controller on a channel and its target.
+/// A MIDI learn connection: a part of a MIDI device and its target.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "MidiMappingFile")]
 pub struct MidiMapping {
-    /// The MIDI channel from 0 to 15.
-    pub channel: u8,
-    /// The controller number from 0 to 127.
-    pub controller: u8,
-    /// The value that the controller changes.
+    /// The controller, the note or the transport message.
+    pub source: MidiSource,
+    /// The value that the source changes.
     pub target: LearnTarget,
+}
+
+impl MidiMapping {
+    /// Connect a controller (channel from 0 to 15, controller number from 0 to 127).
+    pub fn control(channel: u8, controller: u8, target: LearnTarget) -> Self {
+        Self {
+            source: MidiSource::Control(channel, controller),
+            target,
+        }
+    }
+}
+
+/// A MIDI learn connection as a file has it. Before version 58 it had only a channel and a
+/// controller number.
+#[derive(Deserialize)]
+struct MidiMappingFile {
+    #[serde(default, deserialize_with = "some_source")]
+    source: Option<MidiSource>,
+    #[serde(default)]
+    channel: u8,
+    #[serde(default)]
+    controller: u8,
+    target: LearnTarget,
+}
+
+impl From<MidiMappingFile> for MidiMapping {
+    fn from(file: MidiMappingFile) -> Self {
+        let old = MidiSource::Control(file.channel, file.controller);
+        Self {
+            source: file.source.unwrap_or(old).checked(),
+            target: file.target,
+        }
+    }
+}
+
+/// Read a source that the file has without `Some`.
+fn some_source<'de, D: Deserializer<'de>>(file: D) -> Result<Option<MidiSource>, D::Error> {
+    MidiSource::deserialize(file).map(Some)
 }
 
 /// A key mapping: a computer key and its target.

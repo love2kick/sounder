@@ -110,6 +110,7 @@ mod pictures;
 mod plugin_real_window;
 #[cfg(any(target_os = "linux", windows))]
 mod plugin_windows;
+mod program_buttons;
 mod record_target;
 mod redux_panel;
 mod repairs;

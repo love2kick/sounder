@@ -390,7 +390,25 @@ The text names the development phase that added or measured a function
    The play level of the target track is above the level of the source (see
    `Project::routing_levels`), so the source processes the block first, and
    `gather_inputs` copies the list without an allocation. A cycle is refused.
-7. Controllers with a MIDI learn connection go only to the UI thread.
+7. Controllers and notes with a MIDI learn connection go only to the UI thread.
+   - `src/midi_io/learned.rs` has one bit for each controller and each note that MIDI learn uses. The input
+     threads read the bits without a lock. The end of a note goes where its start went (`TakenNotes`), so a
+     change of the connections between them leaves no note on.
+   - MIDI Machine Control messages, and Start, Stop and Continue of a port whose clock Sounder does not
+     follow, go only to MIDI learn. From the followed port, Start, Stop, Continue and MMC Play, Stop and
+     Pause belong to the clock.
+   - `src/controller/learn_input.rs` finds the presses: one for a controller that goes from below 64 to 64
+     or more, one for a note start, and one for a transport message (the same message in 50 ms is one press).
+     A repeated 127 of a controller is a press too, 50 ms or more after the last one, if the controller
+     sent only 0 and 127: a knob or a 14-bit pair at its end repeats 127 and is no press.
+   - A program button (`LearnTarget::Program`) puts its press into a list. The window takes the list at the
+     end of its actions (`src/gui/app/window_actions/presses.rs`) and does what a click on the button does.
+     Without a window, `Controller::tick` runs the presses. The console command `presskey` runs them at
+     once, so the play of an agent belongs to the agent, and it needs the transport.
+   - The settings keep the mappings of the program buttons (`program_midi`, `program_keys`), the project
+     file the others. `src/settings/mappings.rs` skips a mapping that this version does not know, with a
+     warning in the log, and keeps the other settings. If both use one source, only the target of the project acts. Agents cannot change
+     the mappings of the program buttons.
 8. Control surfaces (`src/controller/surfaces.rs`) have their own ports. The
    input callback puts the bytes into a queue and wakes the window. The UI
    thread reads the queue in `Controller::tick` and sends the changes back
@@ -2388,6 +2406,9 @@ audio thread does not use it: it has the processor. The tests in
 - Version 57 (phase 233) adds the repeats of a slot clip on the grid of its line (`line` in `SlotFile`: `Fill` or `Times`). `migrate`
   changes nothing: a clip of an older file has none, so it plays one time or in a loop of its own length, with the same samples. A
   version 56 build cannot open a version 57 file.
+- Version 58 (phase 236) keeps the source of a MIDI learn connection (`source` in `midi_map`): a controller, a note, an MMC
+  command or MIDI Start, Stop or Continue. An older file has `channel` and `controller` in its place: `MidiMapping` reads them as
+  a controller, with no step in `migrate`. A version 57 build cannot open a version 58 file.
   - The paths of the sample zones in the state become relative as in the state that plays.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
@@ -2518,6 +2539,7 @@ Start, files and settings of the program, in `src/`.
 | `src/choices.rs`, `src/monitor_choices.rs` | An instrument or effect to add; the monitor choices of the settings |
 | `src/midi_io.rs` | MIDI input queue, MIDI ports and the MIDI output thread |
 | `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree. Finds a factory sound again after its old folder is gone |
+| `src/midi_io/learned.rs` | Which MIDI messages go only to MIDI learn |
 | `src/demo.rs` | Finds the demo folder |
 | `src/project_io/` | Autosave lock, backups, collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
 | `src/project_io.rs` | Data folder, autosave path, templates, recent projects |
@@ -2586,6 +2608,8 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/keys.rs` | The keys track (the MIDI track that the keys play without the arm), its pin, the overdub of one session clip |
 | `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
+| `src/controller/learn_input.rs` | From a message of a MIDI device to the targets of MIDI learn: presses, new connections |
+| `src/controller/program_buttons.rs` | The program buttons with a MIDI connection or a key: their mappings and presses |
 | `src/controller/monitor.rs` | "Dim", "Mono", the reference and the listening time |
 | `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
@@ -2654,6 +2678,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/monitor.rs` | The buttons "Dim", "Mono" and "Ref", the listening time and the window "Reference" |
 | `src/gui/notes.rs` | The button, the field and the window of the text notes |
 | `src/gui/tools.rs` | Windows of the mappings and of the undo history |
+| `src/gui/program_buttons.rs` | MIDI learn and keys of the program buttons: right-click menus, table in the window "Mappings" |
 | `src/gui/agents.rs` | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events. `person_only`: the controls that an agent cannot use |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
@@ -2809,6 +2834,7 @@ The device panel and the panels of the devices.
 | `crates/sounder-model/src/project_file.rs`, `project_file/` | The project file. `project_file.rs`: the format version, the list of the versions, the errors. `file_types.rs`: the types of the file. `write.rs`, `read.rs`: from the project to the text and back. `paths.rs`: the paths of the audio files |
 | `crates/sounder-model/src/project_file/migrate.rs`, `migrate/` | The changes of older files: the table `STEPS` and a file for each step (`version_<number>.rs`). `old_ranges.rs`, `old_jumps.rs`: the mark of a device that keeps its old ranges. `drum_params.rs`: the old parameter lists of the drum machine |
 | `crates/sounder-model/src/midi.rs`, `midi/` | MIDI data: notes (`note.rs`), clips (`clip.rs`), recorded events (`recording.rs`), instruments with samples and zones (`instrument.rs`) |
+| `crates/sounder-model/src/mapping.rs`, `midi_source.rs`, `program_button.rs` | Mappings: the targets, the MIDI sources, the program buttons |
 | `crates/sounder-model/src/rack.rs` | Rack model: chains, zones, macro mappings |
 | `crates/sounder-model/src/routing.rs` | Routing settings of a track, side-chain sources, taps, crossfader assignment |
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |

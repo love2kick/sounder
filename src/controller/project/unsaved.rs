@@ -217,8 +217,11 @@ impl Controller {
     fn document_key(&self) -> DocumentKey {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
-        self.learn.map.hash(&mut hasher);
-        self.learn.keys.hash(&mut hasher);
+        // The mappings of the program buttons are not in the file.
+        let midi = self.learn.map.iter().filter(|(_, t)| !t.is_program());
+        midi.for_each(|mapping| mapping.hash(&mut hasher));
+        let keys = self.learn.keys.iter().filter(|(_, t)| !t.is_program());
+        keys.for_each(|mapping| mapping.hash(&mut hasher));
         self.file.path.hash(&mut hasher);
         DocumentKey {
             revision: self.saved_project().revision(),

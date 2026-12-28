@@ -7,6 +7,7 @@ use sounder_io::midi::MidiPort;
 
 use super::actions::{Action, MidiAction};
 use super::keyboard::ComputerKeyboard;
+use super::tools::learn_text;
 use crate::controller::{Controller, midi_inputs, midi_outputs};
 use crate::gui::info::Hint;
 
@@ -172,7 +173,7 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     if let Some(target) = controller.learn_waiting() {
         ui.horizontal(|ui| {
             let name = controller.control_name(target);
-            ui.label(format!("Move a MIDI controller for the {name}."));
+            ui.label(learn_text(target, &name));
             if ui.button("Cancel").clicked() {
                 actions.push(MidiAction::CancelLearn.into());
             }
@@ -181,10 +182,10 @@ fn learned(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     if controller.learned().is_empty() {
         ui.weak("No connections. Click \"L\" next to a parameter, or right-click a fader or a pan control.");
     }
-    for ((channel, cc), target) in controller.learned() {
+    for (source, target) in controller.learned() {
         ui.horizontal(|ui| {
             let name = controller.control_name(*target);
-            ui.label(format!("CC {cc} (channel {}) → {name}", channel + 1));
+            ui.label(format!("{source} → {name}"));
             if ui.small_button("✕").hint("Remove").clicked() {
                 actions.push(MidiAction::ForgetLearn(*target).into());
             }

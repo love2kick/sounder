@@ -183,7 +183,7 @@ the file tables of the architecture.
 
 ### Project file format
 
-- The current format is **57** (`FORMAT_VERSION` in
+- The current format is **58** (`FORMAT_VERSION` in
   `crates/sounder-model/src/project_file.rs`). A file of a newer version gives
   an error. Files of all older versions open.
 - A change of the saved data needs a new format version:

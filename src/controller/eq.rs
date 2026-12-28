@@ -180,7 +180,9 @@ mod tests {
             .unwrap();
         assert_eq!(c.free_eq_point(id, 500.0), Some(4));
         let learn = LearnTarget::Device(id, eq::POINT[4].freq);
-        c.learn.map.push(((0, 20), learn));
+        c.learn
+            .map
+            .push((sounder_model::MidiSource::Control(0, 20), learn));
         assert_eq!(c.free_eq_point(id, 500.0), Some(5));
 
         let depth = c.history_depth();

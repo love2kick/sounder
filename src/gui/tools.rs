@@ -3,7 +3,8 @@
 use eframe::egui::{self, RichText, Ui};
 
 use super::actions::{Action, HistoryAction, MidiAction};
-use crate::controller::Controller;
+use super::program_buttons;
+use crate::controller::{Controller, LearnTarget};
 
 /// Show the window with all MIDI connections and key mappings. `open` closes it.
 pub fn mappings_window(
@@ -14,32 +15,40 @@ pub fn mappings_window(
 ) {
     egui::Window::new("Mappings")
         .open(open)
-        .default_size([460.0, 360.0])
+        .default_size([460.0, 480.0])
         .show(ctx, |ui| {
             ui.label(
-                "Right-click a knob, a fader, a scene or a slot: \"MIDI learn\" connects a \
-                 MIDI controller, \"Map computer key\" connects a key. Esc stops the wait.",
+                "Right-click a knob, a fader, a scene, a slot or a transport button: \"MIDI \
+                 learn\" connects a MIDI controller, \"Map computer key\" connects a key. Esc \
+                 stops the wait.",
             );
             waiting(ui, controller, actions);
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.separator();
-                ui.label(RichText::new("MIDI").strong());
-                if controller.learned().is_empty() {
+                ui.label(RichText::new("Program buttons, the same in all projects").strong());
+                program_buttons::table(ui, controller, actions);
+                ui.separator();
+                ui.label(RichText::new("MIDI in this project").strong());
+                let learned = controller.learned().iter();
+                let mut learned = learned.filter(|(_, t)| !t.is_program()).peekable();
+                if learned.peek().is_none() {
                     ui.weak("No MIDI connections.");
                 }
-                for ((channel, cc), target) in controller.learned() {
-                    row(ui, format!("CC {cc} (channel {})", channel + 1), || {
+                for (source, target) in learned {
+                    row(ui, source.to_string(), || {
                         actions.push(MidiAction::ForgetLearn(*target).into());
                     })
                     .on_hover_text(controller.control_name(*target));
                     ui.label(format!("    → {}", controller.control_name(*target)));
                 }
                 ui.separator();
-                ui.label(RichText::new("Keys").strong());
-                if controller.key_mappings().is_empty() {
+                ui.label(RichText::new("Keys in this project").strong());
+                let keys = controller.key_mappings().iter();
+                let mut keys = keys.filter(|(_, t)| !t.is_program()).peekable();
+                if keys.peek().is_none() {
                     ui.weak("No key mappings.");
                 }
-                for (key, target) in controller.key_mappings() {
+                for (key, target) in keys {
                     row(ui, format!("Key {key}"), || {
                         actions.push(MidiAction::ForgetKey(*target).into());
                     });
@@ -49,17 +58,30 @@ pub fn mappings_window(
         });
 }
 
+/// Tell what the person does now to connect `target` with the name `name`.
+pub fn learn_text(target: LearnTarget, name: &str) -> String {
+    if target.is_button() {
+        format!("Press a button of your MIDI device for the {name}.")
+    } else {
+        format!("Move a MIDI controller for the {name}.")
+    }
+}
+
 /// Show the target that waits for a MIDI controller or a key, with a cancel button.
 fn waiting(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
     let text = match (controller.learn_waiting(), controller.key_learn_waiting()) {
-        (Some(target), _) => {
-            let name = controller.control_name(target);
-            format!("Move a MIDI controller for the {name}.")
-        }
+        (Some(target), _) => learn_text(target, &controller.control_name(target)),
         (_, Some(target)) => {
             format!("Press a key for the {}.", controller.control_name(target))
         }
-        (None, None) => return,
+        (None, None) => {
+            // The line stays: the rows under it keep their places.
+            ui.horizontal(|ui| {
+                ui.weak("Sounder waits for no controller and no key.");
+                ui.add_visible(false, egui::Button::new("Cancel"));
+            });
+            return;
+        }
     };
     ui.horizontal(|ui| {
         ui.colored_label(super::theme::Palette::of_ui(ui).warning, text);

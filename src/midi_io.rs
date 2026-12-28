@@ -10,13 +10,17 @@
 //!   Several threads share the queue producer behind a mutex. The audio
 //!   thread only reads the consumer, without a lock.
 //! - Controller messages (CC) also go to the controller, for MIDI learn. A
-//!   controller with a MIDI learn connection does not go to the engine, and
-//!   while MIDI learn waits, no controller goes to the engine.
+//!   controller or a note with a MIDI learn connection does not go to the
+//!   engine, and while MIDI learn waits, no controller goes to the engine,
+//!   and for a button also no new note (see `learned.rs`). MIDI Machine
+//!   Control messages go only to the controller.
 //! - Clock, start, stop, continue and song position messages go to the
 //!   controller, which can follow an external clock.
 //! - The output thread sends the messages of the engine to the output ports at their times.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+mod learned;
+
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -25,6 +29,10 @@ use std::time::Duration;
 use rtrb::{Consumer, Producer};
 use sounder_engine::{ALL_PORTS, EngineHandle, MidiClock, MidiMessage, TimedMidi};
 use sounder_io::midi::{MidiInputDevice, MidiOutputDevice, MidiPort};
+use sounder_model::MidiSource;
+
+pub use learned::{ControlEvent, LearnWait, clock_button};
+use learned::{Learned, TakenNotes, machine_button};
 
 /// The sleep time of the output thread between two checks of the queue.
 const OUTPUT_POLL: Duration = Duration::from_millis(1);
@@ -38,33 +46,9 @@ pub const MAX_PORTS: usize = 32;
 /// The input port index of the notes from the computer keyboard and the console: after the device ports.
 pub const KEYBOARD_PORT: u8 = MAX_PORTS as u8;
 
-/// A controller message from a MIDI device: channel, controller number, value.
-pub type ControlChange = (u8, u8, u8);
-
 /// A clock message from a MIDI device: the time on the MIDI clock in
 /// nanoseconds, the input port index and the message.
 pub type SyncMessage = (u64, u8, MidiMessage);
-
-/// The controllers (channel, controller number) that MIDI learn uses: one bit for each.
-#[derive(Debug, Default)]
-struct Learned {
-    bits: [AtomicU64; 32],
-    /// Tells if MIDI learn waits for a controller.
-    waiting: AtomicBool,
-}
-
-impl Learned {
-    fn index(channel: u8, controller: u8) -> usize {
-        usize::from(channel & 0x0f) * 128 + usize::from(controller & 0x7f)
-    }
-
-    /// Tell if a controller message goes only to MIDI learn.
-    fn takes(&self, channel: u8, controller: u8) -> bool {
-        let index = Self::index(channel, controller);
-        self.waiting.load(Ordering::Relaxed)
-            || self.bits[index / 64].load(Ordering::Relaxed) & (1 << (index % 64)) != 0
-    }
-}
 
 /// The open output ports, by index.
 type Outputs = Arc<Mutex<Vec<Option<MidiOutputDevice>>>>;
@@ -77,8 +61,8 @@ pub struct MidiIo {
     outputs: Outputs,
     inputs: Vec<Option<MidiInputDevice>>,
     learned: Arc<Learned>,
-    controls_tx: Sender<ControlChange>,
-    controls_rx: Receiver<ControlChange>,
+    controls_tx: Sender<ControlEvent>,
+    controls_rx: Receiver<ControlEvent>,
     sync_tx: Sender<SyncMessage>,
     sync_rx: Receiver<SyncMessage>,
     stop: Arc<AtomicBool>,
@@ -166,21 +150,36 @@ impl MidiIo {
             self.clock,
             self.wake.clone(),
         );
+        let mut taken = TakenNotes::default();
         let device = MidiInputDevice::open(id, move |bytes| {
             let time = clock.now();
+            // The receivers are gone only when Sounder stops.
+            let send_control = |(source, value)| {
+                let _ = controls.send(ControlEvent {
+                    time,
+                    port,
+                    source,
+                    value,
+                });
+                wake.wake();
+            };
+            if let Some(button) = machine_button(bytes) {
+                return send_control(button);
+            }
             let Some(message) = MidiMessage::parse(bytes) else {
                 return;
             };
-            // The receivers are gone only when Sounder stops.
+            if let Some(note) = taken.take(&learned, message) {
+                return send_control(note);
+            }
             match message {
                 MidiMessage::ControlChange {
                     channel,
                     controller,
                     value,
                 } => {
-                    let _ = controls.send((channel, controller, value));
-                    wake.wake();
-                    if !learned.takes(channel, controller) {
+                    send_control((MidiSource::Control(channel, controller), value));
+                    if !learned.takes_control(channel, controller) {
                         push_input(&queue, time, port, message);
                     }
                 }
@@ -279,8 +278,8 @@ impl MidiIo {
             .unwrap_or_default()
     }
 
-    /// Give the controller messages from the MIDI inputs since the last call.
-    pub fn take_controls(&self) -> Vec<ControlChange> {
+    /// Give the messages for MIDI learn from the MIDI inputs since the last call.
+    pub fn take_controls(&self) -> Vec<ControlEvent> {
         self.controls_rx.try_iter().collect()
     }
 
@@ -289,17 +288,23 @@ impl MidiIo {
         self.sync_rx.try_iter().collect()
     }
 
-    /// Tell the input threads which controllers MIDI learn uses, and if MIDI learn waits.
-    pub fn set_learned(&self, controls: impl Iterator<Item = (u8, u8)>, waiting: bool) {
-        let mut bits = [0u64; 32];
-        for (channel, controller) in controls {
-            let index = Learned::index(channel, controller);
-            bits[index / 64] |= 1 << (index % 64);
-        }
-        for (stored, value) in self.learned.bits.iter().zip(bits) {
-            stored.store(value, Ordering::Relaxed);
-        }
-        self.learned.waiting.store(waiting, Ordering::Relaxed);
+    /// Put a message of a MIDI device into the queue of MIDI learn, as an input port does.
+    #[cfg(test)]
+    pub fn receive_for_tests(&self, source: MidiSource, value: u8) {
+        let event = ControlEvent {
+            time: self.clock.now(),
+            port: 0,
+            source,
+            value,
+        };
+        self.controls_tx
+            .send(event)
+            .expect("the receiver is in `self`");
+    }
+
+    /// Tell the input threads which sources MIDI learn uses, and what it waits for.
+    pub fn set_learned(&self, sources: impl Iterator<Item = MidiSource>, wait: LearnWait) {
+        self.learned.set(sources, wait);
     }
 }
 
@@ -410,21 +415,6 @@ fn output_poll(outputs: &Mutex<Vec<Option<MidiOutputDevice>>>) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn learned_controls_and_waiting_take_messages() {
-        let io = MidiIo::new();
-        assert!(!io.learned.takes(0, 7));
-        io.set_learned([(0, 7), (15, 127)].into_iter(), false);
-        assert!(io.learned.takes(0, 7));
-        assert!(io.learned.takes(15, 127));
-        assert!(!io.learned.takes(1, 7));
-        io.set_learned(std::iter::empty(), true);
-        assert!(
-            io.learned.takes(1, 7),
-            "MIDI learn waits: all controllers go to it"
-        );
-    }
 
     #[test]
     fn closed_places_are_used_again() {

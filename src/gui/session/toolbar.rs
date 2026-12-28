@@ -151,8 +151,11 @@ pub(in crate::gui) fn learn_items(
         actions.push(MidiAction::Learn(target).into());
         ui.close();
     }
-    if controller.learned().iter().any(|(_, t)| *t == target)
-        && ui.button("Remove the MIDI connection").clicked()
+    if let Some(source) = controller.midi_source(target)
+        && ui
+            .button("Remove the MIDI connection")
+            .hint_with(|| source.to_string())
+            .clicked()
     {
         actions.push(MidiAction::ForgetLearn(target).into());
         ui.close();

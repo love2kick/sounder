@@ -111,11 +111,11 @@ mod tests {
                 let target = AutomationTarget::Device(ids[3], index);
                 project.set_modulation(lfo, target, Some(0.3)).unwrap();
                 let (mut file, _) = ProjectFile::new(&project, transport(), None);
-                file.midi_map = vec![MidiMapping {
-                    channel: 0,
-                    controller: 20,
-                    target: LearnTarget::Device(ids[4], index),
-                }];
+                file.midi_map = vec![MidiMapping::control(
+                    0,
+                    20,
+                    LearnTarget::Device(ids[4], index),
+                )];
                 // The last device goes into a rack with a macro.
                 let inner = file.master_devices.remove(3);
                 assert_eq!(inner.id, ids[5]);

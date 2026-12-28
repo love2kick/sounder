@@ -287,6 +287,8 @@ fn console_lines_leave_the_transport_to_the_person() {
         "recslot 1:1",
         "record 1 1",
         "overdubclip 1:1",
+        // The key can have the mapping of a transport button or of a scene.
+        "presskey Q",
     ];
     for line in lines {
         let answer = agent.console_command(&c, line);
@@ -557,4 +559,30 @@ fn extreme_numbers_in_each_tool_argument_change_nothing_bad() {
         }
     }
     assert!(calls > 200, "{calls}");
+}
+
+#[test]
+fn agents_do_not_map_the_program_buttons() {
+    let mut c = crate::controller::offline_controller();
+    let agent = Agent::new(Roots::default());
+    for line in ["mapkey Q button play", "learnbutton undo"] {
+        let answer = agent.console_command(&c, line);
+        assert!(answer.unwrap_err().contains("Ask the person"), "{line}");
+    }
+    agent.console_command(&c, "mapkey Q scene up").unwrap();
+    // A key of an agent that runs a transport button makes the agent the owner of the play.
+    let play = sounder_model::LearnTarget::Program(sounder_model::ProgramButton::Play);
+    c.start_key_learn(play);
+    c.press_key("Q");
+    c.set_surface_waker(std::sync::Arc::new(|| {}));
+    let before = c.begin_agent_edit();
+    let line = agent.console_command(&c, "presskey Q").unwrap().unwrap();
+    line.run(&mut c).unwrap();
+    c.end_agent_edit(&before);
+    assert!(
+        c.take_program_presses().is_empty(),
+        "the window gets nothing"
+    );
+    c.set_playing_for_tests(true);
+    assert!(!c.person_has_transport());
 }

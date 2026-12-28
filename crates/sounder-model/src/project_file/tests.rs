@@ -34,6 +34,7 @@ mod version_54;
 mod version_55;
 mod version_56;
 mod version_57;
+mod version_58;
 mod versions_1_30;
 mod versions_31_57;
 

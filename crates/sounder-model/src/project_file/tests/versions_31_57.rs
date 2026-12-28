@@ -23,11 +23,11 @@ fn old_eq_ranges_stay_only_for_moved_frequencies_of_version_31_files() {
     modulate(ids[0], 2);
     modulate(ids[1], 1);
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::Device(ids[2], 8),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::Device(ids[2], 8),
+    )];
     file.key_map = vec![KeyMapping {
         key: "F5".to_owned(),
         target: crate::LearnTarget::Device(ids[4], 0),
@@ -131,11 +131,11 @@ fn a_reverb_of_version_34_keeps_its_values_and_its_controls() {
     lane.envelope = Envelope::new(points.to_vec());
     project.song_mut().master_automation.push(lane);
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::Device(old, 4),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::Device(old, 4),
+    )];
     let text = file.to_text().unwrap();
     let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 34");
     assert_ne!(earlier, text);
@@ -175,11 +175,11 @@ fn a_delay_of_version_35_keeps_its_values_and_its_controls() {
     lane.envelope = Envelope::new(points.to_vec());
     project.song_mut().master_automation.push(lane);
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::Device(old, 6),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::Device(old, 6),
+    )];
     let text = file.to_text().unwrap();
     let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 35");
     assert_ne!(earlier, text);
@@ -223,11 +223,11 @@ fn a_convolution_reverb_of_version_38_keeps_its_values_and_its_controls() {
     lane.envelope = Envelope::new(points.to_vec());
     project.song_mut().master_automation.push(lane);
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::Device(old, 2),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::Device(old, 2),
+    )];
     let text = file.to_text().unwrap();
     let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 38");
     assert_ne!(earlier, text);
@@ -279,11 +279,11 @@ fn the_compressors_of_version_39_keep_their_values_and_their_controls() {
         let mut lane = AutomationLane::new(AutomationTarget::Device(id, 4));
         lane.envelope = Envelope::new(points.to_vec());
         project.song_mut().master_automation.push(lane);
-        midi_map.push(MidiMapping {
-            channel: 0,
-            controller: 20 + midi_map.len() as u8,
-            target: crate::LearnTarget::Device(id, 7),
-        });
+        midi_map.push(MidiMapping::control(
+            0,
+            20 + midi_map.len() as u8,
+            crate::LearnTarget::Device(id, 7),
+        ));
     }
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
     file.midi_map = midi_map;
@@ -330,11 +330,11 @@ fn the_multiband_compressor_of_version_40_keeps_its_values_and_its_controls() {
     lane.envelope = Envelope::new(points.to_vec());
     project.song_mut().master_automation.push(lane);
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::Device(id, 13),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::Device(id, 13),
+    )];
     let text = file.to_text().unwrap();
     let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 40");
     assert_ne!(earlier, text);
@@ -372,11 +372,11 @@ fn the_gate_of_version_41_keeps_its_values_and_its_controls() {
     lane.envelope = Envelope::new(points.to_vec());
     project.song_mut().master_automation.push(lane);
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::Device(id, 5),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::Device(id, 5),
+    )];
     let text = file.to_text().unwrap();
     let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 41");
     assert_ne!(earlier, text);
@@ -421,11 +421,11 @@ fn the_saturator_and_the_redux_of_version_42_keep_their_values_and_controls() {
         project.song_mut().master_automation.push(lane);
     }
     let (mut file, _) = ProjectFile::new(&project, transport(), None);
-    file.midi_map = vec![MidiMapping {
-        channel: 0,
-        controller: 20,
-        target: crate::LearnTarget::Device(saturators[2], 1),
-    }];
+    file.midi_map = vec![MidiMapping::control(
+        0,
+        20,
+        crate::LearnTarget::Device(saturators[2], 1),
+    )];
     let text = file.to_text().unwrap();
     let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 42");
     assert_ne!(earlier, text);

@@ -7,8 +7,8 @@ use eframe::egui::{
 };
 use sounder_core::midi::{NOTE_NAMES, Scale};
 use sounder_core::time::{MAX_TEMPO, MIN_TEMPO, MusicalPosition, TimeSignature};
-use sounder_engine::{EngineSettings, Quantization};
-use sounder_model::ProjectScale;
+use sounder_engine::Quantization;
+use sounder_model::{ProgramButton, ProjectScale};
 use sounder_ui::cell;
 
 use super::actions::{
@@ -16,8 +16,10 @@ use super::actions::{
     WindowAction, loop_bars,
 };
 use super::line_light;
+use super::program_buttons;
 use super::session::RecordPress;
 use super::theme::Palette;
+use crate::controller::Controller;
 use crate::gui::info::Hint;
 
 /// The denominators that the time signature menu offers.
@@ -142,21 +144,27 @@ fn time_cell(ui: &mut Ui, play: PlayState) {
 /// Show the transport bar. Add the actions of the user to `actions`.
 pub fn show(
     ui: &mut Ui,
-    settings: &EngineSettings,
-    scale: Option<ProjectScale>,
+    controller: &Controller,
     automation: RecordButtons,
     record: &RecordPress,
     play: PlayState,
     actions: &mut Vec<Action>,
 ) {
+    let settings = controller.settings();
+    let scale = controller.project().song().scale;
     // A narrow window puts the last controls on a second line. A small
     // spacing keeps the bar on one line at a width of 1400 points.
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        if ui.button("⏮").hint("Go to bar 1").clicked() {
+        let start = ui.button("⏮").hint("Go to bar 1");
+        program_buttons::menu(&start, controller, &[ProgramButton::ToStart], actions);
+        if start.clicked() {
             actions.push(TransportAction::ToStart.into());
         }
-        if play_button(ui, settings.playing, play.waits).clicked() {
+        let button = play_button(ui, settings.playing, play.waits);
+        let buttons = [ProgramButton::Play, ProgramButton::PlayStop];
+        program_buttons::menu(&button, controller, &buttons, actions);
+        if button.clicked() {
             // While the transport plays, the button changes nothing.
             if !settings.playing {
                 let go_on = ui.input(|i| i.modifiers.shift);
@@ -167,11 +175,12 @@ pub fn show(
                 });
             }
         }
-        if ui
+        let stop = ui
             .button("■ Stop")
-            .hint("Stop at once. After a play of the grid the song keeps its position. Click again to go to the start. (Space)")
-            .clicked()
-        {
+            .hint("Stop at once. After a play of the grid the song keeps its position. Click again to go to the start. (Space)");
+        let buttons = [ProgramButton::Stop, ProgramButton::PlayStop];
+        program_buttons::menu(&stop, controller, &buttons, actions);
+        if stop.clicked() {
             actions.push(TransportAction::Stop.into());
         }
 
@@ -206,11 +215,11 @@ pub fn show(
         {
             actions.push(SongAction::Tempo(tempo).into());
         }
-        if ui
+        let tap = ui
             .button("Tap")
-            .hint("Tap tempo: click two or more times in the beat to set the tempo")
-            .clicked()
-        {
+            .hint("Tap tempo: click two or more times in the beat to set the tempo");
+        program_buttons::menu(&tap, controller, &[ProgramButton::TapTempo], actions);
+        if tap.clicked() {
             actions.push(TransportAction::TapTempo.into());
         }
         nudge_buttons(ui, actions);
@@ -219,14 +228,16 @@ pub fn show(
         scale_menu(ui, scale, actions);
 
         let mut metronome = settings.metronome;
-        if ui.toggle_value(&mut metronome, "Metronome").changed() {
+        let response = ui.toggle_value(&mut metronome, "Metronome");
+        program_buttons::menu(&response, controller, &[ProgramButton::Metronome], actions);
+        if response.changed() {
             actions.push(TransportAction::Metronome(metronome).into());
         }
 
-        loop_controls(ui, settings, actions);
+        loop_controls(ui, controller, actions);
 
         line_light::separator(ui);
-        record_buttons(ui, automation, record, actions);
+        record_buttons(ui, controller, automation, record, actions);
         if ui
             .add_enabled(automation.can_capture, Button::new("Capture MIDI"))
             .why("Capture MIDI: select a MIDI track and play notes while the transport runs")
@@ -279,15 +290,14 @@ pub fn show(
 /// menu with all options of a recording.
 fn record_buttons(
     ui: &mut Ui,
+    controller: &Controller,
     automation: RecordButtons,
     record: &RecordPress,
     actions: &mut Vec<Action>,
 ) {
-    if ui
-        .selectable_label(record.on, "●")
-        .hint(&*record.hint)
-        .clicked()
-    {
+    let button = ui.selectable_label(record.on, "●").hint(&*record.hint);
+    program_buttons::menu(&button, controller, &[ProgramButton::Record], actions);
+    if button.clicked() {
         actions.push(Action::Window(WindowAction::Record));
     }
     let mut overdub = automation.overdub;
@@ -489,9 +499,12 @@ fn signature_controls(ui: &mut Ui, signature: TimeSignature, actions: &mut Vec<A
     }
 }
 
-fn loop_controls(ui: &mut Ui, settings: &EngineSettings, actions: &mut Vec<Action>) {
+fn loop_controls(ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+    let settings = controller.settings();
     let mut enabled = settings.loop_enabled;
-    if ui.toggle_value(&mut enabled, "Loop").changed() {
+    let response = ui.toggle_value(&mut enabled, "Loop");
+    program_buttons::menu(&response, controller, &[ProgramButton::Loop], actions);
+    if response.changed() {
         actions.push(TransportAction::LoopEnabled(enabled).into());
     }
     let (mut start_bar, mut bars) = loop_bars(settings.loop_range, settings.time_signature);

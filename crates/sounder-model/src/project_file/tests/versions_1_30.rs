@@ -428,11 +428,7 @@ fn send_mappings_round_trip_and_version_28_files_keep_their_mappings() {
     let mut project = Project::new();
     let track = project.add_track("keys");
     let ret = project.add_return("Reverb");
-    let mapping = |controller, target| MidiMapping {
-        channel: 0,
-        controller,
-        target,
-    };
+    let mapping = |controller, target| MidiMapping::control(0, controller, target);
     let volume = mapping(7, crate::LearnTarget::Volume(ChannelTarget::Track(track)));
     let send = crate::LearnTarget::Send(track, ret);
     let (mut file, _) = ProjectFile::new(&project, transport(), None);

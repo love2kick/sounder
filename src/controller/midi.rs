@@ -12,17 +12,18 @@ use sounder_engine::{
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_io::midi::{self as midi_ports, MidiPort};
 pub use sounder_model::LearnTarget;
-use sounder_model::{AutomationTarget, InstrumentModel, MidiMapping, SamplerSample};
+use sounder_model::{
+    AutomationTarget, InstrumentModel, MidiMapping, MidiSource, ProgramButton, SamplerSample,
+};
 
+use super::learn_input::Buttons;
 use super::undo::Step;
 use super::{Controller, NoticeKind, file_name};
 use crate::importer::ImportKind;
+use crate::midi_io::LearnWait;
 
 /// The lowest level of a learned volume control in dB. Value 0 is silence.
 const LEARN_VOLUME_MIN_DB: f32 = -60.0;
-
-/// The controller value from which a learned button is pressed.
-const BUTTON_THRESHOLD: u8 = 64;
 
 /// The highest level of a learned volume control in dB.
 const LEARN_VOLUME_MAX_DB: f32 = 6.0;
@@ -31,10 +32,12 @@ const LEARN_VOLUME_MAX_DB: f32 = 6.0;
 #[derive(Debug, Default)]
 pub(super) struct Learn {
     pub waiting: Option<LearnTarget>,
-    /// The connections: (channel, controller number) and the target.
-    pub map: Vec<((u8, u8), LearnTarget)>,
-    /// The last value of each controller (channel, controller number), for the buttons.
-    pub values: HashMap<(u8, u8), u8>,
+    /// The connections: the source and the target.
+    pub map: Vec<(MidiSource, LearnTarget)>,
+    /// The state of the buttons of the MIDI devices.
+    pub buttons: Buttons,
+    /// The presses of program buttons that nobody ran yet.
+    pub presses: Vec<ProgramButton>,
     /// The target that waits for a computer key.
     pub key_waiting: Option<LearnTarget>,
     /// The key mappings: the key name and the target.
@@ -45,7 +48,7 @@ pub(super) struct Learn {
     pub map_mode: bool,
     /// The connections and the wait state that the MIDI input knows: the
     /// controller sends them again only after a change.
-    pub sent: Option<(Vec<(u8, u8)>, bool)>,
+    pub sent: Option<(Vec<MidiSource>, LearnWait)>,
 }
 
 /// Give the parameter list of an instrument kind.
@@ -466,16 +469,19 @@ impl Controller {
 
     // --- MIDI learn ---
 
-    /// Wait for a MIDI controller to connect to `target`. The next controller message makes the connection.
+    /// Wait for a MIDI controller to connect to `target`. The next controller message makes the
+    /// connection, for a button also the next note or transport message.
     pub fn start_learn(&mut self, target: LearnTarget) {
         self.learn.key_waiting = None;
         self.learn.waiting = Some(target);
+        self.tell_midi_input();
     }
 
     /// Stop the wait of MIDI learn.
     pub fn cancel_learn(&mut self) {
         self.learn.waiting = None;
         self.learn.key_waiting = None;
+        self.tell_midi_input();
     }
 
     /// Tell if the map mode is on: a click on a parameter control starts its
@@ -497,9 +503,16 @@ impl Controller {
         self.learn.waiting
     }
 
-    /// The MIDI learn connections: (channel, controller number) and the target.
-    pub fn learned(&self) -> &[((u8, u8), LearnTarget)] {
+    /// The MIDI learn connections of the project and of the program buttons: the source and the
+    /// target.
+    pub fn learned(&self) -> &[(MidiSource, LearnTarget)] {
         &self.learn.map
+    }
+
+    /// The source of the connection of `target`, or `None`.
+    pub fn midi_source(&self, target: LearnTarget) -> Option<MidiSource> {
+        let mut map = self.learn.map.iter();
+        map.find(|(_, t)| *t == target).map(|(source, _)| *source)
     }
 
     /// Remove the connection of a target.
@@ -512,73 +525,18 @@ impl Controller {
         self.learn
             .map
             .iter()
-            .map(|&((channel, controller), target)| MidiMapping {
-                channel,
-                controller,
-                target,
-            })
+            .filter(|(_, target)| !target.is_program())
+            .map(|&(source, target)| MidiMapping { source, target })
             .collect()
     }
 
-    /// Use the MIDI learn connections of a project file.
+    /// Use the MIDI learn connections of a project file. The program buttons keep theirs.
     pub(super) fn set_midi_map(&mut self, map: &[MidiMapping]) {
         self.learn.waiting = None;
-        self.learn.values.clear();
-        self.learn.map = map
-            .iter()
-            .map(|m| ((m.channel & 0x0f, m.controller & 0x7f), m.target))
-            .collect();
-    }
-
-    /// Use the controller messages from the MIDI input: connect a waiting
-    /// target, or change the connected values. Then tell the MIDI input
-    /// which controllers go only to MIDI learn.
-    pub(super) fn handle_controls(&mut self) {
-        let controls = self.midi.take_controls();
-        self.apply_controls(controls);
-        let waiting = self.learn.waiting.is_some();
-        let changed = self.learn.sent.as_ref().is_none_or(|(keys, was_waiting)| {
-            *was_waiting != waiting
-                || keys.len() != self.learn.map.len()
-                || keys.iter().zip(&self.learn.map).any(|(a, (b, _))| a != b)
-        });
-        if changed {
-            let keys: Vec<(u8, u8)> = self.learn.map.iter().map(|(key, _)| *key).collect();
-            self.midi.set_learned(keys.iter().copied(), waiting);
-            self.learn.sent = Some((keys, waiting));
-        }
-    }
-
-    /// Use controller messages (channel, controller number, value): connect a
-    /// waiting target, or change the connected values.
-    fn apply_controls(&mut self, controls: Vec<crate::midi_io::ControlChange>) {
-        for (channel, controller, value) in controls {
-            let key = (channel, controller);
-            if let Some(target) = self.learn.waiting.take() {
-                self.learn.map.retain(|(k, t)| *k != key && *t != target);
-                self.learn.map.push((key, target));
-                self.notice(
-                    NoticeKind::Info,
-                    format!(
-                        "MIDI learn: controller {controller} (channel {}) controls the {}.",
-                        channel + 1,
-                        self.control_name(target)
-                    ),
-                );
-            }
-            let previous = self.learn.values.insert(key, value).unwrap_or(0);
-            let pressed = value >= BUTTON_THRESHOLD && previous < BUTTON_THRESHOLD;
-            let targets: Vec<LearnTarget> = self
-                .learn
-                .map
-                .iter()
-                .filter(|(k, t)| *k == key && (pressed || !t.is_button()))
-                .map(|(_, t)| *t)
-                .collect();
-            for target in targets {
-                self.apply_control(target, value);
-            }
-        }
+        self.learn.buttons.clear();
+        self.learn.map.retain(|(_, target)| target.is_program());
+        let map = map.iter().filter(|m| !m.target.is_program());
+        self.learn.map.extend(map.map(|m| (m.source, m.target)));
     }
 
     /// Set the value of a target from a MIDI controller value from 0 to 127.
@@ -653,6 +611,10 @@ impl Controller {
                 self.release_slot(track, scene);
                 Ok(())
             }
+            LearnTarget::Program(button) => {
+                self.press_program(button);
+                Ok(())
+            }
         };
         if let Err(text) = result {
             tracing::debug!(text, "MIDI learn target not available");
@@ -712,6 +674,15 @@ mod tests {
     use sounder_engine::{ChannelTarget, DeviceId};
 
     use super::*;
+
+    fn cc(controller: u8, value: u8) -> crate::midi_io::ControlEvent {
+        crate::midi_io::ControlEvent {
+            time: 0,
+            port: 0,
+            source: MidiSource::Control(0, controller),
+            value,
+        }
+    }
 
     fn imported(rate: u32, value: f32) -> ImportedAudio {
         let buffer = sounder_core::buffer::AudioBuffer::new(rate, vec![vec![value; 64]]);
@@ -834,7 +805,7 @@ mod tests {
             format!("send of track {track} to {ret}")
         );
         controller.start_learn(target);
-        controller.apply_controls(vec![(0, 20, 127)]);
+        controller.apply_controls(vec![cc(20, 127)]);
         let send = controller.project().track(track).unwrap().sends[0];
         assert!(send.pre_fader);
         assert_eq!(send.level, learned_volume(127));
@@ -850,16 +821,16 @@ mod tests {
         }
         controller.start_learn(LearnTarget::SceneDown);
         // The learn message is a press: it moves the selection one time.
-        controller.apply_controls(vec![(0, 20, 127)]);
+        controller.apply_controls(vec![cc(20, 127)]);
         assert_eq!(controller.selected_scene(), 1);
         // Held and released: no new press.
-        controller.apply_controls(vec![(0, 20, 100), (0, 20, 0)]);
+        controller.apply_controls(vec![cc(20, 100), cc(20, 0)]);
         assert_eq!(controller.selected_scene(), 1);
-        controller.apply_controls(vec![(0, 20, 127), (0, 20, 0), (0, 20, 127)]);
+        controller.apply_controls(vec![cc(20, 127), cc(20, 0), cc(20, 127)]);
         assert_eq!(controller.selected_scene(), 2);
 
         controller.start_learn(LearnTarget::SceneUp);
-        controller.apply_controls(vec![(0, 21, 127)]);
+        controller.apply_controls(vec![cc(21, 127)]);
         assert_eq!(controller.selected_scene(), 1);
         assert!(LearnTarget::SceneUp.is_button());
         assert!(!LearnTarget::Volume(ChannelTarget::Master).is_button());
@@ -873,8 +844,11 @@ mod tests {
         let mut controller = crate::controller::offline_controller();
         controller.add_scene("one");
         controller.learn.map = vec![
-            ((0, 20), LearnTarget::LaunchScene(0)),
-            ((2, 7), LearnTarget::Volume(ChannelTarget::Master)),
+            (MidiSource::Control(0, 20), LearnTarget::LaunchScene(0)),
+            (
+                MidiSource::Control(2, 7),
+                LearnTarget::Volume(ChannelTarget::Master),
+            ),
         ];
         controller.save_project(Some(path.clone())).unwrap();
         controller.new_project();
@@ -883,8 +857,11 @@ mod tests {
         assert_eq!(
             controller.learned(),
             [
-                ((0, 20), LearnTarget::LaunchScene(0)),
-                ((2, 7), LearnTarget::Volume(ChannelTarget::Master))
+                (MidiSource::Control(0, 20), LearnTarget::LaunchScene(0)),
+                (
+                    MidiSource::Control(2, 7),
+                    LearnTarget::Volume(ChannelTarget::Master)
+                )
             ]
         );
     }

@@ -1,6 +1,6 @@
 //! The pictures of the sections "First start" and "The window".
 
-use sounder_model::LearnTarget;
+use sounder_model::{LearnTarget, MidiSource, ProgramButton};
 
 use super::*;
 
@@ -200,12 +200,18 @@ pub(super) const PICTURES: &[Picture] = &[
         |w| {
             let hook = ChannelTarget::Track(track(w, "Hook"));
             for (key, target) in [
+                (Key::F9, LearnTarget::Program(ProgramButton::Record)),
                 (Key::F6, LearnTarget::LaunchScene(2)),
                 (Key::F7, LearnTarget::LaunchScene(5)),
                 (Key::F8, LearnTarget::Mute(hook)),
             ] {
                 controller_mut(w).start_key_learn(target);
                 press_key(w, key, Modifiers::NONE);
+            }
+            for (command, button) in [(2, ProgramButton::Play), (1, ProgramButton::Stop)] {
+                controller_mut(w).start_learn(LearnTarget::Program(button));
+                controller_mut(w).receive_for_tests(MidiSource::Machine(command), 127);
+                frames(w, 2);
             }
             controller_mut(w).start_learn(LearnTarget::Volume(hook));
             press_key(w, Key::M, Modifiers::COMMAND | Modifiers::SHIFT);

@@ -2,15 +2,6 @@
 
 use crate::controller::{Controller, LearnTarget};
 
-/// Give the controller number of the MIDI learn connection of `target`, if one exists.
-pub(super) fn learned_cc(controller: &Controller, target: LearnTarget) -> Option<u8> {
-    controller
-        .learned()
-        .iter()
-        .find(|(_, t)| *t == target)
-        .map(|((_, cc), _)| *cc)
-}
-
 /// Give the mapping mark of a control: `CC 74` for a MIDI connection,
 /// `Key Q` for a key mapping, `…` while learn waits, else empty.
 pub(super) fn learn_mark(controller: &Controller, target: LearnTarget) -> String {
@@ -18,7 +9,7 @@ pub(super) fn learn_mark(controller: &Controller, target: LearnTarget) -> String
     {
         return "…".to_owned();
     }
-    let cc = learned_cc(controller, target).map(|cc| format!("CC {cc}"));
+    let cc = controller.midi_source(target).map(|source| source.name());
     let key = controller
         .mapped_key(target)
         .map(|key| format!("Key {key}"));

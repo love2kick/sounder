@@ -38,11 +38,11 @@ mod tests {
                 project.set_modulation(source, target, Some(0.3)).unwrap();
             }
             let (mut file, _) = ProjectFile::new(&project, transport(), None);
-            file.midi_map = vec![MidiMapping {
-                channel: 0,
-                controller: 20,
-                target: LearnTarget::Device(ids[2], moved),
-            }];
+            file.midi_map = vec![MidiMapping::control(
+                0,
+                20,
+                LearnTarget::Device(ids[2], moved),
+            )];
             let text = file.to_text().unwrap();
             let earlier = text.replace(&format!("version: {FORMAT_VERSION}"), "version: 50");
             assert_ne!(earlier, text);

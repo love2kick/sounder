@@ -622,7 +622,7 @@ A short message (a toast) shows in the view, above the device panel, the info vi
 and the status bar. It never covers them.
 
 - The current tool shows in yellow: "Draw", "Step input", "MIDI learn: move a
-  controller" or "Key map: press a key".
+  controller", "MIDI learn: press a button" or "Key map: press a key".
 - The selected object is the clip in the clip editor ("Clip: Chords · 4 bars"),
   or else the selected track ("Track: Bass").
 
@@ -810,8 +810,8 @@ time (45, 60 or 90 minutes) or "Off".
 Sounder connects MIDI controllers and computer keys to controls:
 
 - **MIDI learn**: right-click a knob, a fader, a pan control, a send, a mute or solo
-  button, a scene or a clip slot, then click "MIDI learn". Move a controller
-  or press a button on your MIDI device.
+  button, a scene, a clip slot or a [program button](#buttons-of-the-program), then click
+  "MIDI learn". Move a controller or press a button on your MIDI device.
 - **Key map**: right-click the same controls, then click "Map computer key".
   Press a key on the computer keyboard. Letters, digits, the function keys
   and other keys without Ctrl, Alt or Shift are possible. Esc stops the wait.
@@ -834,7 +834,7 @@ keyboard piano do not get it. Thus a mapping for the key A stops the piano
 note of that key.
 
 ![The window Mappings with three keys](images/guide-window-mappings.png)
-*Three keys have a target. Sounder waits for a MIDI controller for a volume.*
+*Buttons of a MIDI keyboard play and stop. Four keys have a target. Sounder waits for a MIDI controller for a volume.*
 
 The knobs show their connections under the name, for example `CC 74` or
 `Key Q`. The window "Mappings" (Ctrl+Shift+M, or "Mappings" in the status
@@ -842,8 +842,47 @@ bar) lists all MIDI connections and key mappings with their targets. Click
 ✕ to remove one. While Sounder waits for a controller or a key, the window
 tells which target waits, and the status bar button shows "Mappings …".
 
-The project file keeps the MIDI connections and the key mappings. A removed
-track removes its mappings.
+The project file keeps the MIDI connections and the key mappings of knobs, faders,
+scenes and slots. A removed track removes its mappings.
+
+#### Buttons of the program
+
+You can play, stop and record with the buttons of your MIDI keyboard. Right-click a
+button in the transport bar, then click "MIDI learn" and press the button on your
+device. "Map computer key" connects a key in the same way.
+
+| Program button | Right-click on | Function |
+|----------------|----------------|----------|
+| Play | ▶ Play | Play as a click on "▶ Play" does in the shown view. While the song plays, nothing. |
+| Stop | ■ Stop | Stop. A press while the song is stopped goes to the start. |
+| Play / Stop | ▶ Play, ■ Stop | One button for both, like Space. |
+| Record | ● | The same as ● and Ctrl+R. See [The record button](#the-record-button). |
+| Back to the start | ⏮ | Go to bar 1. |
+| Loop, Metronome | Loop, Metronome | On or off. |
+| Tap tempo | Tap | One tap. |
+| Undo | History (status bar) | Undo the last edit. |
+| Previous track, Next track | – | Select the track above or below. |
+
+The window "Mappings" shows all of them in one table. Click a cell to connect a button
+or a key, and click ✕ to remove it. "Previous track" and "Next track" are only there.
+
+These mappings hold for **all projects**: the settings keep them, not the project file.
+If a project uses the same controller, note or key for a control of its own, the control
+of the project acts, and the program button waits. The window "Mappings" tells it.
+
+A button of a MIDI device can send:
+
+- A controller (CC). Sounder acts when the value goes to 64 or more. The release does
+  nothing. A button that sends 127 at each press and no other value acts at each press.
+  Set the button to "momentary" on your device. A button in the mode "toggle"
+  sends 0 at each second press, so Sounder acts only at each second press.
+- A note. The note then plays no instrument.
+- A MIDI Machine Control message (MMC), for example Play, Stop or Record.
+- MIDI Start, Stop or Continue. From the port with "Follow clock", these messages and
+  MMC Play, Stop and Pause belong to the clock: they are no buttons.
+
+Scenes, slots and locators take the same messages. Knobs, faders, M and S take only
+controllers. The press that connects a program button does not run it.
 
 ### Right-click menus
 
@@ -1631,7 +1670,7 @@ on a clip name selects one slot.
 MIDI learn for scenes: "Scene keys" in the toolbar, and "MIDI learn: launch
 this scene" in the scene menu. Click the item, then press a button on your
 MIDI controller. A button acts when its value goes from below 64 to 64 or
-more. The scene connections use the scene number: a moved scene keeps its
+more, or when it sends only 127, at each press. The scene connections use the scene number: a moved scene keeps its
 connection on the old number.
 
 ### What plays
@@ -2808,9 +2847,9 @@ or a song position, Sounder also follows the beat: at each quarter note it
 changes the tempo by at most 3 % until it is on the beat of the clock. A
 distance of a quarter note or more makes it jump to the clock position.
 
-A controller (CC) with a MIDI learn connection changes only the learned
+A controller (CC) or a note with a MIDI learn connection changes only the learned
 value: it does not go to the tracks. The project file keeps the MIDI learn
-connections.
+connections, but not those of the [buttons of the program](#buttons-of-the-program).
 
 | Control (window)        | Function                                                   |
 |-------------------------|------------------------------------------------------------|
@@ -6985,7 +7024,8 @@ it in a text editor.
 - The file keeps the tracks, the timeline clips, the clip slots, the scenes,
   the MIDI clips, the devices, the automation, the mixer and the transport
   settings (tempo, time signature, loop, metronome, launch grid, warp).
-- The file also keeps the MIDI learn connections, the key mappings and the [notes](#notes).
+- The file also keeps the MIDI learn connections, the key mappings and the [notes](#notes). The mappings of the
+  [buttons of the program](#buttons-of-the-program) are in the settings.
 - The file does not keep the audio, the undo history or the play position.
 - Each audio clip and each drum or sampler sample keeps the path of its
   file. A file in the project folder (or in a folder below it) gets a
@@ -7805,6 +7845,7 @@ MIDI:
 | `noterepeat <TRACK> <GRID\|off>` | Repeat the held live notes of a track at each step of the grid (1/32 to 1/2) while the transport plays, or stop the repeat. |
 | `totimeline <TRACK> <SCENE> <BAR> [TIMES]` | Copy the clip of a slot to the timeline.        |
 | `learn <TRACK> <N>`, `learn off` | Connect the next MIDI controller to instrument parameter N, or stop the wait. |
+| `learnbutton <BUTTON>`           | Connect the next MIDI button to a [button of the program](#buttons-of-the-program): `play`, `stop`, `playstop`, `record`, `start`, `loop`, `metro`, `tap`, `undo`, `up` or `down` (the track above or below). |
 | `learned`                        | Show the MIDI learn connections.                          |
 
 Key map and control (KEY is a key name such as `Q`, `5` or `F5`):
@@ -7815,6 +7856,7 @@ Key map and control (KEY is a key name such as `Q`, `5` or `F5`):
 | `mapkey <KEY> slot <TRACK> <SCENE>`       | Connect a key to the launch of a clip slot.      |
 | `mapkey <KEY> mute\|solo <CHANNEL>`        | Connect a key to the mute or the solo of a channel. |
 | `mapkey <KEY> fx <DEVICE> <N>`            | Connect a key to parameter N of a device: highest, then lowest value. |
+| `mapkey <KEY> button <BUTTON>`            | Connect a key to a button of the program (see `learnbutton`). The window saves it in the settings. |
 | `unmapkey <KEY>`                          | Remove the mappings of a key.                    |
 | `keys`                                    | Show the key mappings.                           |
 | `presskey <KEY>`                          | Act as if the key was pressed in the window.     |

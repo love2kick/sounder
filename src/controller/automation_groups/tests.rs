@@ -341,9 +341,10 @@ fn parts_that_are_not_there_are_not_in_the_list() {
     let owner = AutomationOwner::of_channel(channel);
     let drive = AutomationTarget::Device(id, distortion::BAND[2].drive);
     c.add_automation_lane(owner, drive).unwrap();
-    c.learn
-        .map
-        .push(((0, 20), LearnTarget::Device(id, distortion::BAND[3].mix)));
+    c.learn.map.push((
+        sounder_model::MidiSource::Control(0, 20),
+        LearnTarget::Device(id, distortion::BAND[3].mix),
+    ));
     assert!(shown(&c, id, distortion::BAND[2].drive));
     assert!(shown(&c, id, distortion::BAND[3].mix));
     assert_eq!(count(&c), all - 2 * (band + 1) + 2);
