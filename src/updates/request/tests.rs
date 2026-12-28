@@ -152,9 +152,10 @@ fn a_server_that_does_not_answer_ends_the_check() {
     let start = Instant::now();
     assert!(silent.read().unwrap_err().contains("in time"));
     assert!(start.elapsed() < Duration::from_secs(5));
-    // The port is closed now.
+    // The port is closed now. Windows tries again for about 2 seconds before it tells this.
     drop(listener);
-    assert!(silent.read().unwrap_err().contains("No connection"));
+    let closed = source(&address);
+    assert!(closed.read().unwrap_err().contains("No connection"));
 }
 
 #[test]
