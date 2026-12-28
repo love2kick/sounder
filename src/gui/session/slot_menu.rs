@@ -2,20 +2,23 @@
 
 use eframe::egui::{self, Button, RichText, Ui};
 use sounder_engine::LaunchMode;
-use sounder_model::{SlotState, TrackModel};
+use sounder_model::{SlotModel, SlotState};
 
 use super::cell_text::{bars_text, record_text};
 use super::edits::{block_cells, duplicate, new_clip};
 use super::line_items::{LENGTHS, to_arrangement_items};
 use super::repeat::repeat_items;
+use super::selection::SlotSelection;
+use super::slot_cell::Slot;
 use super::toolbar::learn_items;
-use super::{Cell, SessionUi};
-use crate::controller::{ClipRef, Controller, GridPart, LearnTarget};
+use super::{Block, Cell, SessionUi};
+use crate::controller::{GridPart, LearnTarget};
 use crate::gui::actions::{
     Action, AskNameAction, ClipAction, DialogAction, ShowAction, SlotAction,
 };
 use crate::gui::info::Hint;
 use crate::gui::{audio_panel, menus};
+use crate::settings::ViewTab;
 
 /// The hint of the overdub in the menu of a clip.
 const OVERDUB_HINT: &str = "Overdub: the clip plays, and the notes that you play go into this \
@@ -28,13 +31,8 @@ pub(super) const END_OVERDUB_HINT: &str = "End the overdub. The clip continues t
 const MENU_WIDTH: f32 = 200.0;
 
 /// Show the lengths of the clip in a slot.
-fn clip_length_items(
-    ui: &mut Ui,
-    controller: &Controller,
-    (track, scene): Cell,
-    midi: bool,
-    actions: &mut Vec<Action>,
-) {
+fn clip_length_items(ui: &mut Ui, at: Slot<'_>, midi: bool, actions: &mut Vec<Action>) {
+    let (controller, (track, scene)) = (at.controller, at.cell());
     let now = controller.slot_bars(track, scene).unwrap_or(0.0);
     let line = controller.line_bars(scene);
     for bars in LENGTHS {
@@ -68,60 +66,77 @@ fn item(ui: &mut Ui, text: impl Into<egui::WidgetText>, keys: &str) -> bool {
 /// Show the menu of a slot: the usual actions first, all others under "More".
 pub(super) fn slot_menu(
     ui: &mut Ui,
-    controller: &Controller,
-    track_model: &TrackModel,
-    scene: usize,
+    at: Slot<'_>,
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
 ) {
     ui.set_min_width(MENU_WIDTH);
-    let cell = (track_model.id, scene);
-    match controller.project().slot(cell.0, scene) {
-        Some(slot) => full_menu(ui, controller, track_model, cell, slot, state, actions),
+    match at.model() {
+        Some(slot) => full_menu(ui, at, slot, state, actions),
         None => {
-            let slot_state = controller.slot_state(cell.0, scene);
-            match record_text(controller, cell.0, slot_state) {
-                Some(_) => record_menu(ui, cell, slot_state, actions),
-                None => empty_menu(ui, controller, track_model, cell, state, actions),
+            let slot_state = at.state();
+            match record_text(at.controller, at.track.id, slot_state) {
+                Some(_) => record_menu(ui, at.cell(), slot_state, actions),
+                None => empty_menu(ui, at, state, actions),
             }
         }
     }
 }
 
-/// The menu of a slot with a clip.
+/// The menu of a slot with the clip `slot`.
 fn full_menu(
     ui: &mut Ui,
-    controller: &Controller,
-    track_model: &TrackModel,
-    cell: Cell,
-    slot: &sounder_model::SlotModel,
+    at: Slot<'_>,
+    slot: &SlotModel,
     state: &mut SessionUi,
     actions: &mut Vec<Action>,
 ) {
-    let (track, scene) = cell;
-    let clip = ClipRef::Slot(track, scene);
-    let midi = slot.clip.midi().is_some();
     ui.label(RichText::new(&slot.name).strong());
+    clip_items(ui, at, slot, &state.selection, actions);
+    ui.separator();
+    // The edits act on all selected slots when this slot is one of them.
+    let block = state.selection.block_with(at.cell());
+    let several = block.is_some();
+    let block = block.unwrap_or_else(|| (vec![at.track.id], at.scene..at.scene + 1));
+    block_items(ui, at, (&block, several), state, actions);
+    ui.separator();
+    let part = GridPart::Cells(block_cells(at.controller, &block.0, &block.1));
+    to_arrangement_items(ui, true, &part, actions);
+    ui.separator();
+    ui.menu_button("More", |ui| {
+        ui.set_min_width(MENU_WIDTH);
+        launch_items(ui, at, slot, &mut state.windows.launch, actions);
+        ui.separator();
+        open_items(ui, at, slot, actions);
+        ui.separator();
+        source_items(ui, at, slot, actions);
+        if item(ui, "Cut", "Ctrl+X") {
+            actions.push(SlotAction::CutBlock(block.0, block.1).into());
+        }
+    });
+}
+
+/// Show the items for the content, the length, the name and the color of the clip.
+fn clip_items(
+    ui: &mut Ui,
+    at: Slot<'_>,
+    slot: &SlotModel,
+    selection: &SlotSelection,
+    actions: &mut Vec<Action>,
+) {
+    let clip = at.clip_ref();
+    let midi = slot.clip.midi().is_some();
     if item(ui, "Edit", "") {
         actions.push(ShowAction::Editor(clip).into());
     }
     if midi {
-        let (text, hint) = if controller.clip_overdub() == Some(cell) {
-            ("End the overdub", END_OVERDUB_HINT)
-        } else {
-            ("● Overdub", OVERDUB_HINT)
-        };
-        let button = Button::new(text).shortcut_text("R");
-        if ui.add(button).hint(hint).clicked() {
-            actions.push(SlotAction::Overdub(track, scene).into());
-            ui.close();
-        }
+        overdub_item(ui, at, actions);
     }
     ui.menu_button("Length", |ui| {
-        clip_length_items(ui, controller, cell, midi, actions);
+        clip_length_items(ui, at, midi, actions);
     });
     ui.menu_button("Loop", |ui| {
-        repeat_items(ui, controller, cell, slot, state, actions);
+        repeat_items(ui, at, slot, selection, actions);
     });
     if item(ui, "Rename…", "") {
         actions.push(AskNameAction::Clip(clip).into());
@@ -135,96 +150,122 @@ fn full_menu(
             actions,
         );
     });
-    ui.separator();
-    // The edits act on all selected slots when this slot is one of them.
-    let block = state.block_with(cell);
-    let several = block.is_some();
-    let (tracks, rows) = block.unwrap_or_else(|| (vec![track], scene..scene + 1));
+}
+
+/// Show the item that starts or ends the overdub of the clip.
+fn overdub_item(ui: &mut Ui, at: Slot<'_>, actions: &mut Vec<Action>) {
+    let (text, hint) = if at.controller.clip_overdub() == Some(at.cell()) {
+        ("End the overdub", END_OVERDUB_HINT)
+    } else {
+        ("● Overdub", OVERDUB_HINT)
+    };
+    let button = Button::new(text).shortcut_text("R");
+    if ui.add(button).hint(hint).clicked() {
+        actions.push(SlotAction::Overdub(at.track.id, at.scene).into());
+        ui.close();
+    }
+}
+
+/// Show the items that copy, paste, duplicate and delete the slots of `block`. `several` tells
+/// if it is the selected block.
+fn block_items(
+    ui: &mut Ui,
+    at: Slot<'_>,
+    (block, several): (&Block, bool),
+    state: &mut SessionUi,
+    actions: &mut Vec<Action>,
+) {
+    let (tracks, rows) = block;
     if item(ui, "Copy", "Ctrl+C") {
         actions.push(SlotAction::CopyBlock(tracks.clone(), rows.clone()).into());
     }
-    paste_item(ui, controller, cell, actions);
+    paste_item(ui, at, actions);
     // The copy replaces no clip and makes no line between others: the text tells
     // the line that it gets.
-    let to = controller.duplicate_row(&tracks, rows.clone());
-    let new = if to >= controller.project().scenes().len() {
+    let to = at.controller.duplicate_row(tracks, rows.clone());
+    let new = if to >= at.controller.project().scenes().len() {
         "new "
     } else {
         ""
     };
     if item(ui, format!("Duplicate to {new}line {}", to + 1), "Ctrl+D") {
-        duplicate(controller, state, &tracks, &rows, actions);
+        duplicate(at.controller, state, block, actions);
     }
     let text = if several { "Delete clips" } else { "Delete" };
     if item(ui, text, "Del") {
         actions.push(SlotAction::ClearBlock(tracks.clone(), rows.clone()).into());
     }
-    ui.separator();
-    let part = GridPart::Cells(block_cells(controller, &tracks, &rows));
-    to_arrangement_items(ui, true, &part, actions);
-    ui.separator();
-    ui.menu_button("More", |ui| {
-        ui.set_min_width(MENU_WIDTH);
-        ui.menu_button("Launch mode", |ui| {
-            for mode in LaunchMode::ALL {
-                if ui.radio(slot.mode == mode, mode.label()).clicked() {
-                    actions.push(SlotAction::Mode(track, scene, mode).into());
-                    ui.close();
-                }
+}
+
+/// Show the items for the launch of the clip. `window` gets the slot whose settings window opens.
+fn launch_items(
+    ui: &mut Ui,
+    at: Slot<'_>,
+    slot: &SlotModel,
+    window: &mut Option<Cell>,
+    actions: &mut Vec<Action>,
+) {
+    let (track, scene) = at.cell();
+    ui.menu_button("Launch mode", |ui| {
+        for mode in LaunchMode::ALL {
+            if ui.radio(slot.mode == mode, mode.label()).clicked() {
+                actions.push(SlotAction::Mode(track, scene, mode).into());
+                ui.close();
             }
-        });
-        if ui
-            .button("Launch settings…")
-            .hint("Launch grid, legato, velocity and follow action of the clip")
-            .clicked()
-        {
-            state.launch_window = Some(cell);
-            ui.close();
-        }
-        learn_items(
-            ui,
-            controller,
-            LearnTarget::LaunchSlot(track, scene),
-            "MIDI learn: launch this slot",
-            actions,
-        );
-        ui.separator();
-        if let Some(audio) = slot.clip.audio() {
-            let on = audio.warp.is_none();
-            if item(ui, if on { "Warp on" } else { "Warp off" }, "W") {
-                actions.push(audio_panel::warp_action(clip, on));
-            }
-            if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
-                actions.push(ShowAction::Editor(clip).into());
-            }
-        }
-        menus::open_tab_item(
-            ui,
-            "Open as a tab",
-            crate::settings::ViewTab::SlotClip(track, scene),
-            actions,
-        );
-        if midi {
-            menus::freeze_clip_item(ui, controller, track, actions);
-        }
-        ui.separator();
-        if midi
-            && ui
-                .button("Put on timeline (bar 1, 4 times)")
-                .hint("Copy the clip to the arrangement of the track")
-                .clicked()
-        {
-            actions.push(SlotAction::PutOnTimeline(track, scene).into());
-            ui.close();
-        }
-        from_arrangement_item(ui, controller, track_model, scene, actions);
-        if item(ui, "Load another file…", "") {
-            actions.push(DialogAction::Slot(track, scene).into());
-        }
-        if item(ui, "Cut", "Ctrl+X") {
-            actions.push(SlotAction::CutBlock(tracks, rows).into());
         }
     });
+    if ui
+        .button("Launch settings…")
+        .hint("Launch grid, legato, velocity and follow action of the clip")
+        .clicked()
+    {
+        *window = Some(at.cell());
+        ui.close();
+    }
+    learn_items(
+        ui,
+        at.controller,
+        LearnTarget::LaunchSlot(track, scene),
+        "MIDI learn: launch this slot",
+        actions,
+    );
+}
+
+/// Show the items for the warp, the tab and the freeze of the clip.
+fn open_items(ui: &mut Ui, at: Slot<'_>, slot: &SlotModel, actions: &mut Vec<Action>) {
+    let clip = at.clip_ref();
+    if let Some(audio) = slot.clip.audio() {
+        let on = audio.warp.is_none();
+        if item(ui, if on { "Warp on" } else { "Warp off" }, "W") {
+            actions.push(audio_panel::warp_action(clip, on));
+        }
+        if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
+            actions.push(ShowAction::Editor(clip).into());
+        }
+    }
+    let tab = ViewTab::SlotClip(at.track.id, at.scene);
+    menus::open_tab_item(ui, "Open as a tab", tab, actions);
+    if slot.clip.midi().is_some() {
+        menus::freeze_clip_item(ui, at.controller, at.track.id, actions);
+    }
+}
+
+/// Show the items that copy the clip to the timeline or put another clip into the slot.
+fn source_items(ui: &mut Ui, at: Slot<'_>, slot: &SlotModel, actions: &mut Vec<Action>) {
+    let (track, scene) = at.cell();
+    if slot.clip.midi().is_some()
+        && ui
+            .button("Put on timeline (bar 1, 4 times)")
+            .hint("Copy the clip to the arrangement of the track")
+            .clicked()
+    {
+        actions.push(SlotAction::PutOnTimeline(track, scene).into());
+        ui.close();
+    }
+    from_arrangement_item(ui, at, actions);
+    if item(ui, "Load another file…", "") {
+        actions.push(DialogAction::Slot(track, scene).into());
+    }
 }
 
 /// The menu of an empty slot that records or waits for it.
@@ -243,17 +284,10 @@ fn record_menu(
 }
 
 /// The menu of an empty slot.
-fn empty_menu(
-    ui: &mut Ui,
-    controller: &Controller,
-    track_model: &TrackModel,
-    cell: Cell,
-    state: &mut SessionUi,
-    actions: &mut Vec<Action>,
-) {
-    let (track, scene) = cell;
-    let midi = track_model.is_midi();
-    if track_model.routing.group {
+fn empty_menu(ui: &mut Ui, at: Slot<'_>, state: &mut SessionUi, actions: &mut Vec<Action>) {
+    let (track, scene) = at.cell();
+    let midi = at.track.is_midi();
+    if at.track.routing.group {
         ui.weak("A group has no clips.");
         if item(ui, "Stop the group", "") {
             actions.push(SlotAction::StopClips(Some(track)).into());
@@ -261,12 +295,12 @@ fn empty_menu(
         return;
     }
     if midi {
-        let length = bars_text(f64::from(controller.line_bars(scene)), 4);
+        let length = bars_text(f64::from(at.controller.line_bars(scene)), 4);
         if item(ui, format!("New clip, {length}"), "N") {
-            new_clip(cell, state, actions);
+            new_clip(at.cell(), &mut state.selection, actions);
         }
         if item(ui, format!("● Record {length}"), "R") {
-            state.select(cell);
+            state.selection.select(at.cell());
             actions.push(SlotAction::Record(track, scene).into());
         }
     }
@@ -274,73 +308,76 @@ fn empty_menu(
     if item(ui, "Load sample or MIDI file…", keys) {
         actions.push(DialogAction::Slot(track, scene).into());
     }
-    paste_item(ui, controller, cell, actions);
+    paste_item(ui, at, actions);
     ui.separator();
     ui.menu_button("More", |ui| {
         ui.set_min_width(MENU_WIDTH);
         if midi {
-            if ui
-                .button("Record without a length")
-                .hint("Record until you click the cell again. The other clips of the line do not start.")
-                .clicked()
-            {
-                state.select(cell);
-                actions.push(SlotAction::RecordOpen(track, scene).into());
-                ui.close();
-            }
-            if ui
-                .button("Capture MIDI here")
-                .hint("Make a clip of the notes that you played on this track while the transport ran")
-                .clicked()
-            {
-                actions.push(SlotAction::CaptureMidi(track, scene).into());
-                actions.push(ShowAction::Editor(ClipRef::Slot(track, scene)).into());
-                ui.close();
-            }
+            capture_items(ui, at, &mut state.selection, actions);
         }
-        from_arrangement_item(ui, controller, track_model, scene, actions);
+        from_arrangement_item(ui, at, actions);
     });
 }
 
-fn paste_item(
+/// Show the items that fill an empty slot of a MIDI track with played notes.
+fn capture_items(
     ui: &mut Ui,
-    controller: &Controller,
-    (track, scene): Cell,
+    at: Slot<'_>,
+    selection: &mut SlotSelection,
     actions: &mut Vec<Action>,
 ) {
+    let (track, scene) = at.cell();
+    if ui
+        .button("Record without a length")
+        .hint("Record until you click the cell again. The other clips of the line do not start.")
+        .clicked()
+    {
+        selection.select(at.cell());
+        actions.push(SlotAction::RecordOpen(track, scene).into());
+        ui.close();
+    }
+    if ui
+        .button("Capture MIDI here")
+        .hint("Make a clip of the notes that you played on this track while the transport ran")
+        .clicked()
+    {
+        actions.push(SlotAction::CaptureMidi(track, scene).into());
+        actions.push(ShowAction::Editor(at.clip_ref()).into());
+        ui.close();
+    }
+}
+
+/// Show the item that pastes the copied slots.
+fn paste_item(ui: &mut Ui, at: Slot<'_>, actions: &mut Vec<Action>) {
     if ui
         .add_enabled(
-            controller.has_slot_clipboard(),
+            at.controller.has_slot_clipboard(),
             Button::new("Paste").shortcut_text("Ctrl+V"),
         )
         .why("Paste: no clip is copied. Copy a clip first (Ctrl+C)")
         .clicked()
     {
-        actions.push(SlotAction::Paste(track, scene).into());
+        actions.push(SlotAction::Paste(at.track.id, at.scene).into());
         ui.close();
     }
 }
 
-fn from_arrangement_item(
-    ui: &mut Ui,
-    controller: &Controller,
-    track_model: &TrackModel,
-    scene: usize,
-    actions: &mut Vec<Action>,
-) {
-    let at = controller.settings().position;
-    let tempo = controller.settings().tempo;
-    let under_head = track_model
+/// Show the item that copies the timeline clip under the play head into the slot.
+fn from_arrangement_item(ui: &mut Ui, at: Slot<'_>, actions: &mut Vec<Action>) {
+    let position = at.controller.settings().position;
+    let tempo = at.controller.settings().tempo;
+    let under_head = at
+        .track
         .clips
         .iter()
-        .any(|c| c.start() <= at && at < c.end(tempo));
+        .any(|c| c.start() <= position && position < c.end(tempo));
     if ui
         .add_enabled(under_head, Button::new("Copy from the Arrangement"))
         .why("Copy from the Arrangement: the track has no clip at the play head. Move the play head onto a clip first")
         .hint("Put a copy of the timeline clip under the play head into this slot")
         .clicked()
     {
-        actions.push(SlotAction::FromArrangement(track_model.id, scene).into());
+        actions.push(SlotAction::FromArrangement(at.track.id, at.scene).into());
         ui.close();
     }
 }

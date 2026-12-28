@@ -4,7 +4,8 @@ use std::ops::Range;
 
 use sounder_engine::TrackId;
 
-use super::{Cell, SessionUi};
+use super::selection::SlotSelection;
+use super::{Block, Cell, SessionUi};
 use crate::controller::{ClipRef, Controller};
 use crate::gui::actions::{Action, SceneAction, SelectAction, ShowAction, SlotAction};
 
@@ -24,8 +25,8 @@ pub(super) fn block_cells(
 
 /// Make an empty MIDI clip with the length of its line and open it. Its track gets
 /// the keys, so that the person hears its sound at once.
-pub(super) fn new_clip(cell: Cell, state: &mut SessionUi, actions: &mut Vec<Action>) {
-    state.select(cell);
+pub(super) fn new_clip(cell: Cell, selection: &mut SlotSelection, actions: &mut Vec<Action>) {
+    selection.select(cell);
     actions.push(SelectAction::Track(cell.0).into());
     actions.push(SlotAction::InsertMidiClip(cell.0, cell.1).into());
     actions.push(SceneAction::Select(cell.1).into());
@@ -36,16 +37,15 @@ pub(super) fn new_clip(cell: Cell, state: &mut SessionUi, actions: &mut Vec<Acti
 pub(super) fn duplicate(
     controller: &Controller,
     state: &mut SessionUi,
-    tracks: &[TrackId],
-    rows: &Range<usize>,
+    (tracks, rows): &Block,
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
     let full = |row: usize| tracks.iter().any(|&t| project.slot(t, row).is_some());
-    actions.push(SlotAction::DuplicateBlock(tracks.to_vec(), rows.clone()).into());
+    actions.push(SlotAction::DuplicateBlock(tracks.clone(), rows.clone()).into());
     if rows.clone().any(full) {
         let to = controller.duplicate_row(tracks, rows.clone());
-        state.select_block(tracks, to..to + rows.len());
-        state.scroll_to_slot = tracks.first().map(|&track| (track, to));
+        state.selection.select_block(tracks, to..to + rows.len());
+        (state.reveal).show_slot(tracks.first().map(|&track| (track, to)));
     }
 }

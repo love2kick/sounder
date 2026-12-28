@@ -230,8 +230,10 @@ impl SounderApp {
         } = frame;
         match self.shown_view() {
             Some(View::Session) => {
-                self.session.keyboard_piano = self.keyboard.enabled;
-                self.session.r_plays = self.keyboard.plays(Key::R);
+                self.session.piano = session::PianoKeys {
+                    on: self.keyboard.enabled,
+                    plays_r: self.keyboard.plays(Key::R),
+                };
                 session::show(
                     ui,
                     controller,

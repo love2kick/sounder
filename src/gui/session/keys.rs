@@ -4,12 +4,22 @@ use eframe::egui::{Key, Ui};
 use sounder_engine::TrackId;
 use sounder_model::{SlotState, TrackModel};
 
-use super::SessionUi;
 use super::edits::{duplicate, new_clip};
 use super::grid::row_count;
+use super::selection::SlotSelection;
+use super::{Block, SessionUi};
 use crate::controller::{ClipRef, Controller};
 use crate::gui::actions::{Action, DialogAction, SceneAction, SlotAction};
 use crate::gui::audio_panel;
+
+/// The letter keys that the computer keyboard piano takes from the view.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PianoKeys {
+    /// Tells if the computer keyboard piano plays notes: W is then a note, not the warp key.
+    pub on: bool,
+    /// Tells if R is a note ("Keys in scale"), not the record key.
+    pub plays_r: bool,
+}
 
 /// The Session keys that a frame got.
 struct SlotKeys {
@@ -29,6 +39,35 @@ struct SlotKeys {
     record: bool,
 }
 
+impl SlotKeys {
+    /// Read the keys of this frame.
+    fn read(ui: &Ui, piano: PianoKeys) -> Self {
+        ui.input(|input| {
+            let modifiers = input.modifiers;
+            // Shift is allowed: Shift and an arrow make a rectangle.
+            let arrows = !modifiers.command && !modifiers.alt;
+            let step =
+                |key: Key, step: (isize, isize)| (arrows && input.key_pressed(key)).then_some(step);
+            let command = |key: Key| modifiers.command && input.key_pressed(key);
+            Self {
+                step: step(Key::ArrowUp, (0, -1))
+                    .or_else(|| step(Key::ArrowDown, (0, 1)))
+                    .or_else(|| step(Key::ArrowLeft, (-1, 0)))
+                    .or_else(|| step(Key::ArrowRight, (1, 0))),
+                extend: modifiers.shift,
+                enter: !modifiers.any() && input.key_pressed(Key::Enter),
+                copy: command(Key::C),
+                cut: command(Key::X),
+                paste: command(Key::V),
+                duplicate: command(Key::D),
+                delete: input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
+                new: !modifiers.any() && input.key_pressed(Key::N),
+                record: !modifiers.any() && !piano.plays_r && input.key_pressed(Key::R),
+            }
+        })
+    }
+}
+
 /// The keys of the Session view: the slot and scene selection, the launch,
 /// the edits of the selected block, W for warp. `shown` is the tracks of the
 /// grid in their order.
@@ -41,77 +80,81 @@ pub(super) fn keys(
 ) {
     // The release of Enter ends a gate or repeat launch, also after a focus change.
     if ui.input(|i| i.key_released(Key::Enter))
-        && let Some((track, scene)) = state.enter_held.take()
+        && let Some((track, scene)) = state.presses.release_enter()
     {
         actions.push(SlotAction::Release(track, scene).into());
     }
     if ui.ctx().egui_wants_keyboard_input() {
         return;
     }
-    // W turns warp of the audio clip of the selected slot on or off. The
-    // computer keyboard piano plays W as a note.
-    if !state.keyboard_piano
-        && ui.input(|i| !i.modifiers.any() && i.key_pressed(Key::W))
-        && let Some((track, scene)) = state.selected_slot
-        && let Some(audio) = controller
-            .project()
-            .slot(track, scene)
-            .and_then(|s| s.clip.audio())
-    {
-        let clip = ClipRef::Slot(track, scene);
-        actions.push(audio_panel::warp_action(clip, audio.warp.is_none()));
+    // The computer keyboard piano plays W as a note.
+    if !state.piano.on && ui.input(|i| !i.modifiers.any() && i.key_pressed(Key::W)) {
+        actions.extend(warp_key(controller, &state.selection));
     }
-    let keys = ui.input(|input| {
-        let modifiers = input.modifiers;
-        // Shift is allowed: Shift and an arrow make a rectangle.
-        let arrows = !modifiers.command && !modifiers.alt;
-        let step =
-            |key: Key, step: (isize, isize)| (arrows && input.key_pressed(key)).then_some(step);
-        let command = |key: Key| modifiers.command && input.key_pressed(key);
-        SlotKeys {
-            step: step(Key::ArrowUp, (0, -1))
-                .or_else(|| step(Key::ArrowDown, (0, 1)))
-                .or_else(|| step(Key::ArrowLeft, (-1, 0)))
-                .or_else(|| step(Key::ArrowRight, (1, 0))),
-            extend: modifiers.shift,
-            enter: !modifiers.any() && input.key_pressed(Key::Enter),
-            copy: command(Key::C),
-            cut: command(Key::X),
-            paste: command(Key::V),
-            duplicate: command(Key::D),
-            delete: input.key_pressed(Key::Delete) || input.key_pressed(Key::Backspace),
-            new: !modifiers.any() && input.key_pressed(Key::N),
-            record: !modifiers.any() && !state.r_plays && input.key_pressed(Key::R),
-        }
-    });
+    let keys = SlotKeys::read(ui, state.piano);
     if let Some(step) = keys.step {
-        move_selection(controller, state, shown, step, keys.extend, actions);
+        move_selection(controller, state, shown, (step, keys.extend), actions);
     }
     if keys.enter {
-        match state.selected_slot {
-            Some((track, scene)) if scene < controller.project().scenes().len() => {
-                if let Some(model) = controller.project().track(track) {
-                    actions.push(press_action(controller, model, scene));
-                    state.enter_held = Some((track, scene));
-                }
-            }
-            Some(_) => {}
-            None => actions.push(SceneAction::LaunchSelected.into()),
-        }
+        enter_key(controller, state, actions);
     }
-    if (keys.new || keys.record)
-        && let Some(cell) = state.selected_slot
-        && let Some(track) = controller.project().track(cell.0)
-    {
-        if keys.new {
-            new_key(controller, track, cell.1, state, actions);
-        } else {
-            actions.extend(record_key(controller, track, cell.1));
-        }
+    if keys.new || keys.record {
+        clip_key(controller, &mut state.selection, keys.new, actions);
     }
-    let Some((tracks, rows)) = state.block.clone() else {
+    if let Some(block) = state.selection.block().cloned() {
+        block_keys(controller, state, &keys, &block, actions);
+    }
+}
+
+/// W turns warp of the audio clip of the selected slot on or off.
+fn warp_key(controller: &Controller, selection: &SlotSelection) -> Option<Action> {
+    let (track, scene) = selection.slot()?;
+    let audio = controller.project().slot(track, scene)?.clip.audio()?;
+    let clip = ClipRef::Slot(track, scene);
+    Some(audio_panel::warp_action(clip, audio.warp.is_none()))
+}
+
+/// Enter launches the selected slot, or the selected scene in the scene column.
+fn enter_key(controller: &Controller, state: &mut SessionUi, actions: &mut Vec<Action>) {
+    let Some((track, scene)) = state.selection.slot() else {
+        actions.push(SceneAction::LaunchSelected.into());
         return;
     };
+    if scene < controller.project().scenes().len()
+        && let Some(model) = controller.project().track(track)
+    {
+        actions.push(press_action(controller, model, scene));
+        state.presses.press_enter((track, scene));
+    }
+}
+
+/// N (`new`) or R on the selected slot.
+fn clip_key(
+    controller: &Controller,
+    selection: &mut SlotSelection,
+    new: bool,
+    actions: &mut Vec<Action>,
+) {
+    if let Some((track, scene)) = selection.slot()
+        && let Some(track) = controller.project().track(track)
+    {
+        if new {
+            new_key(controller, track, scene, selection, actions);
+        } else {
+            actions.extend(record_key(controller, track, scene));
+        }
+    }
+}
+
+/// The keys that edit the selected `block`.
+fn block_keys(
+    controller: &Controller,
+    state: &mut SessionUi,
+    keys: &SlotKeys,
+    block: &Block,
+    actions: &mut Vec<Action>,
+) {
+    let (tracks, rows) = block;
     if keys.copy {
         actions.push(SlotAction::CopyBlock(tracks.clone(), rows.clone()).into());
     }
@@ -122,20 +165,24 @@ pub(super) fn keys(
         actions.push(SlotAction::Paste(tracks[0], rows.start).into());
     }
     if keys.duplicate {
-        duplicate(controller, state, &tracks, &rows, actions);
+        duplicate(controller, state, block, actions);
     }
     if keys.delete {
-        // Delete also cancels the recordings of the selected slots.
-        for &track in &tracks {
-            let records = |row: usize| {
-                let slot_state = controller.slot_state(track, row);
-                controller.project().slot(track, row).is_none() && slot_state != SlotState::Empty
-            };
-            if rows.clone().any(records) {
-                actions.push(SlotAction::CancelRecord(track).into());
-            }
+        cancel_recordings(controller, block, actions);
+        actions.push(SlotAction::ClearBlock(tracks.clone(), rows.clone()).into());
+    }
+}
+
+/// Delete also cancels the recordings of the selected slots.
+fn cancel_recordings(controller: &Controller, (tracks, rows): &Block, actions: &mut Vec<Action>) {
+    for &track in tracks {
+        let records = |row: usize| {
+            let slot_state = controller.slot_state(track, row);
+            controller.project().slot(track, row).is_none() && slot_state != SlotState::Empty
+        };
+        if rows.clone().any(records) {
+            actions.push(SlotAction::CancelRecord(track).into());
         }
-        actions.push(SlotAction::ClearBlock(tracks, rows).into());
     }
 }
 
@@ -144,14 +191,14 @@ fn new_key(
     controller: &Controller,
     track: &TrackModel,
     scene: usize,
-    state: &mut SessionUi,
+    selection: &mut SlotSelection,
     actions: &mut Vec<Action>,
 ) {
     if controller.slot_state(track.id, scene) != SlotState::Empty {
         return;
     }
     if track.is_midi() {
-        new_clip((track.id, scene), state, actions);
+        new_clip((track.id, scene), selection, actions);
     } else if !track.routing.group {
         actions.push(DialogAction::Slot(track.id, scene).into());
     }
@@ -193,8 +240,7 @@ fn move_selection(
     controller: &Controller,
     state: &mut SessionUi,
     shown: &[TrackId],
-    (columns, rows): (isize, isize),
-    extend: bool,
+    ((columns, rows), extend): ((isize, isize), bool),
     actions: &mut Vec<Action>,
 ) {
     let project = controller.project();
@@ -204,18 +250,16 @@ fn move_selection(
         return;
     }
     // The column -1 is the scene column.
-    let column = state
-        .selected_slot
+    let selected = state.selection.slot();
+    let column = selected
         .and_then(|(track, _)| shown.iter().position(|&t| t == track))
         .map_or(-1, |index| index as isize);
-    let row = state
-        .selected_slot
-        .map_or(controller.selected_scene(), |(_, row)| row);
+    let row = selected.map_or(controller.selected_scene(), |(_, row)| row);
     // A rectangle has no scene cells.
     let first = if extend && column >= 0 { 0 } else { -1 };
     let new_column = (column + columns).clamp(first, shown.len() as isize - 1);
     if new_column < 0 {
-        state.select_none();
+        state.selection.clear();
         if rows != 0 {
             actions.push(SceneAction::MoveSelection(rows).into());
         } else if row < scenes {
@@ -225,13 +269,12 @@ fn move_selection(
     }
     let new_row = row.saturating_add_signed(rows).min(row_total - 1);
     let cell = (shown[new_column as usize], new_row);
-    // The first Shift move keeps the slot before it as the other corner.
-    let corner = state.anchor.or(state.selected_slot);
-    state.select(cell);
     if extend {
-        state.anchor = corner.filter(|&c| c != cell);
+        state.selection.extend_to(cell);
+    } else {
+        state.selection.select(cell);
     }
-    state.scroll_to_slot = Some(cell);
+    state.reveal.show_slot(Some(cell));
     if new_row < scenes && new_row != controller.selected_scene() {
         actions.push(SceneAction::Select(new_row).into());
     }

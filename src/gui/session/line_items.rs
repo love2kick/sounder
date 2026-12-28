@@ -1,10 +1,10 @@
 //! Menu items for a line: its length, its repeats, its name and its copy in the arrangement.
 
 use eframe::egui::{Button, Ui};
-use sounder_model::SceneModel;
 
 use super::cell_text::bars_text;
-use crate::controller::{ArrangePlace, Controller, GridPart};
+use super::scene_cell::Line;
+use crate::controller::{ArrangePlace, GridPart};
 use crate::gui::actions::{Action, AskNameAction, SceneAction};
 use crate::gui::info::Hint;
 
@@ -15,13 +15,12 @@ pub(super) const LENGTHS: [u32; 6] = [1, 2, 4, 8, 16, 32];
 const REPEATS: [u32; 5] = [1, 2, 3, 4, 8];
 
 /// Show the lengths of a line: the longest clip, or a number of bars.
-pub(super) fn line_length_items(
-    ui: &mut Ui,
-    controller: &Controller,
-    scene: usize,
-    model: &SceneModel,
-    actions: &mut Vec<Action>,
-) {
+pub(super) fn line_length_items(ui: &mut Ui, line: Line<'_>, actions: &mut Vec<Action>) {
+    let Line {
+        controller,
+        scene,
+        model,
+    } = line;
     let fixed = model.fixed_bars();
     let auto = if fixed.is_none() {
         let now = f64::from(controller.line_bars(scene));
@@ -46,6 +45,12 @@ pub(super) fn line_length_items(
     ui.weak("It cuts no clip.");
     ui.separator();
     ui.label("Repeats in order and in the song");
+    line_repeat_items(ui, line, actions);
+}
+
+/// Show the numbers of repeats of a line in one row.
+fn line_repeat_items(ui: &mut Ui, line: Line<'_>, actions: &mut Vec<Action>) {
+    let Line { scene, model, .. } = line;
     let now = model.repeat_count();
     let other = Some(now).filter(|n| !REPEATS.contains(n));
     ui.horizontal(|ui| {

@@ -199,7 +199,7 @@ The text names the development phase that added or measured a function
   project opens, at "Save as" and at the end, and puts it back. It is not in the
   project file. A damaged file gives no views. Tests use `ProjectViews::at` or
   the test home.
-- A rectangle of slots (`SessionUi::band`) starts at a press on an empty slot or with
+- A rectangle of slots (`SlotSelection` in `src/gui/session/selection.rs`) starts at a press on an empty slot or with
   Shift on any slot. With Shift, the slot parts get a list of actions that the
   grid throws away. `Controller::move_slots` moves or copies the block.
 - `src/gui/session/record.rs` decides what "●" of the transport bar and Ctrl+R do
@@ -2488,7 +2488,18 @@ job `engine-release` runs the other engine tests in a release build
 | `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |
 | `src/controller/sections.rs` | Sections of the song: move, copy, delete |
 | `src/controller/shapes.rs` | Automation shapes, scale and stretch of automation points |
+| `src/gui/session.rs` | The Session view: its state in parts and the steps of a frame |
+| `src/gui/session/requests.rs` | What the window asks of the view: the selected slot, the slot under a drop, the slot to go to |
+| `src/gui/session/{selection,presses,places}.rs` | The parts of the state: the selected rectangle of slots, the slots that the user holds down and the double click, the places of the cells and the scroll target |
+| `src/gui/session/{grid,group_frames,track_header}.rs` | The rows of the grid, the frames of the groups, the header of a track |
+| `src/gui/session/{slot_cell,full_slot,empty_slot,record_slot,slot_drops}.rs` | A slot: its presses, with a clip, without a clip, while it records, the drops |
+| `src/gui/session/{scene_cell,line_length,scene_menu,line_items}.rs` | A line: its cell and the free row, its length, its menu, the shared menu items |
+| `src/gui/session/{cell_paint,cell_text,clip_info}.rs` | The look and the texts of the cells, the loop and the warp mark of a clip |
+| `src/gui/session/{slot_menu,edits,keys}.rs` | The menu of a slot, the edits that the menus and the keys share, the keys |
 | `src/gui/session/repeat.rs` | The repeat button of a slot and the choices of the menu "Loop" |
+| `src/gui/session/record.rs` | The target of the record button of the transport bar |
+| `src/gui/session/{scene_window,launch_window,follow_editor}.rs` | The settings windows of a scene and of a clip launch, the follow action |
+| `src/gui/session/{toolbar,hints}.rs` | The toolbar, the hints and the recent projects of an empty project |
 | `src/gui/time_axis.rs` | The arithmetic of a time axis: ticks, points, zoom and scroll |
 | `src/gui/arrangement.rs` | The Arrangement view: its state in parts and the steps of a frame |
 | `src/gui/arrangement/requests.rs` | What the window, the menus and the project file ask of the view |
@@ -2573,8 +2584,6 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/drums.rs`, `src/gui/drums/pad_editor.rs` | The pads and the step view, the editor of the selected pad |
 | `src/gui/drums/pad_handles.rs` | The handles on the pictures of the pad: sample part, envelope, cutoff |
 | `src/gui/racks.rs`    | Chain list, macro mappings and chain devices of a rack, pad chains |
-| `src/gui/session/cells.rs` | The texts and the menus of the cells of the Session grid |
-| `src/gui/session/record.rs` | The target of the record button of the transport bar |
 | `src/gui/actions.rs` | `Action`: what the views ask for, one variant for each subject, and `apply` |
 | `src/gui/actions/`   | One type of actions for each subject (`ClipAction`, `DeviceAction`, ...) with its `apply`, its "Undo" text and `adds_plugin`. `window.rs`: the actions that only the window runs. `history.rs`: undo and redo with their text. `slot_rows.rs`: the new scenes for a clip under the last one |
 | `src/gui/menus.rs`   | The shared items of the right-click menus and the track colors |

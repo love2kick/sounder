@@ -13,16 +13,16 @@ use crate::gui::{View, groups};
 /// The frames around the columns of the groups.
 pub(super) struct GroupFrames {
     /// The groups of the visible tracks.
-    pub(super) runs: Runs,
+    runs: Runs,
     /// The largest number of frames around a track, with the hidden tracks: the
     /// rows of the bands with the names.
-    pub(super) levels: usize,
+    levels: usize,
     /// The place of each frame in the paint list: under the cells.
     shapes: Vec<egui::layers::ShapeIdx>,
     /// The headers of the visible tracks.
-    pub(super) columns: Vec<Rect>,
+    columns: Vec<Rect>,
     /// The column under a dragged track and the place that takes it.
-    pub(super) target: Option<(usize, groups::Target)>,
+    target: Option<(usize, groups::Target)>,
 }
 
 impl GroupFrames {
@@ -39,6 +39,25 @@ impl GroupFrames {
         }
     }
 
+    /// Make the row over the headers for the bands with the names.
+    pub(super) fn band_row(&self, ui: &mut Ui) {
+        if self.levels > 0 {
+            let height = self.levels as f32 * groups::BAND - SPACING;
+            ui.allocate_exact_size(vec2(1.0, height), Sense::hover());
+            ui.end_row();
+        }
+    }
+
+    /// Keep the place of the next header.
+    pub(super) fn add_column(&mut self, header: Rect) {
+        self.columns.push(header);
+    }
+
+    /// Keep the place under a dragged track, if the header of `column` gave one.
+    pub(super) fn set_target(&mut self, column: usize, target: Option<groups::Target>) {
+        self.target = target.map(|target| (column, target)).or(self.target);
+    }
+
     /// Make the space for the frame lines before the column `column`.
     pub(super) fn space(&self, ui: &mut Ui, column: usize) {
         let lines = self.runs.lines_before(column);
@@ -51,7 +70,7 @@ impl GroupFrames {
     }
 
     /// Give the frame of `run` with its band around the grid cells in `area`.
-    pub(super) fn rect(&self, run: &Run, area: Rect) -> Rect {
+    fn rect(&self, run: &Run, area: Rect) -> Rect {
         let out = |lines: usize| groups::LINE_GAP + lines as f32 * groups::LINE_STEP;
         let (first, last) = (run.places.start, run.places.end - 1);
         let left = self.columns[first].left() - out(self.runs.start_line(run));
@@ -60,6 +79,13 @@ impl GroupFrames {
             Pos2::new(left, area.top() + run.depth as f32 * groups::BAND),
             Pos2::new(right, area.bottom() + out(self.levels - 1 - run.depth)),
         )
+    }
+
+    /// Give the frames of all groups with their group tracks, for the window tests.
+    #[cfg(test)]
+    pub(super) fn rects(&self, area: Rect) -> Vec<(sounder_engine::TrackId, Rect)> {
+        let runs = self.runs.all.iter();
+        runs.map(|r| (r.group, self.rect(r, area))).collect()
     }
 
     /// Show the frames and the bands around the grid cells in `area`.

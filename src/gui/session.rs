@@ -50,8 +50,8 @@
 //! (left of the first track: the scene column), Up and Down over the rows
 //! (the selected scene follows). Shift and an arrow key make a rectangle of
 //! slots. Enter launches the selected slot, or the selected scene in the scene
-//! column. N makes a clip in the selected slot, R records into it. Delete, Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D act on the rectangle as
-//! one undo step.
+//! column. N makes a clip in the selected slot, R records into it. Delete, Ctrl+C,
+//! Ctrl+X, Ctrl+V and Ctrl+D act on the rectangle as one undo step.
 //!
 //! A click on a track header selects the track. A right-click on it opens the
 //! track menu. A right-click on the empty area adds a track. The header has
@@ -71,8 +71,13 @@ mod hints;
 mod keys;
 mod launch_window;
 mod line_items;
+mod line_length;
+mod places;
+mod presses;
 mod record;
+mod record_slot;
 mod repeat;
+mod requests;
 mod scene_cell;
 mod scene_menu;
 mod scene_window;
@@ -91,21 +96,24 @@ use eframe::egui::{self, DragAndDrop, Id, Pos2, Rect, ScrollArea, Sense, Ui, Vec
 use sounder_engine::TrackId;
 
 use crate::controller::{Controller, Place};
-use crate::gui::actions::{Action, SlotAction};
+use crate::gui::actions::{Action, SceneAction, SlotAction};
 use crate::gui::mixer::TrackDrag;
 use crate::gui::{browser, edge_scroll, groups, line_light, menus};
 use grid::{SPACING, grid, row_count, shown_tracks};
 use hints::{centered_hint, empty_hint, no_scenes_hint, recent_buttons};
 use keys::keys;
 use launch_window::launch_window;
+use places::{Places, Reveal};
+use presses::Presses;
 use scene_window::scene_window;
-use selection::Band;
+use selection::SlotSelection;
 use toolbar::toolbar;
 
 pub(super) use clip_info::{STREAM_WARP_HINT, slot_loop, streams_with_warp, warp_mark};
 #[cfg(test)]
 pub(super) use grid::MIN_ROWS;
 pub use hints::RECENT_BUTTONS;
+pub use keys::PianoKeys;
 pub use record::{RecordPress, record_press};
 pub(super) use toolbar::learn_items;
 
@@ -121,62 +129,31 @@ pub(super) struct SceneDrag(pub(super) usize);
 /// The state of the Session view between frames.
 #[derive(Default)]
 pub struct SessionUi {
-    /// The slot that the user holds down with the primary mouse button.
-    held: Option<Cell>,
-    /// The slot cells of the last frame, for a file drop on a slot.
-    slot_rects: Vec<(Rect, TrackId, usize)>,
-    /// The frames of the groups in the last frame.
-    #[cfg(test)]
-    group_rects: Vec<(TrackId, Rect)>,
-    /// The selected slot: the target of the slot keys. It can be empty.
-    selected_slot: Option<Cell>,
-    /// The other corner of the rectangle selection, or `None` for one slot.
-    anchor: Option<Cell>,
-    /// The selected block of this frame: the rectangle of `selected_slot` and `anchor`.
-    block: Option<Block>,
-    /// The press that selects a rectangle with the mouse, or `None`.
-    band: Option<Band>,
-    /// The slot that the grid scrolls into view.
-    scroll_to_slot: Option<Cell>,
-    /// The slot that Enter pressed: the release of Enter releases it.
-    enter_held: Option<Cell>,
+    /// The selected slots: the target of the slot keys.
+    selection: SlotSelection,
+    /// The slots that the user holds down.
+    presses: Presses,
+    /// The places of the cells in the last frame.
+    places: Places,
+    /// The slot and the track that the grid scrolls into view.
+    reveal: Reveal,
+    /// The settings windows that are open.
+    windows: OpenWindows,
+    /// The keys that the computer keyboard piano takes.
+    pub piano: PianoKeys,
     /// Tells if the mixer row with a volume and a pan slider shows under the grid.
     pub mixer_row: bool,
-    /// The scene of the open scene settings window.
-    scene_window: Option<usize>,
-    /// The slot of the open clip launch window.
-    launch_window: Option<Cell>,
-    /// The track whose header the grid scrolls into view in the next frame.
-    scroll_to: Option<TrackId>,
-    /// The empty slot that the last press hit, for the double-click.
-    empty_press: Option<Cell>,
-    /// The empty slot and the time of the last release on it. A press on the
-    /// same slot soon after is the second click of a double-click.
-    empty_release: Option<(Cell, f64)>,
-    /// Tells if the computer keyboard piano plays notes: W is then a note, not the warp key.
-    pub keyboard_piano: bool,
-    /// Tells if R is a note ("Keys in scale"), not the record key.
-    pub r_plays: bool,
     /// The newest recent projects, for the buttons of an empty project (at most [`RECENT_BUTTONS`]).
     pub recent_projects: Vec<std::path::PathBuf>,
-    /// The height of a track header in the last frame: a header out of view
-    /// keeps this place.
-    header_height: f32,
 }
 
-impl SessionUi {
-    /// Give the slot (track, scene index) under a window position, or `None`.
-    pub fn slot_at(&self, position: egui::Pos2) -> Option<Cell> {
-        self.slot_rects
-            .iter()
-            .find(|(rect, ..)| rect.contains(position))
-            .map(|&(_, track, scene)| (track, scene))
-    }
-
-    /// Scroll the grid so that the header of `track` is visible in the next frame.
-    pub fn scroll_to(&mut self, track: TrackId) {
-        self.scroll_to = Some(track);
-    }
+/// The settings windows that are open.
+#[derive(Default)]
+struct OpenWindows {
+    /// The scene of the scene settings window.
+    scene: Option<usize>,
+    /// The slot of the clip launch window.
+    launch: Option<Cell>,
 }
 
 /// Show the toolbar, the grid and the settings windows. Add the actions of the user to `actions`.
@@ -190,19 +167,12 @@ pub fn show(
     // A slot of a track that is gone or hidden, or under the last row, is not selected.
     let shown = shown_tracks(controller.project());
     let rows = row_count(controller.project());
-    let valid = |cell: &Cell| shown.contains(&cell.0) && cell.1 < rows;
-    state.selected_slot = state.selected_slot.filter(valid);
-    state.anchor = state
-        .anchor
-        .filter(valid)
-        .filter(|_| state.selected_slot.is_some());
-    state.block = state.make_block(&shown);
-    toolbar(ui, controller, state, actions);
+    state.selection.start_frame(&shown, rows);
+    toolbar(ui, controller, &mut state.mixer_row, actions);
     line_light::separator(ui);
 
-    state.slot_rects.clear();
-    let mut down_now = None;
-
+    state.places.start_frame();
+    state.presses.start_frame();
     // A solid scroll bar: a person sees that more tracks are to the right.
     ui.spacing_mut().scroll = egui::style::ScrollStyle::solid();
     let area = ScrollArea::both().auto_shrink([false, false]);
@@ -212,66 +182,83 @@ pub fn show(
         !DragAndDrop::has_payload_of_type::<TrackDrag>(ui.ctx()),
     );
     edge_scroll::show_area(ui, Id::unique("session grid"), area, axes, |ui| {
-        // The background takes the right-clicks on the empty area. The
-        // grid cells are on top of it.
-        let view = ui.clip_rect();
-        let background = menus::clickable(ui, "session background", |ui| {
-            ui.set_min_size(ui.available_size());
-            grid(ui, controller, state, selected, &mut down_now, actions);
-            if let Some(hint) = no_scenes_hint(controller.project()) {
-                ui.add_space(4.0);
-                ui.weak(hint);
-            }
-        });
-        if let Some(hint) = empty_hint(controller.project()) {
-            let bottom = centered_hint(ui, view, hint);
-            recent_buttons(ui, view, bottom, &state.recent_projects, actions);
-        }
-        browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
-        // A dragged track goes to the end on the area right of the last track.
-        let slots = state.slot_rects.iter().map(|(rect, ..)| rect.right());
-        let after = view.with_min_x(slots.fold(view.left(), f32::max) + SPACING);
-        groups::accept_drop_at_end(ui, &background, controller, after, actions);
-        background.context_menu(|ui| menus::add_menu(ui, actions));
-        // The free area under the grid and right of it: the scope above
-        // covers the grid only (D57).
-        let grid_rect = background.rect;
-        let free = [
-            Rect::from_min_max(Pos2::new(view.left(), grid_rect.bottom()), view.max),
-            Rect::from_min_max(
-                Pos2::new(grid_rect.right(), view.top()),
-                Pos2::new(view.right(), grid_rect.bottom()),
-            ),
-        ];
-        for (index, rect) in free.into_iter().enumerate() {
-            if rect.width() < 1.0 || rect.height() < 1.0 {
-                continue;
-            }
-            let area = ui.interact(
-                rect,
-                egui::Id::unique(("session free area", index)),
-                Sense::click(),
-            );
-            browser::accept_drop(ui, &area, controller, Place::NewTrack, actions);
-            area.context_menu(|ui| menus::add_menu(ui, actions));
-        }
+        grid_area(ui, controller, state, selected, actions);
     });
 
     // The release of the slot that the user held: the gate and repeat modes need it.
-    if state.held != down_now
-        && let Some((track, scene)) = state.held
-    {
+    let time = ui.input(|input| input.time);
+    if let Some((track, scene)) = state.presses.end_frame(time) {
         actions.push(SlotAction::Release(track, scene).into());
-        if state.empty_press == Some((track, scene)) {
-            state.empty_release = Some(((track, scene), ui.input(|input| input.time)));
-        }
     }
-    state.held = down_now;
-
-    state.follow_band(ui, controller, actions);
+    if state.selection.follow_band(ui, &state.places) {
+        select_line(controller, state.selection.slot(), actions);
+    }
     keys(ui, controller, state, &shown, actions);
-    scene_window(ui.ctx(), controller, state, actions);
-    launch_window(ui.ctx(), controller, state, actions);
+    scene_window(ui.ctx(), controller, &mut state.windows.scene, actions);
+    launch_window(ui.ctx(), controller, &mut state.windows.launch, actions);
+}
+
+/// Show the grid and what is around it: the hints, the drops and the menu of the empty area.
+fn grid_area(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut SessionUi,
+    selected: Option<TrackId>,
+    actions: &mut Vec<Action>,
+) {
+    // The background takes the right-clicks on the empty area. The
+    // grid cells are on top of it.
+    let view = ui.clip_rect();
+    let background = menus::clickable(ui, "session background", |ui| {
+        ui.set_min_size(ui.available_size());
+        grid(ui, controller, state, selected, actions);
+        if let Some(hint) = no_scenes_hint(controller.project()) {
+            ui.add_space(4.0);
+            ui.weak(hint);
+        }
+    });
+    if let Some(hint) = empty_hint(controller.project()) {
+        let bottom = centered_hint(ui, view, hint);
+        recent_buttons(ui, view, bottom, &state.recent_projects, actions);
+    }
+    browser::accept_drop(ui, &background, controller, Place::NewTrack, actions);
+    // A dragged track goes to the end on the area right of the last track.
+    let slots = state.places.slots().iter().map(|(rect, _)| rect.right());
+    let after = view.with_min_x(slots.fold(view.left(), f32::max) + SPACING);
+    groups::accept_drop_at_end(ui, &background, controller, after, actions);
+    background.context_menu(|ui| menus::add_menu(ui, actions));
+    free_areas(ui, controller, view, background.rect, actions);
+}
+
+/// Take the drops and the right-clicks on the free area of `view` under the grid and right of it:
+/// the background covers the grid `grid` only (D57).
+fn free_areas(ui: &Ui, controller: &Controller, view: Rect, grid: Rect, actions: &mut Vec<Action>) {
+    let free = [
+        Rect::from_min_max(Pos2::new(view.left(), grid.bottom()), view.max),
+        Rect::from_min_max(
+            Pos2::new(grid.right(), view.top()),
+            Pos2::new(view.right(), grid.bottom()),
+        ),
+    ];
+    for (index, rect) in free.into_iter().enumerate() {
+        if rect.width() < 1.0 || rect.height() < 1.0 {
+            continue;
+        }
+        let id = Id::unique(("session free area", index));
+        let area = ui.interact(rect, id, Sense::click());
+        browser::accept_drop(ui, &area, controller, Place::NewTrack, actions);
+        area.context_menu(|ui| menus::add_menu(ui, actions));
+    }
+}
+
+/// Select the scene of the slot `cell`, as the arrow keys do. A free row has no scene.
+fn select_line(controller: &Controller, cell: Option<Cell>, actions: &mut Vec<Action>) {
+    if let Some((_, row)) = cell
+        && row < controller.project().scenes().len()
+        && row != controller.selected_scene()
+    {
+        actions.push(SceneAction::Select(row).into());
+    }
 }
 
 #[cfg(test)]

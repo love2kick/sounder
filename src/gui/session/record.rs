@@ -70,9 +70,11 @@ pub fn record_press(controller: &Controller, state: &SessionUi, session: bool) -
         );
     }
     let selected = state.selected_slot();
-    if let Some(press) = running(controller, selected) {
-        return press;
-    }
+    running(controller, selected).unwrap_or_else(|| record_into(controller, selected))
+}
+
+/// Give the click that records into the selected cell, or tells why it does not.
+fn record_into(controller: &Controller, selected: Option<Cell>) -> RecordPress {
     let target = selected.and_then(|(id, row)| Some((controller.project().track(id)?, row)));
     let Some((track, row)) = target else {
         return RecordPress::nothing(format!(

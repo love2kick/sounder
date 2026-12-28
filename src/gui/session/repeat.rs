@@ -3,12 +3,14 @@
 use std::f32::consts::TAU;
 
 use eframe::egui::{self, Color32, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
-use sounder_model::ClipRepeat;
+use sounder_model::{ClipRepeat, SlotModel};
 
+use super::Cell;
 use super::cell_paint::{CORNER, info_area};
 use super::edits::block_cells;
-use super::{Cell, SessionUi};
-use crate::controller::Controller;
+use super::full_slot::FullSlot;
+use super::selection::SlotSelection;
+use super::slot_cell::Slot;
 use crate::gui::actions::{Action, SlotAction};
 use crate::gui::info::Hint;
 use crate::gui::small_font;
@@ -52,10 +54,10 @@ pub(super) fn repeat_text(repeat: ClipRepeat) -> String {
 }
 
 /// Give the slots that a change of `cell` changes: the selected block with it, or only it.
-fn changed_cells(controller: &Controller, state: &SessionUi, cell: Cell) -> Vec<Cell> {
-    match state.block_with(cell) {
-        Some((tracks, rows)) => block_cells(controller, &tracks, &rows),
-        None => vec![cell],
+fn changed_cells(at: Slot<'_>, selection: &SlotSelection) -> Vec<Cell> {
+    match selection.block_with(at.cell()) {
+        Some((tracks, rows)) => block_cells(at.controller, &tracks, &rows),
+        None => vec![at.cell()],
     }
 }
 
@@ -63,13 +65,13 @@ fn changed_cells(controller: &Controller, state: &SessionUi, cell: Cell) -> Vec<
 /// one time", for all selected slots when this slot is one of them. Give its response.
 pub(super) fn repeat_button(
     ui: &Ui,
-    controller: &Controller,
-    (body, cell): (Rect, Cell),
-    slot: &sounder_model::SlotModel,
-    state: &SessionUi,
+    full: &FullSlot<'_>,
+    selection: &SlotSelection,
     actions: &mut Vec<Action>,
 ) -> Response {
-    let area = button_area(body);
+    let slot = full.model;
+    let cell = full.at.cell();
+    let area = button_area(full.body);
     let repeat = slot.repeat();
     let id = Id::unique(("session slot repeat", cell.0.0, cell.1));
     let button = ui.interact(area, id, Sense::click()).hint_with(|| {
@@ -99,7 +101,7 @@ pub(super) fn repeat_button(
     }
     paint_sign(ui, area.center(), repeat, ink);
     if button.clicked() {
-        let cells = changed_cells(controller, state, cell);
+        let cells = changed_cells(full.at, selection);
         actions.push(SlotAction::LoopAll(cells, !slot.plays_on()).into());
     }
     button
@@ -144,15 +146,14 @@ fn paint_sign(ui: &Ui, at: Pos2, repeat: ClipRepeat, ink: Color32) {
 /// is one of them.
 pub(super) fn repeat_items(
     ui: &mut Ui,
-    controller: &Controller,
-    cell: Cell,
-    slot: &sounder_model::SlotModel,
-    state: &SessionUi,
+    at: Slot<'_>,
+    slot: &SlotModel,
+    selection: &SlotSelection,
     actions: &mut Vec<Action>,
 ) {
     let now = slot.repeat();
     let mut set = |ui: &mut Ui, repeat: ClipRepeat| {
-        let cells = changed_cells(controller, state, cell);
+        let cells = changed_cells(at, selection);
         actions.push(SlotAction::RepeatAll(cells, repeat).into());
         ui.close();
     };
