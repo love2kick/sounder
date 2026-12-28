@@ -35,7 +35,7 @@ fn automation_lanes_show_the_target_and_the_values() {
         .and_then(|l| l.envelope.value_at(0.0, info.scale.holds()))
         .expect("the lane has a value");
     assert!(shows_text(&harness, &info.scale.format(start_value)));
-    let [top, _, bottom] = envelope::scale_texts(info.scale);
+    let [top, _, bottom] = envelope::paint::scale_texts(info.scale);
     assert!(shows_text(&harness, &top) && shows_text(&harness, &bottom));
 
     // The pointer on a point shows its time and value.

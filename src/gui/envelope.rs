@@ -16,19 +16,22 @@
 //! - An empty lane shows the value without automation as a dashed line.
 //! - A lane with fewer than two points tells how to add one.
 
-use eframe::egui::containers::menu::{MenuConfig, SubMenuButton};
-use eframe::egui::{
-    self, Align2, Color32, CursorIcon, FontId, Id, Modifiers, PopupCloseBehavior, Pos2, Rect,
-    Sense, Stroke, StrokeKind, Ui, Vec2,
-};
+use eframe::egui::{self, Color32, Id, Pos2, Rect, Sense, Stroke, StrokeKind, Ui};
 use sounder_core::time::{MusicalPosition, TimeSignature};
 use sounder_model::automation::shape;
 use sounder_model::{AutomationOwner, AutomationPoint, AutomationTarget, Envelope, MAX_CURVE};
 
+use self::menu::lane_menu;
+use self::paint::{draw_scale, start_help, value_label};
+use self::points::lane_point;
 use super::actions::{Action, AutomationAction};
-use crate::controller::{AutomationShape, ScaleFrom, ShapeEdit, ValueScale};
+use crate::controller::{ScaleFrom, ValueScale};
 use crate::gui::info::Hint;
 pub use crate::gui::time_axis::TimeAxis;
+
+mod menu;
+pub mod paint;
+mod points;
 
 /// The radius of a point in points.
 const POINT_RADIUS: f32 = 4.0;
@@ -44,9 +47,6 @@ const CURVE_PER_POINT: f32 = 0.02;
 
 /// The distance in points from the line that shows the value under the pointer.
 const LINE_HIT: f32 = 6.0;
-
-/// The size of the texts of the value scale and the value labels.
-const LABEL_SIZE: f32 = 9.5;
 
 /// A drag on a lane that is in progress.
 #[derive(Debug, Clone, PartialEq)]
@@ -171,11 +171,6 @@ impl LaneEdit<'_> {
         let time = MusicalPosition::from_ticks(tick.max(0.0), self.signature);
         format!("{time} · {}", self.scale.format(value))
     }
-}
-
-/// Give the value texts of the scale: top, middle and bottom.
-pub fn scale_texts(scale: ValueScale) -> [String; 3] {
-    [1.0, 0.5, 0.0].map(|position| scale.format(scale.value_at(position)))
 }
 
 /// Give the y position of a value in `rect`.
@@ -376,92 +371,6 @@ fn shown_value(points: &[(f64, f32, f32)], tick: f64, hold: bool) -> Option<f32>
     envelope.value_at(tick, hold)
 }
 
-/// Tell in the middle of a lane without a curve how to add points. The text
-/// stands on the free side of the line at the height `line`.
-fn start_help(ui: &Ui, painter: &egui::Painter, area: Rect, line: f32, draw: bool) {
-    let text = if draw {
-        "Drag to draw points."
-    } else {
-        "Double-click to add a point. Drag a point to move it."
-    };
-    let font = super::label_font(ui.style());
-    let galley = painter.layout_no_wrap(
-        text.to_owned(),
-        font,
-        ui.visuals().widgets.inactive.text_color(),
-    );
-    // Both ends of the lane keep room for the value scale.
-    if galley.size().x + 100.0 > area.width() {
-        return;
-    }
-    let half = galley.size().y / 2.0 + 1.0;
-    let center = area.center().y;
-    let y = if (line - center).abs() > half {
-        center
-    } else if line > center {
-        line - half - 1.0
-    } else {
-        line + half + 1.0
-    };
-    let place = Rect::from_center_size(Pos2::new(area.center().x, y), galley.size());
-    if area.contains_rect(place) {
-        painter.galley(place.min, galley, Color32::PLACEHOLDER);
-    }
-}
-
-/// Draw the values of the top, the middle and the bottom of the lane at its left edge.
-fn draw_scale(painter: &egui::Painter, area: Rect, rect: Rect, scale: ValueScale, color: Color32) {
-    if rect.height() < 3.0 * (LABEL_SIZE + 2.0) {
-        return;
-    }
-    let font = FontId::proportional(LABEL_SIZE);
-    let [top, middle, bottom] = scale_texts(scale);
-    let x = area.left() + 3.0;
-    painter.text(
-        Pos2::new(x, rect.top() + 1.0),
-        Align2::LEFT_TOP,
-        top,
-        font.clone(),
-        color,
-    );
-    painter.text(
-        Pos2::new(x, rect.center().y),
-        Align2::LEFT_CENTER,
-        middle,
-        font.clone(),
-        color,
-    );
-    painter.text(
-        Pos2::new(x, rect.bottom() - 1.0),
-        Align2::LEFT_BOTTOM,
-        bottom,
-        font,
-        color,
-    );
-}
-
-/// Draw a value label with a background next to `at`, inside `area`.
-fn value_label(painter: &egui::Painter, area: Rect, at: Pos2, text: &str) {
-    let font = FontId::proportional(LABEL_SIZE + 1.0);
-    let galley = painter.layout_no_wrap(text.to_owned(), font, Color32::WHITE);
-    let size = galley.size() + Vec2::new(8.0, 4.0);
-    // Right of the place and above it. Near the right or the top edge, on the other side.
-    let mut min = at + Vec2::new(8.0, -size.y - 4.0);
-    if min.x + size.x > area.right() {
-        min.x = at.x - 8.0 - size.x;
-    }
-    if min.y < area.top() {
-        min.y = at.y + 4.0;
-    }
-    let mut frame = Rect::from_min_size(min, size);
-    frame = frame.translate(Vec2::new(
-        (area.left() - frame.left()).max(0.0),
-        (area.bottom() - frame.bottom()).min(0.0),
-    ));
-    painter.rect_filled(frame, 3.0, Color32::from_black_alpha(200));
-    painter.galley(frame.min + Vec2::new(4.0, 2.0), galley, Color32::WHITE);
-}
-
 /// Add `to` to a drawn stroke. The points of an older way between the last point and `to`
 /// go away: a stroke back over the same place replaces them.
 fn draw_to(points: &mut Vec<(f64, f32)>, to: (f64, f32)) {
@@ -610,319 +519,10 @@ fn lane_background(
     });
 }
 
-/// The factors of the menu for the values of the selected points.
-const SCALE_FACTORS: [(&str, f32); 6] = [
-    ("25 %", 0.25),
-    ("50 %", 0.5),
-    ("75 %", 0.75),
-    ("125 %", 1.25),
-    ("150 %", 1.5),
-    ("200 %", 2.0),
-];
-
-/// The factors of the menu for the time of the selected points.
-const TIME_FACTORS: [(&str, f64); 5] = [
-    ("× 0.5", 0.5),
-    ("× 0.667", 2.0 / 3.0),
-    ("× 0.75", 0.75),
-    ("× 1.5", 1.5),
-    ("× 2", 2.0),
-];
-
-/// The context menu of a lane: the ramps, the shapes, the scale and the stretch.
-fn lane_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &mut Vec<Action>) {
-    let (owner, target) = (lane.owner, lane.target);
-    let range = state.range_of(owner, target);
-    let quarter = f64::from(sounder_core::time::TICKS_PER_QUARTER);
-    for (shape, hint) in [
-        (
-            AutomationShape::RampUp,
-            "Fade in: one line from the low to the high value over the selected range",
-        ),
-        (
-            AutomationShape::RampDown,
-            "Fade out: one line from the high to the low value over the selected range",
-        ),
-    ] {
-        let item = ui.add_enabled(range.is_some(), egui::Button::new(shape.name()));
-        if item.clicked()
-            && let Some(range) = range
-        {
-            // The indexes of the points change. The range stays for the next shape.
-            state.selection = None;
-            let edit = ShapeEdit {
-                shape,
-                range,
-                cycle: quarter,
-                values: None,
-            };
-            actions.push(AutomationAction::WriteShape(owner, target, edit).into());
-            ui.close();
-        }
-        item.hint(hint).why(format!(
-            "{}: select a range first (Shift+drag on the lane)",
-            shape.name()
-        ));
-    }
-    ui.add_enabled_ui(range.is_some(), |ui| {
-        ui.menu_button("Shape", |ui| {
-            let Some(range) = range else {
-                return;
-            };
-            if let Some((low, high)) = (lane.shape_values)(range) {
-                let (low, high) = (lane.scale.format(low), lane.scale.format(high));
-                ui.label(format!("{low} to {high}"))
-                    .hint("The values of the shape: the lowest and the highest value of the range");
-            }
-            for shape in AutomationShape::ALL.into_iter().filter(|s| s.repeats()) {
-                let cycle = lane.cycle.unwrap_or(quarter);
-                let hint = format!(
-                    "One cycle is one step of the Snap: {} beats",
-                    ((cycle / quarter) * 1_000.0).round() / 1_000.0
-                );
-                if ui.button(shape.name()).hint(hint).clicked() {
-                    // The indexes of the points change. The range stays for the next shape.
-                    state.selection = None;
-                    let edit = ShapeEdit {
-                        shape,
-                        range,
-                        cycle,
-                        values: None,
-                    };
-                    actions.push(AutomationAction::WriteShape(owner, target, edit).into());
-                    ui.close();
-                }
-            }
-        });
-    })
-    .response
-    .why("Shape: select a range first (Shift+drag on the lane)");
-    points_menu(ui, lane, state, actions);
-}
-
-/// The menu parts that change the selected points, or the points inside the
-/// range if no point is selected.
-fn points_menu(ui: &mut Ui, lane: &LaneEdit<'_>, state: &mut LaneState, actions: &mut Vec<Action>) {
-    let (owner, target) = (lane.owner, lane.target);
-    let mut indexes = state.selected(owner, target).to_vec();
-    if indexes.is_empty()
-        && let Some((start, end)) = state.range_of(owner, target)
-    {
-        // The points on the edges keep the values outside the range.
-        indexes = (0..lane.points.len())
-            .filter(|&i| lane.points[i].tick > start && lane.points[i].tick < end)
-            .collect();
-    }
-    let why = "Select two or more points first (Shift+drag on the lane, or Ctrl+click)";
-    let enabled = indexes.len() > 1;
-    ui.add_enabled_ui(enabled, |ui| {
-        // A click on "From" keeps the menu open.
-        let stays = MenuConfig::new().close_behavior(PopupCloseBehavior::CloseOnClickOutside);
-        let menu = SubMenuButton::new("Scale the values").config(stays);
-        menu.ui(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label("From");
-                for (from, name) in [
-                    (ScaleFrom::Top, "Top"),
-                    (ScaleFrom::Middle, "Middle"),
-                    (ScaleFrom::Bottom, "Bottom"),
-                ] {
-                    ui.selectable_value(&mut state.scale_from, from, name)
-                        .hint("The value that stays the same");
-                }
-            });
-            for (text, factor) in SCALE_FACTORS {
-                if ui.button(text).clicked() {
-                    let from = state.scale_from;
-                    let indexes = indexes.clone();
-                    actions.push(Action::Automation(AutomationAction::ScalePoints(
-                        owner, target, indexes, factor, from,
-                    )));
-                    ui.close();
-                }
-            }
-        });
-    })
-    .response
-    .why(why);
-    ui.add_enabled_ui(enabled, |ui| {
-        ui.menu_button("Stretch the points", |ui| {
-            for (text, factor) in TIME_FACTORS {
-                if ui
-                    .button(text)
-                    .hint("The first point stays. The points replace the points that they cover.")
-                    .clicked()
-                {
-                    // The indexes and the range do not fit the new points.
-                    state.clear();
-                    let indexes = indexes.clone();
-                    actions.push(Action::Automation(AutomationAction::StretchPoints(
-                        owner, target, indexes, factor,
-                    )));
-                    ui.close();
-                }
-            }
-        });
-    })
-    .response
-    .why(why);
-}
-
-/// Show one point and handle its input: move, select, remove and curve menu.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the lane, its place on the screen and the view state"
-)]
-fn lane_point(
-    ui: &mut Ui,
-    area: Rect,
-    rect: Rect,
-    axis: &TimeAxis,
-    lane: &LaneEdit<'_>,
-    snap: &dyn Fn(f64) -> f64,
-    state: &mut LaneState,
-    (index, point): (usize, &AutomationPoint),
-    selected: &[usize],
-    actions: &mut Vec<Action>,
-    painter: &egui::Painter,
-    color: Color32,
-) {
-    let (owner, target, scale) = (lane.owner, lane.target, lane.scale);
-    let mut shown = (point.tick, point.value);
-    let mut dragged = false;
-    if let Some((o, t, LaneDrag::Points { indexes, from, to })) = &state.drag
-        && *o == owner
-        && *t == target
-        && indexes.contains(&index)
-    {
-        shown = (
-            (shown.0 + to.0 - from.0).max(0.0),
-            scale.clamp(shown.1 + to.1 - from.1),
-        );
-        dragged = true;
-    }
-    let center = Pos2::new(axis.x_of(shown.0), y_of(rect, scale, shown.1));
-    // A dragged point keeps its widget: the widget tells the release.
-    if !dragged && !area.contains(center) {
-        return;
-    }
-    let is_selected = selected.contains(&index);
-    painter.circle_filled(center, POINT_RADIUS, color);
-    if is_selected {
-        painter.circle_stroke(center, POINT_RADIUS + 2.0, Stroke::new(1.5, Color32::WHITE));
-    }
-    let hit = Rect::from_center_size(center, Vec2::splat(POINT_RADIUS * 3.0));
-    let response = ui
-        .interact(
-            hit,
-            Id::unique(("lane point", owner, target, index)),
-            Sense::click_and_drag(),
-        )
-        .hint(scale.format(shown.1));
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::Grab);
-    }
-    if response.hovered() || response.dragged() {
-        value_label(painter, area, center, &lane.label(shown.0, shown.1));
-    }
-    let modifiers: Modifiers = ui.input(|i| i.modifiers);
-    if response.clicked() && modifiers.ctrl {
-        let mut indexes = selected.to_vec();
-        match indexes.iter().position(|i| *i == index) {
-            Some(at) => {
-                indexes.remove(at);
-            }
-            None => indexes.push(index),
-        }
-        state.selection = Some((owner, target, indexes));
-    }
-    if response.drag_started() {
-        let indexes = if is_selected {
-            selected.to_vec()
-        } else {
-            vec![index]
-        };
-        let at = (point.tick, point.value);
-        state.drag = Some((
-            owner,
-            target,
-            LaneDrag::Points {
-                indexes,
-                from: at,
-                to: at,
-            },
-        ));
-    }
-    if response.dragged()
-        && let Some(pointer) = response.interact_pointer_pos()
-        && let Some((_, _, LaneDrag::Points { to, .. })) = state
-            .drag
-            .as_mut()
-            .filter(|(o, t, _)| *o == owner && *t == target)
-    {
-        *to = (
-            snap(axis.tick_of(area.x_range().clamp(pointer.x))).max(0.0),
-            value_at_y(rect, scale, pointer.y),
-        );
-    }
-    if response.drag_stopped()
-        && let Some((_, _, LaneDrag::Points { indexes, from, to })) =
-            state.drag.take_if(|(o, t, d)| {
-                *o == owner && *t == target && matches!(d, LaneDrag::Points { .. })
-            })
-    {
-        if indexes.len() == 1 {
-            actions.push(Action::Automation(AutomationAction::MovePoint(
-                owner,
-                target,
-                index,
-                (point.tick + to.0 - from.0).max(0.0),
-                point.value + to.1 - from.1,
-            )));
-        } else {
-            actions.push(Action::Automation(AutomationAction::MovePoints(
-                owner,
-                target,
-                indexes,
-                to.0 - from.0,
-                to.1 - from.1,
-            )));
-        }
-        state.selection = None;
-    }
-    if response.double_clicked() {
-        actions.push(AutomationAction::RemovePoint(owner, target, index).into());
-    }
-    let has_next = index + 1 < lane.points.len() && !scale.holds();
-    response.context_menu(|ui| {
-        ui.label(scale.format(point.value));
-        if has_next {
-            let mut curve = point.curve;
-            let slider = egui::Slider::new(&mut curve, -MAX_CURVE..=MAX_CURVE)
-                .text("Curve")
-                .fixed_decimals(2);
-            // `-0.95`.
-            let slider = sounder_ui::cell::slider_box(ui, slider, 5);
-            if slider.drag_stopped() || (slider.changed() && !slider.dragged()) {
-                actions.push(AutomationAction::SetCurve(owner, target, index, curve).into());
-            }
-            if ui.button("Straight line").clicked() {
-                actions.push(AutomationAction::SetCurve(owner, target, index, 0.0).into());
-                ui.close();
-            }
-        }
-        // A shape has many points: a right-click often finds one of them.
-        lane_menu(ui, lane, state, actions);
-        ui.separator();
-        if ui.button("Delete point").clicked() {
-            actions.push(AutomationAction::RemovePoint(owner, target, index).into());
-            ui.close();
-        }
-    });
-}
-
 #[cfg(test)]
 mod tests {
+    use eframe::egui::Vec2;
+
     use super::*;
 
     #[test]

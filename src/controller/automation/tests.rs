@@ -90,8 +90,10 @@ fn new_lane_starts_at_the_value_of_the_target() {
 }
 
 mod defects {
-    use sounder_engine::{ChannelParam, DeviceKind, LaneStatus};
-    use sounder_model::{SlotModel, automation::lane};
+    use std::sync::Arc;
+
+    use sounder_engine::{ChannelParam, DeviceKind, LaneStatus, TrackId};
+    use sounder_model::{MidiClip, SlotModel, automation::lane};
 
     use super::*;
     use crate::controller::{DeviceChoice, NewTrack, offline_controller};

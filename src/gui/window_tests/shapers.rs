@@ -16,7 +16,7 @@ fn the_export_window_has_a_loudness_target() {
     {
         let form = &mut harness.state_mut().file.export;
         form.open = true;
-        form.range = file::RangeChoice::Bars;
+        form.range = file::export_window::RangeChoice::Bars;
         form.bars = (1, 2);
         form.tail_seconds = 0.0;
     }

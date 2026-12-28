@@ -6,14 +6,18 @@
 //! built-in synths have a preset header below it, and the synth version 2
 //! has its own panel (see [`super::synth_panel`]).
 
-use eframe::egui::{self, Pos2, Rect, RichText, Sense, Ui, vec2};
-use sounder_engine::{InstrumentKind, TrackId, instrument_model_params};
-use sounder_model::{SampleWarp, TrackModel};
+use eframe::egui::{self, RichText, Ui};
+use sounder_engine::{InstrumentKind, instrument_model_params};
+use sounder_model::TrackModel;
 use sounder_plugin::Owner;
 
-use super::actions::{
-    Action, DialogAction, InstrumentAction, MidiAction, SampleAction, ShowAction,
-};
+use self::piano::piano;
+pub use self::piano::{KeysState, keys_state_id};
+#[cfg(test)]
+pub use self::sample::put_sampler_zone;
+pub use self::sample::sampler_at;
+use self::sample::{sample_warp, sample_zone};
+use super::actions::{Action, InstrumentAction, ShowAction};
 use super::devices::{plugin_status, preset_bar};
 use super::mod_kit::KitView;
 use super::params::{self, DevicePage, ParamTarget, ParamView};
@@ -23,8 +27,8 @@ use crate::controller::mods::ModOwner;
 use crate::controller::{Controller, LearnTarget, Place};
 use crate::gui::info::Hint;
 
-/// The size of the sample drop zone of the sampler in points.
-const DROP_SIZE: [f32; 2] = [260.0, 36.0];
+mod piano;
+mod sample;
 
 /// How to play the instrument with the computer keyboard.
 const KEYS_HINT: &str = "Press A to L to play (Z and X: octave) · Ctrl+Shift+K: keys off.";
@@ -34,26 +38,6 @@ const VOICES_CHARS: usize = 9;
 
 /// The characters of the unison part of the voice count cell: ` · 16 unison`.
 const UNISON_CHARS: usize = 12;
-
-/// The drop zone of the sampler in the last frame, with the pass number of that frame.
-#[derive(Clone, Copy)]
-struct SamplerZone {
-    pass: u64,
-    rect: Rect,
-    track: TrackId,
-}
-
-fn zone_id() -> egui::Id {
-    egui::Id::unique("sampler drop zone")
-}
-
-/// Give the track of the sampler whose drop zone is at `position` in the last frame.
-pub fn sampler_at(ctx: &egui::Context, position: Pos2) -> Option<TrackId> {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data(|d| d.get_temp::<SamplerZone>(zone_id()))
-        .filter(|zone| zone.pass + 1 >= pass && zone.rect.contains(position))
-        .map(|zone| zone.track)
-}
 
 /// Show the instrument of a MIDI track. Add the actions of the user to `actions`.
 ///
@@ -435,26 +419,6 @@ fn input_controls(
     );
 }
 
-/// The state of the computer keyboard for the piano strip.
-#[derive(Debug, Clone, Default)]
-pub struct KeysState {
-    /// The octave of the keys: it starts with the note `(octave + 1) * 12`.
-    pub octave: i32,
-    /// The number of octaves that hold the notes of all keys.
-    pub octaves: i32,
-    /// The scale that the keys play, or `None` for the keys of a piano.
-    pub scale: Option<sounder_model::ProjectScale>,
-    /// The velocity of the keys.
-    pub velocity: u8,
-    /// The pitches of the held keys.
-    pub held: Vec<u8>,
-}
-
-/// The ID of the [`KeysState`] in the egui data.
-pub fn keys_state_id() -> egui::Id {
-    egui::Id::unique("computer keyboard state")
-}
-
 /// Show the keys of the instrument of `track`, and the scope of a Synth v2.
 fn keys_and_scope(
     ui: &mut Ui,
@@ -468,293 +432,4 @@ fn keys_and_scope(
     if kind == InstrumentKind::Synth2 {
         super::synth_panel::scope(ui, controller, track.id);
     }
-}
-
-/// The width of the piano strip in points: two octaves with white keys of 14 points.
-const PIANO_WIDTH: f32 = 196.0;
-
-/// The height of the piano strip in points.
-const PIANO_HEIGHT: f32 = 32.0;
-
-/// Show a piano strip of all notes of the computer keyboard: two octaves, or
-/// more octaves in the same width with "Keys in scale". The keys that are not
-/// in the scale are grey. A click plays a note on the instrument of the track. `played`
-/// tells if the computer keyboard plays the track. The held
-/// notes (mouse and computer keyboard) show in color.
-fn piano(ui: &mut Ui, track: TrackId, played: bool, actions: &mut Vec<Action>) {
-    const WHITE: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
-    const BLACK: [(i32, f32); 5] = [(1, 1.0), (3, 2.0), (6, 4.0), (8, 5.0), (10, 6.0)];
-    let keys = ui
-        .data(|d| d.get_temp::<KeysState>(keys_state_id()))
-        .unwrap_or(KeysState {
-            octave: 3,
-            octaves: 2,
-            scale: None,
-            velocity: 100,
-            held: Vec::new(),
-        });
-    let base = (keys.octave + 1) * 12;
-    let whites = 7 * keys.octaves as usize;
-    let key_width = PIANO_WIDTH / whites as f32;
-    let size = egui::vec2(PIANO_WIDTH, PIANO_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-    let black_height = PIANO_HEIGHT * 0.6;
-    let pitch_at = |pos: egui::Pos2| -> Option<i32> {
-        let x = pos.x - rect.left();
-        if !rect.contains(pos) {
-            return None;
-        }
-        let octave = (x / (7.0 * key_width)).floor() as i32;
-        if pos.y - rect.top() < black_height {
-            for (semitone, at) in BLACK {
-                let center = (octave as f32 * 7.0 + at) * key_width;
-                if (x - center).abs() < key_width * 0.3 {
-                    return Some(base + octave * 12 + semitone);
-                }
-            }
-        }
-        let white = ((x / key_width) as usize).min(whites - 1);
-        Some(base + (white / 7) as i32 * 12 + WHITE[white % 7])
-    };
-    let pressed_id = egui::Id::unique(("piano pressed", track.0));
-    let pressed: Option<u8> = ui.data(|d| d.get_temp(pressed_id)).flatten();
-    let pointer = response.interact_pointer_pos();
-    let now = if response.is_pointer_button_down_on() {
-        pointer
-            .and_then(pitch_at)
-            .and_then(|p| u8::try_from(p).ok())
-            .filter(|p| *p < 128)
-    } else {
-        None
-    };
-    if now != pressed {
-        if let Some(old) = pressed {
-            actions.push(MidiAction::PreviewNote(track, old, 0).into());
-        }
-        if let Some(new) = now {
-            actions.push(MidiAction::PreviewNote(track, new, keys.velocity).into());
-        }
-        ui.data_mut(|d| d.insert_temp(pressed_id, now));
-    }
-    let lit = |pitch: i32| {
-        now.is_some_and(|p| i32::from(p) == pitch)
-            || (played && keys.held.iter().any(|p| i32::from(*p) == pitch))
-    };
-    let painter = ui.painter_at(rect);
-    let accent = ui.visuals().selection.bg_fill;
-    let fill = |pitch: i32, key: egui::Color32| {
-        let outside = |s: sounder_model::ProjectScale| !s.scale.contains(s.root, pitch as u8);
-        if lit(pitch) {
-            accent
-        } else if played && keys.scale.is_some_and(outside) {
-            super::theme::key_outside(key)
-        } else {
-            key
-        }
-    };
-    let palette = super::theme::Palette::of_ui(ui);
-    let stroke = palette.stroke(1.0, egui::Color32::from_gray(90));
-    for white in 0..whites {
-        let pitch = base + (white / 7) as i32 * 12 + WHITE[white % 7];
-        let left = rect.left() + white as f32 * key_width;
-        let key = egui::Rect::from_min_size(
-            egui::pos2(left, rect.top()),
-            egui::vec2(key_width, PIANO_HEIGHT),
-        );
-        let fill = fill(pitch, super::theme::KEY_WHITE);
-        painter.rect_filled(key.shrink(0.5), 1.0, fill);
-        painter.rect_stroke(key, 1.0, stroke, egui::StrokeKind::Inside);
-        if white % 7 == 0 && pitch < 128 {
-            painter.text(
-                egui::pos2(key.center().x, key.bottom() - 2.0),
-                egui::Align2::CENTER_BOTTOM,
-                sounder_dsp::param::note_name(pitch.clamp(0, 127) as u8),
-                super::small_font(ui.style()),
-                super::theme::on_color(fill),
-            );
-        }
-    }
-    for octave in 0..keys.octaves {
-        for (semitone, at) in BLACK {
-            let pitch = base + octave * 12 + semitone;
-            let center = rect.left() + (octave as f32 * 7.0 + at) * key_width;
-            let key = egui::Rect::from_center_size(
-                egui::pos2(center, rect.top() + black_height / 2.0),
-                egui::vec2(key_width * 0.6, black_height),
-            );
-            painter.rect_filled(key, 1.0, fill(pitch, super::theme::KEY_BLACK));
-        }
-    }
-    response.hint(
-        "Click to play the instrument of this track. The colored keys play now. \
-         Z and X change the octave of the computer keyboard. With \"Keys in scale\" the grey keys \
-         are not in the project scale.",
-    );
-}
-
-/// Show the sample of the sampler in a zone that takes a dropped file and opens the file dialog on a click.
-fn sample_zone(
-    ui: &mut Ui,
-    track: &TrackModel,
-    file: Option<&std::path::PathBuf>,
-    actions: &mut Vec<Action>,
-) {
-    let (rect, response) = ui.allocate_exact_size(vec2(DROP_SIZE[0], DROP_SIZE[1]), Sense::click());
-    let hovered_files = ui.input(|i| !i.raw.hovered_files.is_empty());
-    let visuals = ui.visuals();
-    let stroke_color = if hovered_files || response.hovered() {
-        visuals.selection.stroke.color
-    } else {
-        visuals.widgets.noninteractive.bg_stroke.color
-    };
-    let painter = ui.painter();
-    painter.rect_filled(rect, 4.0, visuals.extreme_bg_color);
-    painter.rect_stroke(
-        rect,
-        4.0,
-        egui::Stroke::new(1.0, stroke_color),
-        egui::StrokeKind::Inside,
-    );
-    let text = match file.and_then(|f| f.file_name()) {
-        Some(name) => format!("Sample: {}", name.to_string_lossy()),
-        None => "Drop a sample or a folder here, or click to load".to_owned(),
-    };
-    painter.text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        text,
-        egui::FontId::proportional(13.0),
-        visuals.text_color(),
-    );
-    register_sample_zone(ui, rect, track.id);
-    if response
-        .hint("Click to load a sample, or drop an audio file here")
-        .clicked()
-    {
-        actions.push(DialogAction::Sample(track.id, 0).into());
-    }
-}
-
-/// Take files that the user drops on `rect` in this frame as the first
-/// sample of the instrument of `track` (see [`sampler_at`]).
-fn register_sample_zone(ui: &Ui, rect: Rect, track: TrackId) {
-    let pass = ui.ctx().cumulative_pass_nr();
-    ui.data_mut(|d| d.insert_temp(zone_id(), SamplerZone { pass, rect, track }));
-}
-
-/// Put the drop zone of the sampler of `track` on `rect` for a test, until the next panel
-/// of a sampler shows.
-#[cfg(test)]
-pub fn put_sampler_zone(ctx: &egui::Context, rect: Rect, track: TrackId) {
-    let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(zone_id(), SamplerZone { pass, rect, track }));
-}
-
-/// Show "Loop follows the tempo" for the first sample of a sampler: the
-/// switch, the original tempo with ÷2 and ×2, and the warp mode.
-fn sample_warp(
-    ui: &mut Ui,
-    controller: &Controller,
-    track: TrackId,
-    sample: &sounder_model::SamplerSample,
-    actions: &mut Vec<Action>,
-) {
-    use sounder_core::warp::WarpMode;
-
-    ui.horizontal(|ui| {
-        let mut on = sample.warp.is_some();
-        if ui
-            .checkbox(&mut on, "Loop follows the tempo")
-            .hint(
-                "The sample plays at the project tempo with its pitch: a warp render for \
-                 each tempo. Each key still changes the pitch, as without warp.",
-            )
-            .changed()
-        {
-            actions.push(if on {
-                Action::Sample(SampleAction::WarpOn(track))
-            } else {
-                Action::Sample(SampleAction::Warp(track, None))
-            });
-        }
-        let Some(warp) = sample.warp else {
-            return;
-        };
-        // One action at the end of a drag: each action drops the render and queues a new one.
-        let (response, tempo) = super::clip_editor::drag_field(
-            ui,
-            egui::Id::unique(("sampler-warp-bpm", track.0)),
-            warp.tempo,
-            |tempo| {
-                egui::DragValue::new(tempo)
-                    .range(20.0..=999.0)
-                    .speed(0.1)
-                    .fixed_decimals(2)
-                    .suffix(" BPM")
-            },
-        );
-        response.hint("The original tempo of the sample");
-        if let Some(tempo) = tempo {
-            actions.push(SampleAction::Warp(track, Some(SampleWarp { tempo, ..warp })).into());
-        }
-        for (label, factor, hint) in [
-            (
-                "÷2",
-                0.5,
-                "Half the original tempo: the loop plays twice as long",
-            ),
-            (
-                "×2",
-                2.0,
-                "Twice the original tempo: the loop plays half as long",
-            ),
-        ] {
-            let next = warp.tempo * factor;
-            if ui
-                .add_enabled(
-                    (20.0..=999.0).contains(&next),
-                    egui::Button::new(label).small(),
-                )
-                .hint(hint)
-                .clicked()
-            {
-                actions.push(Action::Sample(SampleAction::Warp(
-                    track,
-                    Some(SampleWarp {
-                        tempo: next,
-                        ..warp
-                    }),
-                )));
-            }
-        }
-        egui::ComboBox::from_id_salt(("sample warp mode", track))
-            .width(80.0)
-            .selected_text(warp.mode.name())
-            .show_ui(ui, |ui| {
-                for mode in WarpMode::ALL {
-                    if ui
-                        .selectable_label(warp.mode == mode, mode.name())
-                        .clicked()
-                    {
-                        actions.push(Action::Sample(SampleAction::Warp(
-                            track,
-                            Some(SampleWarp { mode, ..warp }),
-                        )));
-                    }
-                }
-            })
-            .response
-            .hint("The algorithm of the warp render");
-        let rendered = sample
-            .render
-            .as_ref()
-            .is_some_and(|r| r.fits(&warp, controller.settings().tempo));
-        if controller.sample_render_failed(track, 0) {
-            ui.weak("render failed")
-                .hint("The render failed. Turn the loop off and on to try again.");
-        } else if !rendered {
-            ui.spinner()
-                .hint("The render for the project tempo is in progress");
-        }
-    });
 }

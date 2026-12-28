@@ -122,7 +122,7 @@ fn export_writes_the_default_file_in_the_project_folder() {
     {
         let form = &mut harness.state_mut().file.export;
         form.open = true;
-        form.range = file::RangeChoice::Bars;
+        form.range = file::export_window::RangeChoice::Bars;
         form.bars = (1, 1);
         form.tail_seconds = 0.0;
     }
