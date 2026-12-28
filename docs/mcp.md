@@ -139,7 +139,7 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
 2. `mcp::agent::Agent::handle` runs on the controller thread: each frame of
    the window (`gui::agents`), or a 20 ms loop in `--mcp`. The tools make the
    same controller calls as the window and the console. `console` parses a
-   console line and runs `console_app::execute`. After a call,
+   console line and runs `ConsoleCommand::run`. After a call,
    `Controller::squash_history` makes one undo step "Agent: <tool>" from all
    steps of the call. Each answer has one envelope (`mcp::envelope`):
    `{"summary", "result", "messages"}`. The summary is always there. A list
@@ -363,7 +363,7 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    `set_project_file`), and an allowed folder that is empty or relative does
    not count: every path starts with the empty path. The console tool checks
    the paths of the command and runs it with the checked absolute paths
-   (`ConsoleCommand::paths_mut`), and refuses `rescan` and `quit`. Numbers
+   (`ConsoleCommand::access`), and refuses `rescan` and `quit`. Numbers
    of bars are at most `sounder_model::MAX_BARS` (10000) in `transport`,
    `render` (`ExportRange::parse`), `clip_create` and `set_loop_bars`. A
    render of the session clips counts the sum of the clip lengths

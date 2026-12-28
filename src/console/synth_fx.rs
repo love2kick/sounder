@@ -2,10 +2,18 @@
 
 use sounder_engine::TrackId;
 
-use super::ConsoleCommand;
 use super::args::{parse_track, quoted_words};
-use crate::console;
+use super::synth::SynthCommand;
 use crate::controller::Controller;
+
+/// The help lines of this subject.
+pub(super) const HELP: &str =
+    "  synthfx <TRACK>     Show the effect chain of the Synth v2 of a track: the order, the
+                      effects that are on and the numbers of their knobs for `param`.
+  synthfx <TRACK> order <FX>...  Put these effects first in this order (hyper, distortion,
+                      flanger, phaser, chorus, delay, compressor, reverb, eq, filter).
+  synthfx <TRACK> on|off <FX>  Turn an effect of the chain on or off.
+";
 
 /// A change of the effect chain of a Synth v2 (console `synthfx`).
 #[derive(Debug, Clone, PartialEq)]
@@ -39,7 +47,7 @@ pub(crate) fn parse_synth_fx(word: &str) -> Result<sounder_dsp::synth2::Fx, Stri
 }
 
 /// Read the words after `synthfx`.
-pub(super) fn parse_synthfx(rest: &str) -> Result<ConsoleCommand, String> {
+pub(super) fn parse_synthfx(rest: &str) -> Result<SynthCommand, String> {
     let message = "Type `synthfx <TRACK>`, `synthfx <TRACK> order <FX>...` or \
                    `synthfx <TRACK> on|off <FX>`.";
     let words = quoted_words(rest)?;
@@ -57,17 +65,15 @@ pub(super) fn parse_synthfx(rest: &str) -> Result<ConsoleCommand, String> {
         }
         _ => return Err(message.into()),
     };
-    Ok(ConsoleCommand::SynthFx(parse_track(track)?, command))
+    Ok(SynthCommand::SynthFx(parse_track(track)?, command))
 }
 
-/// Run a console `route` command and show the route of the track.
 /// Run a `synthfx` command, then show the effect chain.
-pub(crate) fn run_synth_fx(
+pub(super) fn run_synth_fx(
     controller: &mut Controller,
     track: TrackId,
-    command: console::SynthFxCommand,
+    command: SynthFxCommand,
 ) -> Result<(), String> {
-    use console::SynthFxCommand;
     use sounder_dsp::synth2::{self as s2, FX_SLOT1};
 
     let values = controller

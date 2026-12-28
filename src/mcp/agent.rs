@@ -37,7 +37,7 @@ use super::{
 };
 use crate::browser::{self, Catalog, Category, ScanInput};
 use crate::candidates::MAX_CANDIDATES;
-use crate::console::{self, ConsoleCommand};
+use crate::console::{self, Access, ConsoleCommand, ProjectCommand};
 use crate::controller::{
     ArrangePlace, AutomationShape, ClipRef, Controller, Generator, GridPart, InstrumentChoice,
     NewTrack, NotePlace, NoteTool, Notice, NoticeKind, Place, ShapeEdit,
@@ -883,7 +883,9 @@ impl Agent {
             }
             "console" => {
                 let line = input::<ConsoleArgs>(args)?.line;
-                let Some(ConsoleCommand::Export(request)) = self.console_command(c, &line)? else {
+                let Some(ConsoleCommand::Project(ProjectCommand::Export(request))) =
+                    self.console_command(c, &line)?
+                else {
                     return Err("Only `export` of `console` runs on a worker thread.".into());
                 };
                 if let Some(parent) = request.path.parent() {
@@ -909,8 +911,7 @@ impl Agent {
         let Some(command) = self.console_command(c, line)? else {
             return Ok(json!(""));
         };
-        let (result, printed) =
-            crate::console_out::capture(|| crate::console_app::execute(c, command));
+        let (result, printed) = crate::console_out::capture(|| command.run(c));
         result.map(|()| json!(printed.trim_end()))
     }
 
@@ -928,20 +929,21 @@ impl Agent {
         let Some(mut command) = console::parse(line)? else {
             return Ok(None);
         };
-        if self.person && console_takes_transport(&command) && c.person_has_transport() {
-            return Err(PERSON_PLAYS.into());
-        }
-        match &command {
-            ConsoleCommand::Quit => return Err("Agents cannot stop Sounder.".into()),
-            ConsoleCommand::Rescan => {
-                return Err("Agents cannot start a plugin scan. Ask the user.".into());
+        match command.access() {
+            Access::Free => {}
+            Access::Transport => {
+                if self.person && c.person_has_transport() {
+                    return Err(PERSON_PLAYS.into());
+                }
             }
-            _ => {}
-        }
-        // The command runs with the checked paths: a relative path must not
-        // resolve against the working folder of the process.
-        for path in command.paths_mut() {
-            *path = self.path(c, &path.to_string_lossy())?;
+            Access::Refused(reason) => return Err(reason.into()),
+            // The command runs with the checked paths: a relative path must not
+            // resolve against the working folder of the process.
+            Access::Paths(paths) => {
+                for path in paths {
+                    *path = self.path(c, &path.to_string_lossy())?;
+                }
+            }
         }
         Ok(Some(command))
     }
@@ -954,7 +956,13 @@ fn is_console_export(tool: &str, args: &Map<String, Value>) -> bool {
         && args
             .get("line")
             .and_then(Value::as_str)
-            .is_some_and(|line| matches!(console::parse(line), Ok(Some(ConsoleCommand::Export(_)))))
+            .is_some_and(|line| {
+                let command = console::parse(line);
+                matches!(
+                    command,
+                    Ok(Some(ConsoleCommand::Project(ProjectCommand::Export(_))))
+                )
+            })
 }
 
 /// Tell if a tool call starts, stops or moves the transport.
@@ -967,25 +975,6 @@ fn takes_transport(tool: &str, args: &Map<String, Value>) -> bool {
         }
         _ => false,
     }
-}
-
-/// Tell if a console command starts, stops or moves the transport.
-fn console_takes_transport(command: &ConsoleCommand) -> bool {
-    matches!(
-        command,
-        ConsoleCommand::Play
-            | ConsoleCommand::Stop
-            | ConsoleCommand::Goto(_)
-            | ConsoleCommand::ArrangementRecord(_)
-            | ConsoleCommand::LaunchSlot(..)
-            | ConsoleCommand::LaunchScene(_)
-            | ConsoleCommand::PlayLines(_)
-            | ConsoleCommand::StopClip(_)
-            | ConsoleCommand::BackToArrangement
-            | ConsoleCommand::RecordSlot(..)
-            | ConsoleCommand::Record(..)
-            | ConsoleCommand::OverdubClip(..)
-    )
 }
 
 /// Give the thread that runs now a lower priority than the window and the

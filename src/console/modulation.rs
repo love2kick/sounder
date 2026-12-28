@@ -2,10 +2,33 @@
 
 use sounder_engine::TrackId;
 
-use super::ConsoleCommand;
 use super::args::{parse_number, parse_track, quoted_words};
-use crate::console;
+use super::synth::SynthCommand;
 use crate::controller::{self, Controller};
+
+/// The help lines of this subject.
+pub(super) const HELP: &str =
+    "  mod <TRACK>         Show the Mod kit routes of the Synth v2 of a track.
+  mod <TRACK> add <SOURCE> <PARAM> <AMOUNT> [OPTIONS]
+                      Add a route, for example `mod 3 add \"LFO 1\" \"Filter 1 cutoff\" 0.4`.
+                      Options: bipolar, unipolar, curve=C, aux=SOURCE, aux=off, on, off.
+  mod <TRACK> set <N> [amount=A] [OPTIONS]  Change route N.
+  mod <TRACK> remove <N>  Remove route N and the routes on its amount.
+";
+
+/// The help lines of the modulators.
+pub(super) const HELP_MODULATORS: &str =
+    "  mod <TRACK> lfo|env|lane <N> <NAME=VALUE>...  Change LFO 3 to 8, Env 4 to 6 or
+                      lane 1 to 4, for example `mod 3 lfo 3 rate=4 shape=square`.
+                      LFO: rate (Hz), sync (quarter notes, 0 is free), mode
+                      (retrigger, free, oneshot, envelope), phase, delay, rise,
+                      sustain, shape (sine, triangle, saw, ramp, square), points
+                      (x:y, x:y:curve or x:y:step, with commas).
+                      Env: delay, attack, hold, decay, sustain, release,
+                      attack_curve, decay_curve, release_curve.
+                      Lane: steps (values with commas), length, sync, rate,
+                      retrigger (on, off), glide (on, off).
+";
 
 /// A change of the Mod kit routes of an instrument (console `mod`).
 #[derive(Debug, Clone, PartialEq)]
@@ -43,7 +66,7 @@ pub enum RouteOption {
 }
 
 /// Read the words after `mod`.
-pub(super) fn parse_mod(rest: &str) -> Result<ConsoleCommand, String> {
+pub(super) fn parse_mod(rest: &str) -> Result<SynthCommand, String> {
     let message = "Type `mod <TRACK>`, `mod <TRACK> add <SOURCE> <PARAM> <AMOUNT>`, \
                    `mod <TRACK> set <N> ...` or `mod <TRACK> remove <N>`.";
     let words = quoted_words(rest)?;
@@ -95,7 +118,7 @@ pub(super) fn parse_mod(rest: &str) -> Result<ConsoleCommand, String> {
         }
         _ => return Err(message.into()),
     };
-    Ok(ConsoleCommand::Mod(parse_track(command.0)?, command.1))
+    Ok(SynthCommand::Mod(parse_track(command.0)?, command.1))
 }
 
 /// Read the options of a route: `amount=A`, `curve=C`, `bipolar`, `unipolar`,
@@ -126,32 +149,32 @@ fn parse_route_options(words: &[String]) -> Result<Vec<RouteOption>, String> {
 
 /// Run a console `mod` command: show, add, change or remove the Mod kit
 /// routes of the instrument of a track. Each change shows the routes.
-pub(crate) fn run_mod(
+pub(super) fn run_mod(
     controller: &mut Controller,
     track: TrackId,
-    command: console::ModCommand,
+    command: ModCommand,
 ) -> Result<(), String> {
     use controller::mods::{ModOwner, parse_target};
     use sounder_modkit::{Route, Source};
 
     let owner = ModOwner::Track(track);
     let kit = controller.mods(owner)?.kit;
-    let apply = |route: &mut Route, options: &[console::RouteOption]| -> Result<(), String> {
+    let apply = |route: &mut Route, options: &[RouteOption]| -> Result<(), String> {
         for option in options {
             match option {
-                console::RouteOption::Amount(amount) => route.amount = *amount,
-                console::RouteOption::Curve(curve) => route.curve = *curve,
-                console::RouteOption::Bipolar(bipolar) => route.bipolar = *bipolar,
-                console::RouteOption::Aux(None) => route.aux = Source::Off,
-                console::RouteOption::Aux(Some(name)) => route.aux = kit.parse_source(name)?,
-                console::RouteOption::On(on) => route.on = *on,
+                RouteOption::Amount(amount) => route.amount = *amount,
+                RouteOption::Curve(curve) => route.curve = *curve,
+                RouteOption::Bipolar(bipolar) => route.bipolar = *bipolar,
+                RouteOption::Aux(None) => route.aux = Source::Off,
+                RouteOption::Aux(Some(name)) => route.aux = kit.parse_source(name)?,
+                RouteOption::On(on) => route.on = *on,
             }
         }
         Ok(())
     };
     match command {
-        console::ModCommand::List => {}
-        console::ModCommand::Add(source, param, options) => {
+        ModCommand::List => {}
+        ModCommand::Add(source, param, options) => {
             let infos = controller.mods(owner)?.infos;
             let mut route = Route::new(
                 kit.parse_source(&source)?,
@@ -161,7 +184,7 @@ pub(crate) fn run_mod(
             apply(&mut route, &options)?;
             controller.add_mod_route(owner, route)?;
         }
-        console::ModCommand::Set(index, options) => {
+        ModCommand::Set(index, options) => {
             let mut route = *controller
                 .mods(owner)?
                 .mods
@@ -171,8 +194,8 @@ pub(crate) fn run_mod(
             apply(&mut route, &options)?;
             controller.change_mod_route(owner, index, |r| *r = route)?;
         }
-        console::ModCommand::Remove(index) => controller.remove_mod_route(owner, index)?,
-        console::ModCommand::Modulator(modulator, number, settings) => {
+        ModCommand::Remove(index) => controller.remove_mod_route(owner, index)?,
+        ModCommand::Modulator(modulator, number, settings) => {
             controller.set_mod_modulator(owner, modulator, number, &settings)?;
         }
     }

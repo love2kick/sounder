@@ -2,10 +2,26 @@
 
 use sounder_engine::TrackId;
 
-use super::ConsoleCommand;
 use super::args::{parse_number, parse_points, parse_track, quoted_words};
-use crate::console;
+use super::synth::SynthCommand;
 use crate::controller::{self, Controller};
+
+/// The help lines of this subject.
+pub(super) const HELP: &str =
+    "  route <TRACK>       Show the voice route of the Synth v2 of a track: the links, the order
+                      of the nodes and the links that read the frame before (feedback).
+  route <TRACK> preset serial|parallel|fx  Put a ready route: classic serial, parallel,
+                      or filter into FX (filter 1, filter 2, FX 1, FX 2).
+  route <TRACK> link <FROM> <TO> [LEVEL]  Link two nodes (level -2 to 2, default 1).
+                      Nodes: osc1 osc2 osc3 sub noise ring filter1 filter2 fx1 fx2 fx3
+                      fx4 out. A link into an oscillator modulates its phase. Set the
+                      inserts with `param`: \"FX 1 type\" (Soft drive, Hard drive, Tube
+                      drive, Fold, Crush, Comb, Shift, Ring, Delay, Formant) and so on.
+  route <TRACK> unlink <FROM> <TO>  Remove a link. No links: the fixed flow.
+  route <TRACK> response <1|2> <X:Y,...>|off  Set the response of the \"Drawn\" type of
+                      a filter: x from 4 octaves below to 4 above the cutoff, y from
+                      -24 dB to +24 dB (0.5 is 0 dB).
+";
 
 /// A change of the voice route of a Synth v2 (console `route`).
 #[derive(Debug, Clone, PartialEq)]
@@ -23,7 +39,7 @@ pub enum RouteCommand {
 }
 
 /// Read the words after `route`.
-pub(super) fn parse_route(rest: &str) -> Result<ConsoleCommand, String> {
+pub(super) fn parse_route(rest: &str) -> Result<SynthCommand, String> {
     use crate::controller::RoutePreset;
     use sounder_core::route::Node;
     let message = "Type `route <TRACK>`, `route <TRACK> preset serial|parallel|fx`, \
@@ -63,15 +79,15 @@ pub(super) fn parse_route(rest: &str) -> Result<ConsoleCommand, String> {
         }
         _ => return Err(message.into()),
     };
-    Ok(ConsoleCommand::Route(parse_track(track)?, command))
+    Ok(SynthCommand::Route(parse_track(track)?, command))
 }
 
-pub(crate) fn run_route(
+/// Run a console `route` command and show the route of the track.
+pub(super) fn run_route(
     controller: &mut Controller,
     track: TrackId,
-    command: console::RouteCommand,
+    command: RouteCommand,
 ) -> Result<(), String> {
-    use console::RouteCommand;
     use controller::mods::ModOwner;
 
     let owner = ModOwner::Track(track);

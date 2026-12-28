@@ -51,7 +51,7 @@ Modules of the program (`src/`):
 | `controller/` | Owns the project and the engine handle. All edits go through it: tracks, devices, clips, timeline, automation, mixing, racks, presets, plugins, undo, project load and save, export. The window, the console and MCP call the same functions. |
 | `gui/` | The window: views, device panels, synth panels, browser, settings, agent panel. Window tests in `gui/window_tests/`, one file for each subject. |
 | `mcp/` | MCP server: tools, envelope, render analysis, synth tools, companion mode, path checks. |
-| `console.rs`, `console_app.rs`, `views.rs` | Console command parser, command loop, text views. |
+| `console/`, `console_app.rs`, `views/` | Console commands: one module for each subject with its help, `parse`, `run` and `access` (what an agent needs). Command loop. Text views. |
 | `project_io.rs`, `importer.rs`, `overview.rs` | Data folders, autosave, templates, export jobs, background import, waveform overviews. |
 | `browser.rs`, `presets.rs`, `factory_presets.rs`, `kit.rs` | Browser catalog, preset files, factory presets, drum kits. |
 | `program_folder.rs` | Finds the folders that come with the program (demo, presets, impulses, plugins). |

@@ -1,13 +1,51 @@
 //! The patch of a Sounder Patch.
 
 use std::path::PathBuf;
-use std::time::Duration;
 
-use super::ConsoleCommand;
+use super::Access;
 use super::args::{parse_clip, parse_device, parse_number, parse_track, quoted_words};
-use crate::console;
-use crate::controller::{self, Controller};
-use crate::views;
+use super::synth::SynthCommand;
+
+/// The help lines of this subject.
+pub(super) const HELP: &str =
+    "  patch <TRACK>|<DEVICE>  Show the patch of a Sounder Patch instrument (track) or effect
+                      (device, for example d4): the modules with their ports and values,
+                      the cables and the compile errors. `miditrack patch` and
+                      `addfx <CHANNEL> patchfx` add a Sounder Patch.
+  patch <OWNER> kinds  Show the module kinds with their ports and parameters.
+  patch <OWNER> add <KIND> [in <PATH>] [name=NAME]  Add a module (into the sub-patch at
+                      PATH, for example `in 5`). A module path is an ID, or IDs with /
+                      for a module in a sub-patch (`5/2`).
+  patch <OWNER> remove <PATH>  Remove a module and its cables.
+  patch <OWNER> connect <PATH>.<OUT> <PATH>.<IN>  Connect two ports (names or numbers),
+                      for example `patch 2 connect 1.Pitch 3.Pitch`. More cables into one
+                      input add up. A cable loop gets one block of delay.
+  patch <OWNER> disconnect <PATH>.<IN> [<PATH>.<OUT>]  Remove the cables into an input.
+  patch <OWNER> set <PATH> <PARAM> <VALUE>  Set a parameter (name or number) to a number
+                      or a step name, for example `patch 2 set 3 Wave square`.
+  patch <OWNER> code <PATH> \"<CODE>\"  Set the code of a Core module, for example
+                      \"in x; out y; state s; s = s + (x - s) * 0.1; y = s;\".
+  patch <OWNER> name <PATH> <NAME>  Name a module (a sub-patch port takes the name).
+  patch <OWNER> voicing <PATH> auto|mono|poly  Run a module once for all voices or once
+                      for each voice. Auto: for each voice if a voice signal comes in.
+  patch <OWNER> voices <N>  Set the number of voices of an instrument (1 to 32).
+  patch <OWNER> knob <N> <NAME>  Name panel knob N (1 to 16, the device parameters).
+  patch <OWNER> load <FILE>|factory:<NAME>  Load a .sounderpatch file or a factory patch
+                      (factory:Classic subtractive, factory:Dub delay). Quotes are optional.
+  patch <OWNER> save <FILE>  Save the patch as a .sounderpatch file.
+  patch <OWNER> clear  Put an empty patch.
+  patch <OWNER> arrange  Put the modules in columns in the order of the signal.
+  patch <OWNER> panel  Show the items of the panel (the face of the device).
+  patch <OWNER> panel add knob|slider|button <KNOB> [at C,R]  Add a control of panel
+                      knob KNOB (1 to 16) at column C and row R, or at the first free place.
+  patch <OWNER> panel add value|scope <PATH>.<OUT> [at C,R]  Add a display of a module
+                      output, for example `panel add scope 5.1`.
+  patch <OWNER> panel add label \"<TEXT>\" [at C,R]  Add a text.
+  patch <OWNER> panel move <N> <C>,<R> [<W>x<H>]  Move panel item N, and size it.
+  patch <OWNER> panel remove <N>|clear  Remove panel item N, or all items.
+  patch <TRACK> sample <N> <FILE>|clip <CLIP>|clear  Load an audio file or the file of
+                      an audio clip into sample N (1 to 8) for the granular modules.
+";
 
 /// A module of a patch: the path of its graph (the sub-patch modules from
 /// the top) and its ID in that graph.
@@ -70,8 +108,39 @@ pub enum PatchCommand {
     SampleClear(usize),
 }
 
+impl PatchCommand {
+    /// Tell what the command needs from an agent.
+    pub(super) fn access(&mut self) -> Access<'_> {
+        match self {
+            // These paths have no check yet.
+            Self::Load(_) | Self::Save(_) | Self::Sample(..) => Access::Free,
+            Self::Show
+            | Self::Kinds
+            | Self::Add(..)
+            | Self::Remove(_)
+            | Self::Connect(..)
+            | Self::Disconnect(..)
+            | Self::Set(..)
+            | Self::Code(..)
+            | Self::Name(..)
+            | Self::Voicing(..)
+            | Self::Voices(_)
+            | Self::Knob(..)
+            | Self::Clear
+            | Self::Arrange
+            | Self::PanelShow
+            | Self::PanelAdd(..)
+            | Self::PanelMove(..)
+            | Self::PanelRemove(_)
+            | Self::PanelClear
+            | Self::SampleClip(..)
+            | Self::SampleClear(_) => Access::Free,
+        }
+    }
+}
+
 /// Read the words after `patch`.
-pub(super) fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
+pub(super) fn parse_patch(rest: &str) -> Result<SynthCommand, String> {
     use crate::controller::PatchOwner;
     use sounder_patch::{ModuleKind, Voicing};
     let message = "Type `patch <TRACK>|<DEVICE>` and a command: show, kinds, add, remove, \
@@ -181,7 +250,7 @@ pub(super) fn parse_patch(rest: &str) -> Result<ConsoleCommand, String> {
         }
         _ => return Err(message.into()),
     };
-    Ok(ConsoleCommand::Patch(owner, command))
+    Ok(SynthCommand::Patch(owner, command))
 }
 
 /// Read the words after `patch <OWNER> panel`.
@@ -260,262 +329,4 @@ fn parse_patch_port(word: &str) -> Result<(ModulePath, String), String> {
         format!("`{word}` is not a port. Type a module and a port, for example `3.Out`.")
     })?;
     Ok((parse_module_path(module)?, port.to_owned()))
-}
-
-/// The longest wait for the import of a patch sample.
-const SAMPLE_WAIT: Duration = Duration::from_secs(60);
-
-/// Run a `patch` command, then show the patch (for `show`) or its compile state.
-pub(crate) fn run_patch(
-    controller: &mut Controller,
-    owner: controller::PatchOwner,
-    command: console::PatchCommand,
-) -> Result<(), String> {
-    use console::PatchCommand;
-    use sounder_patch::model::EditError;
-
-    /// Give the graph at `path`, or an error.
-    fn graph<'a>(
-        patch: &'a mut sounder_patch::Patch,
-        path: &[sounder_patch::ModuleId],
-    ) -> Result<&'a mut sounder_patch::Graph, EditError> {
-        patch.graph.graph_at_mut(path).ok_or_else(|| {
-            EditError::NoModule(
-                path.iter()
-                    .map(ToString::to_string)
-                    .collect::<Vec<_>>()
-                    .join("/"),
-            )
-        })
-    }
-    /// Give the module at `path`, or an error.
-    fn module<'a>(
-        patch: &'a mut sounder_patch::Patch,
-        (path, id): &console::ModulePath,
-    ) -> Result<&'a mut sounder_patch::Module, EditError> {
-        graph(patch, path)?
-            .module_mut(*id)
-            .ok_or_else(|| EditError::NoModule(id.to_string()))
-    }
-
-    match command {
-        PatchCommand::Show => {
-            for line in views::describe_patch(&controller.patch(owner)?) {
-                say!("{line}");
-            }
-        }
-        PatchCommand::Kinds => {
-            for line in views::describe_module_kinds() {
-                say!("{line}");
-            }
-            return Ok(());
-        }
-        PatchCommand::Add(kind, path, name) => {
-            let id = controller.edit_patch(owner, "Add module", |patch| {
-                let graph = graph(patch, &path)?;
-                let id = graph.add(kind)?;
-                if let (Some(name), Some(module)) = (name, graph.module_mut(id)) {
-                    module.name = name;
-                }
-                Ok(id)
-            })?;
-            let mut full: Vec<String> = path.iter().map(ToString::to_string).collect();
-            full.push(id.to_string());
-            say!("Module {} ({}).", full.join("/"), kind.label());
-        }
-        PatchCommand::Remove((path, id)) => {
-            controller.edit_patch(owner, "Remove module", |patch| {
-                graph(patch, &path)?.remove(id)
-            })?;
-        }
-        PatchCommand::Connect((from_path, from), output, (to_path, to), input) => {
-            if from_path != to_path {
-                return Err(
-                    "A cable connects two modules of the same graph. A sub-patch \
-                            has input and output modules (subin, subout)."
-                        .into(),
-                );
-            }
-            controller.edit_patch(owner, "Connect", |patch| {
-                graph(patch, &from_path)?.connect_named(from, &output, to, &input)
-            })?;
-        }
-        PatchCommand::Disconnect((path, to), input, from) => {
-            let removed = controller.edit_patch(owner, "Disconnect", |patch| {
-                let graph = graph(patch, &path)?;
-                let input = graph.input_index(to, &input)?;
-                let from = match from {
-                    Some(((_, id), output)) => Some((id, graph.output_index(id, &output)?)),
-                    None => None,
-                };
-                Ok(graph.disconnect(to, input, from))
-            })?;
-            say!("{removed} cable(s) removed.");
-        }
-        PatchCommand::Set(place, param, value) => {
-            let value = controller.edit_patch(owner, "Module value", |patch| {
-                let path = place.1.to_string();
-                module(patch, &place)?.set_param_text(&path, &param, &value)
-            })?;
-            say!("{param} = {value}");
-        }
-        PatchCommand::Code(place, code) => {
-            controller.edit_patch(owner, "Core code", |patch| {
-                module(patch, &place)?.set_code(&code)
-            })?;
-        }
-        PatchCommand::Name(place, name) => {
-            controller.edit_patch(owner, "Module name", |patch| {
-                module(patch, &place)?.name = name;
-                Ok(())
-            })?;
-        }
-        PatchCommand::Voicing(place, voicing) => {
-            controller.edit_patch(owner, "Module voices", |patch| {
-                module(patch, &place)?.voicing = voicing;
-                Ok(())
-            })?;
-        }
-        PatchCommand::Voices(count) => {
-            controller.edit_patch(owner, "Patch voices", |patch| {
-                if patch.kind == sounder_patch::PatchKind::Effect {
-                    return Err(EditError::Invalid("An effect patch has no voices.".into()));
-                }
-                patch.voices = count.clamp(1, sounder_patch::model::MAX_VOICES);
-                Ok(())
-            })?;
-        }
-        PatchCommand::Knob(index, name) => {
-            controller.edit_patch(owner, "Knob name", |patch| {
-                if patch.knobs.len() <= index {
-                    patch.knobs.resize(index + 1, String::new());
-                }
-                patch.knobs[index] = name;
-                Ok(())
-            })?;
-        }
-        PatchCommand::Load(source) => {
-            let name = controller.load_patch(owner, &source)?;
-            say!("Patch \"{name}\" loaded.");
-        }
-        PatchCommand::Save(path) => {
-            controller.save_patch(owner, &path)?;
-            say!("Saved {}.", path.display());
-            return Ok(());
-        }
-        PatchCommand::Clear => {
-            let kind = controller.patch(owner)?.kind;
-            controller.set_patch(
-                owner,
-                sounder_patch::Patch::new(kind, "Empty"),
-                "Clear patch",
-            )?;
-        }
-        PatchCommand::Arrange => {
-            controller.edit_patch(owner, "Arrange modules", |patch| {
-                patch.graph.arrange();
-                Ok(())
-            })?;
-            return Ok(());
-        }
-        PatchCommand::PanelShow => {
-            for line in views::describe_panel(&controller.patch(owner)?) {
-                say!("{line}");
-            }
-            return Ok(());
-        }
-        PatchCommand::PanelAdd(item, cell) => {
-            let index = controller.edit_patch(owner, "Add panel item", |patch| {
-                if patch.panel.is_empty() {
-                    patch.panel = sounder_patch::panel::auto_panel(patch);
-                }
-                patch.add_panel_item(item, cell)
-            })?;
-            say!("Panel item {}.", index + 1);
-            return Ok(());
-        }
-        PatchCommand::PanelMove(index, cell, size) => {
-            controller.edit_patch(owner, "Move panel item", |patch| {
-                let size = match size {
-                    Some(size) => size,
-                    None => patch.panel.get(index).map_or((1, 1), |item| item.size),
-                };
-                patch.place_panel_item(index, cell, size)
-            })?;
-            return Ok(());
-        }
-        PatchCommand::PanelRemove(index) => {
-            controller.edit_patch(owner, "Remove panel item", |patch| {
-                patch.remove_panel_item(index)
-            })?;
-            return Ok(());
-        }
-        PatchCommand::PanelClear => {
-            controller.edit_patch(owner, "Clear panel", |patch| {
-                patch.panel.clear();
-                Ok(())
-            })?;
-            return Ok(());
-        }
-        PatchCommand::Sample(index, path) => {
-            controller.load_patch_sample(owner, index, path)?;
-            return sample_ready(controller, owner, index);
-        }
-        PatchCommand::SampleClip(index, clip) => {
-            controller.load_sample_from_clip(owner, index, clip)?;
-            return sample_ready(controller, owner, index);
-        }
-        PatchCommand::SampleClear(index) => {
-            controller.clear_patch_sample(owner, index)?;
-            return Ok(());
-        }
-    }
-    let errors = controller.patch_errors(owner)?;
-    if errors.is_empty() {
-        let patch = controller.patch(owner)?;
-        let program = sounder_patch::compile(&patch).map_err(|e| e.to_string())?;
-        say!(
-            "The patch compiles: {} modules, {} voice(s), {} cable(s) with one block of delay.",
-            program.nodes.len(),
-            program.voices,
-            program.delayed
-        );
-    } else {
-        say!("The patch does not compile. The device is silent until it does:");
-        for line in errors {
-            say!("  {line}");
-        }
-    }
-    Ok(())
-}
-
-/// Wait for the import of sample `index` of a track and tell when it is
-/// ready: a render right after the command must play the sample (D122).
-fn sample_ready(
-    controller: &mut Controller,
-    owner: controller::PatchOwner,
-    index: usize,
-) -> Result<(), String> {
-    if !controller.wait_for_imports(SAMPLE_WAIT) {
-        say!(
-            "The import of sample {} takes long. It continues in the background.",
-            index + 1
-        );
-        return Ok(());
-    }
-    let sample = controller.patch_sample(owner, index);
-    match sample.and_then(|s| s.file.as_deref()) {
-        Some(file) => {
-            say!(
-                "Sample {} is ready: {}.",
-                index + 1,
-                file.file_name().unwrap_or(file.as_os_str()).display()
-            );
-            for warning in controller.patch_grain_warnings(owner) {
-                say!("Warning: {warning}");
-            }
-            Ok(())
-        }
-        None => Err(format!("Sample {} did not load.", index + 1)),
-    }
 }

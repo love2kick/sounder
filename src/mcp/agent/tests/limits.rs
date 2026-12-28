@@ -9,10 +9,11 @@ fn console_paths_are_the_checked_paths() {
     let c = crate::controller::offline_controller();
     let agent = Agent::new(Roots::default());
     let command = agent.console_command(&c, "exportmidi 1 notes").unwrap();
-    let Some(ConsoleCommand::ExportMidi(_, path)) = command else {
-        panic!("exportmidi gives ExportMidi: {command:?}");
+    let mut command = command.expect("a command");
+    let Access::Paths(paths) = command.access() else {
+        panic!("not a command with a path: {command:?}");
     };
-    assert_eq!(path, agent_dir().join("notes"));
+    assert_eq!(paths, [&agent_dir().join("notes")]);
 }
 
 /// Each console command with a file or a folder: the path goes through the check.

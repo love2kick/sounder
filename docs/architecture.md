@@ -2477,8 +2477,8 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/app.rs`      | The state of the window (`SounderApp`) and the list of the steps of a frame (`ui`) |
 | `src/gui/app/`        | The parts of the window application. Steps of a frame: `steps.rs` (follow the engine, the agents, the project), `input.rs` (keys, piano, focus), `panels.rs` (bars, browser, view), `file_drop.rs` (drags and files), `overlays.rs` (windows over the panels), `window_actions.rs` with `window_actions/` (the actions), `frame_times.rs` (next frame). `frame.rs`: what the steps share. State: `track_selection.rs`, `toasts.rs`, `dialogs.rs` with `dialog_files.rs`, `windows.rs`, `rename_window.rs`, `song_window.rs`, `whats_new.rs`, `startup.rs`, `meters.rs`, `key_queue.rs`. Functions by subject: `selection.rs`, `edits.rs`, `edit_keys.rs`, `shortcut_keys.rs`, `playing.rs`, `changes.rs`, `choosers.rs`, `file_flow.rs`, `main_menus.rs`, `saved.rs`, `status_bar.rs`, `tabs_view.rs` |
 | `src/gui/text.rs`     | The label fonts and the width of a button     |
-| `src/console.rs`      | Console command parser                        |
-| `src/console_app.rs`  | Console mode: command loop and output         |
+| `src/console.rs`, `console/` | Console commands. `console.rs`: the trait `Subject`, `Access`, the list of the subjects, `parse`. One file for each subject: its help, commands, `parse`, `run`, `access`. `args.rs`: the arguments. `help.rs`: the help text from the parts. `patch_run.rs`: what the `patch` commands do |
+| `src/console_app.rs` | Console mode: the command loop, the notices, a line of the command palette |
 | `src/mcp/`            | MCP server for AI agents: protocol handler and transports (`server.rs`), tools on the controller thread (`agent.rs`), tool inputs and schemas (`tools.rs`, `tools.snapshot.json`), render analysis (`analysis.rs`), companion mode (`companion.rs`), synth tools (`synth.rs`), hearing aids (`hearing.rs`, `pictures.rs`, `ears.rs`, `checks.rs`, `music.rs`, `describe.rs`), allowed folders (`paths.rs`), `--mcp` mode (`stdio.rs`) |
 | `src/gui/agents.rs`   | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
@@ -2491,7 +2491,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree |
 | `src/demo.rs`         | Finds the demo folder                         |
 | `demo/`               | The demo project (`demo.sounder`), its audio files (CC0) and their sources (`SOURCES.md`) |
-| `src/views.rs`        | Console views: position, tracks, session, mixer, meters |
+| `src/views.rs`, `views/` | Text views: session, tracks, notes, mix (mixer and meters), ports, patch |
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
 | `src/controller/load.rs` | CPU load of the engine and of each track, the warning levels |
 | `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |

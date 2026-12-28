@@ -64,3 +64,43 @@ fn a_command_that_takes_the_line_needs_one_space_after_its_name() {
     assert!(error("cand  add 1").starts_with("Unknown command `cand`"));
     assert!(error("cand add").starts_with("Type `cand add <N>`"));
 }
+
+#[test]
+fn each_command_has_one_subject_and_a_help_line() {
+    let mut seen = std::collections::BTreeMap::new();
+    for (subject, words) in ConsoleCommand::WORDS {
+        for word in *words {
+            seen.entry(*word).or_insert_with(Vec::new).push(*subject);
+        }
+    }
+    let shared: Vec<_> = seen.iter().filter(|(_, list)| list.len() > 1).collect();
+    // `note` and `notes` are texts of the project or the notes of the keys and the clips.
+    assert_eq!(
+        shared,
+        [
+            (&"note", &vec!["TextNotes", "Midi"]),
+            (&"notes", &vec!["TextNotes", "Notes"])
+        ]
+    );
+    let mut c = crate::controller::offline_controller();
+    let help = parse("help").unwrap().unwrap();
+    let (result, text) = crate::console_out::capture(|| help.run(&mut c));
+    assert_eq!((result, text.trim_end()), (Ok(()), HELP));
+    let help: std::collections::BTreeSet<&str> = HELP
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .collect();
+    let hidden: Vec<_> = seen.keys().filter(|word| !help.contains(**word)).collect();
+    // The help shows `quit`, and `del` only as a word of `marker`.
+    assert_eq!(hidden, [&"exit"]);
+    // Each help line starts with a command.
+    for line in HELP
+        .lines()
+        .filter(|line| line.starts_with("  ") && !line.starts_with("   "))
+    {
+        let names = line.split_whitespace().next().unwrap();
+        for word in names.split('|') {
+            assert!(seen.contains_key(word), "{line}");
+        }
+    }
+}

@@ -4,158 +4,194 @@ use super::*;
 
 #[test]
 fn reads_plugin_commands() {
-    assert_eq!(parse("plugins"), Ok(Some(ConsoleCommand::Plugins)));
+    assert_eq!(
+        parse("plugins"),
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::Plugins)))
+    );
     assert_eq!(
         parse("pluginfolders"),
-        Ok(Some(ConsoleCommand::PluginFolders))
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::PluginFolders)))
     );
     // An agent has the console too: only the user changes the folders.
     assert!(parse("pluginfolders add clap /tmp").is_err());
-    assert_eq!(parse("rescan"), Ok(Some(ConsoleCommand::Rescan)));
+    assert_eq!(
+        parse("rescan"),
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::Rescan)))
+    );
     assert_eq!(
         parse("addplugin 2 org.example.verb"),
-        Ok(Some(ConsoleCommand::AddPlugin(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::AddPlugin(
             ChannelTarget::Track(TrackId(2)),
             "org.example.verb".into()
-        )))
+        ))))
     );
     assert_eq!(
         parse("addplugin master 3"),
-        Ok(Some(ConsoleCommand::AddPlugin(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::AddPlugin(
             ChannelTarget::Master,
             "3".into()
-        )))
+        ))))
     );
     assert_eq!(
         parse("plugintrack 1"),
-        Ok(Some(ConsoleCommand::PluginTrack("1".into(), None)))
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::PluginTrack(
+            "1".into(),
+            None
+        ))))
     );
     assert_eq!(
         parse("window d4"),
-        Ok(Some(ConsoleCommand::DeviceWindow(DeviceId(4))))
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::DeviceWindow(
+            DeviceId(4)
+        ))))
     );
     assert_eq!(
         parse("window 3"),
-        Ok(Some(ConsoleCommand::InstrumentWindow(TrackId(3))))
+        Ok(Some(ConsoleCommand::Plugins(
+            PluginCommand::InstrumentWindow(TrackId(3))
+        )))
     );
     assert!(parse("addplugin 2").is_err());
     assert!(parse("window").is_err());
     assert_eq!(
         parse("isolate d4 on"),
-        Ok(Some(ConsoleCommand::Isolate(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::Isolate(
             PluginOwner::Device(DeviceId(4)),
             true
-        )))
+        ))))
     );
     assert_eq!(
         parse("restartplugin 2"),
-        Ok(Some(ConsoleCommand::RestartPlugin(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::RestartPlugin(
             PluginOwner::Instrument(TrackId(2))
-        )))
+        ))))
     );
     assert_eq!(
         parse("dropouts 3"),
-        Ok(Some(ConsoleCommand::Dropouts(PluginOwner::Instrument(
-            TrackId(3)
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::Dropouts(
+            PluginOwner::Instrument(TrackId(3))
         ))))
     );
     assert_eq!(
         parse("restartplugin d4 defaults"),
-        Ok(Some(ConsoleCommand::RestartPluginDefaults(
-            PluginOwner::Device(DeviceId(4))
+        Ok(Some(ConsoleCommand::Plugins(
+            PluginCommand::RestartPluginDefaults(PluginOwner::Device(DeviceId(4)))
         )))
     );
     assert!(parse("isolate d4").is_err());
     assert_eq!(
         parse("browse round bass"),
-        Ok(Some(ConsoleCommand::Browse("round bass".into())))
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::Browse(
+            "round bass".into()
+        ))))
     );
     assert_eq!(
         parse("browse"),
-        Ok(Some(ConsoleCommand::Browse(String::new())))
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::Browse(
+            String::new()
+        ))))
     );
     assert_eq!(
         parse("additem 4 2"),
-        Ok(Some(ConsoleCommand::AddItem(4, Some(TrackId(2)))))
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::AddItem(
+            4,
+            Some(TrackId(2))
+        ))))
     );
     assert_eq!(
         parse("additem 4 new"),
-        Ok(Some(ConsoleCommand::AddItem(4, None)))
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::AddItem(
+            4, None
+        ))))
     );
     assert!(parse("additem 0 new").is_err());
     assert_eq!(
         parse("previewitem 7"),
-        Ok(Some(ConsoleCommand::PreviewItem(7)))
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::PreviewItem(
+            7
+        ))))
     );
-    assert_eq!(parse("stoppreview"), Ok(Some(ConsoleCommand::StopPreview)));
+    assert_eq!(
+        parse("stoppreview"),
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::StopPreview)))
+    );
     for (text, on) in [("on", true), ("off", false)] {
         assert_eq!(
             parse(&format!("preview loudness {text}")),
-            Ok(Some(ConsoleCommand::PreviewLoudness(on)))
+            Ok(Some(ConsoleCommand::Browser(
+                BrowserCommand::PreviewLoudness(on)
+            )))
         );
     }
     assert!(parse("preview loudness").is_err());
-    assert_eq!(parse("cand"), Ok(Some(ConsoleCommand::Candidates)));
+    assert_eq!(
+        parse("cand"),
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::Candidates)))
+    );
     assert_eq!(
         parse("cand add sample:/my  kicks/a.wav"),
-        Ok(Some(ConsoleCommand::AddCandidate(
+        Ok(Some(ConsoleCommand::Browser(BrowserCommand::AddCandidate(
             "sample:/my  kicks/a.wav".into()
-        )))
+        ))))
     );
     assert_eq!(
         parse("cand del 2"),
-        Ok(Some(ConsoleCommand::RemoveCandidate(2)))
+        Ok(Some(ConsoleCommand::Browser(
+            BrowserCommand::RemoveCandidate(2)
+        )))
     );
     assert_eq!(
         parse("cand clear"),
-        Ok(Some(ConsoleCommand::ClearCandidates))
+        Ok(Some(ConsoleCommand::Browser(
+            BrowserCommand::ClearCandidates
+        )))
     );
     for wrong in ["cand add", "cand del", "cand del 0", "cand x"] {
         assert!(parse(wrong).is_err(), "{wrong}");
     }
     assert_eq!(
         parse("presets d4"),
-        Ok(Some(ConsoleCommand::Presets(PluginOwner::Device(
-            DeviceId(4)
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::Presets(
+            PluginOwner::Device(DeviceId(4))
         ))))
     );
     assert_eq!(
         parse("preset 2 3"),
-        Ok(Some(ConsoleCommand::Preset(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::Preset(
             PluginOwner::Instrument(TrackId(2)),
             3
-        )))
+        ))))
     );
     assert_eq!(
         parse("savepreset 2 Warm pad"),
-        Ok(Some(ConsoleCommand::SavePreset(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::SavePreset(
             PluginOwner::Instrument(TrackId(2)),
             "Warm pad".into()
-        )))
+        ))))
     );
     assert!(parse("savepreset 2").is_err());
     assert_eq!(
         parse("importsyx 2 /tmp/my bank.syx"),
-        Ok(Some(ConsoleCommand::ImportSysex(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::ImportSysex(
             PluginOwner::Instrument(TrackId(2)),
             PathBuf::from("/tmp/my bank.syx")
-        )))
+        ))))
     );
     assert_eq!(
         parse("exportsyx 2 voice.syx"),
-        Ok(Some(ConsoleCommand::ExportSysex(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::ExportSysex(
             PluginOwner::Instrument(TrackId(2)),
             PathBuf::from("voice.syx")
-        )))
+        ))))
     );
     assert!(parse("importsyx 2").is_err());
     assert_eq!(
         parse("vstpreset d3 load /tmp/My Lead.vstpreset"),
-        Ok(Some(ConsoleCommand::VstPreset(
+        Ok(Some(ConsoleCommand::Plugins(PluginCommand::VstPreset(
             PluginOwner::Device(DeviceId(3)),
             true,
             PathBuf::from("/tmp/My Lead.vstpreset")
-        )))
+        ))))
     );
     assert!(parse("vstpreset 2 copy x.vstpreset").is_err());
     assert!(parse("preset 2 0").is_err());
@@ -165,51 +201,73 @@ fn reads_plugin_commands() {
 fn reads_parameter_and_learn_commands() {
     assert_eq!(
         parse("param 3 4 800"),
-        Ok(Some(ConsoleCommand::Param(TrackId(3), 3, "800".into())))
+        Ok(Some(ConsoleCommand::Instruments(InstrumentCommand::Param(
+            TrackId(3),
+            3,
+            "800".into()
+        ))))
     );
     assert!(parse("param 3 0 1").is_err());
     assert_eq!(
         parse("params 3"),
-        Ok(Some(ConsoleCommand::Params(TrackId(3))))
+        Ok(Some(ConsoleCommand::Instruments(
+            InstrumentCommand::Params(TrackId(3))
+        )))
     );
     assert_eq!(
         parse("learn 3 4"),
-        Ok(Some(ConsoleCommand::Learn(TrackId(3), 3)))
+        Ok(Some(ConsoleCommand::Learn(LearnCommand::Learn(
+            TrackId(3),
+            3
+        ))))
     );
-    assert_eq!(parse("learn off"), Ok(Some(ConsoleCommand::LearnOff)));
-    assert_eq!(parse("learned"), Ok(Some(ConsoleCommand::Learned)));
+    assert_eq!(
+        parse("learn off"),
+        Ok(Some(ConsoleCommand::Learn(LearnCommand::LearnOff)))
+    );
+    assert_eq!(
+        parse("learned"),
+        Ok(Some(ConsoleCommand::Learn(LearnCommand::Learned)))
+    );
     assert_eq!(
         parse("mapkey q slot 2 3"),
-        Ok(Some(ConsoleCommand::MapKey(
+        Ok(Some(ConsoleCommand::Learn(LearnCommand::MapKey(
             "Q".into(),
             LearnTarget::LaunchSlot(TrackId(2), 2)
-        )))
+        ))))
     );
     assert_eq!(
         parse("mapkey F5 scene up"),
-        Ok(Some(ConsoleCommand::MapKey(
+        Ok(Some(ConsoleCommand::Learn(LearnCommand::MapKey(
             "F5".into(),
             LearnTarget::SceneUp
-        )))
+        ))))
     );
     assert_eq!(
         parse("mapkey 1 mute master"),
-        Ok(Some(ConsoleCommand::MapKey(
+        Ok(Some(ConsoleCommand::Learn(LearnCommand::MapKey(
             "1".into(),
             LearnTarget::Mute(ChannelTarget::Master)
-        )))
+        ))))
     );
     assert!(parse("mapkey notakey scene 1").is_err());
     assert!(parse("mapkey q volume 1").is_err());
     assert_eq!(
         parse("history -2"),
-        Ok(Some(ConsoleCommand::History(Some(-2))))
+        Ok(Some(ConsoleCommand::History(HistoryCommand::History(
+            Some(-2)
+        ))))
     );
     assert_eq!(
         parse("savetemplate My set"),
-        Ok(Some(ConsoleCommand::SaveTemplate("My set".into())))
+        Ok(Some(ConsoleCommand::Project(ProjectCommand::SaveTemplate(
+            "My set".into()
+        ))))
     );
-    assert_eq!(parse("template 2"), Ok(Some(ConsoleCommand::Template(1))));
+    assert_eq!(
+        parse("template 2"),
+        Ok(Some(ConsoleCommand::Project(ProjectCommand::Template(1))))
+    );
     assert!(parse("template 0").is_err());
 }
 
@@ -221,8 +279,10 @@ fn patch_load_takes_a_factory_name_with_spaces() {
         "patch d23 load factory:Spectral smear",
         r#"patch d23 load "factory:Spectral smear""#,
     ] {
-        let Ok(Some(ConsoleCommand::Patch(PatchOwner::Device(_), PatchCommand::Load(name)))) =
-            parse(line)
+        let Ok(Some(ConsoleCommand::Synth(SynthCommand::Patch(
+            PatchOwner::Device(_),
+            PatchCommand::Load(name),
+        )))) = parse(line)
         else {
             panic!("{line} must parse");
         };
@@ -230,16 +290,16 @@ fn patch_load_takes_a_factory_name_with_spaces() {
     }
     assert!(matches!(
         parse("patch 2 sample 1 /tmp/a word.wav"),
-        Ok(Some(ConsoleCommand::Patch(_, PatchCommand::Sample(0, path)))) if path == std::path::Path::new("/tmp/a word.wav")
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Patch(_, PatchCommand::Sample(0, path))))) if path == std::path::Path::new("/tmp/a word.wav")
     ));
 }
 
 #[test]
 fn reads_synth_fx_commands() {
-    use super::super::SynthFxCommand;
+    use super::super::synth_fx::SynthFxCommand;
     use sounder_dsp::synth2::Fx;
     let command = |words| match parse(words) {
-        Ok(Some(ConsoleCommand::SynthFx(TrackId(2), command))) => command,
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::SynthFx(TrackId(2), command)))) => command,
         other => panic!("{words}: {other:?}"),
     };
     assert_eq!(command("synthfx 2"), SynthFxCommand::List);
@@ -258,11 +318,11 @@ fn reads_synth_fx_commands() {
 
 #[test]
 fn reads_route_commands() {
-    use super::super::RouteCommand;
+    use super::super::route::RouteCommand;
     use crate::controller::RoutePreset;
     use sounder_core::route::Node;
     let command = |words| match parse(words) {
-        Ok(Some(ConsoleCommand::Route(TrackId(3), command))) => command,
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Route(TrackId(3), command)))) => command,
         other => panic!("{words}: {other:?}"),
     };
     assert_eq!(command("route 3"), RouteCommand::List);
@@ -303,10 +363,10 @@ fn reads_route_commands() {
 
 #[test]
 fn reads_wavetable_commands() {
-    use super::super::WavetableCommand;
+    use super::super::wavetable::WavetableCommand;
     use sounder_dsp::wavebank::TableForm;
     let command = |words| match parse(words) {
-        Ok(Some(ConsoleCommand::Wavetable(TrackId(2), command))) => command,
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Wavetable(TrackId(2), command)))) => command,
         other => panic!("{words}: {other:?}"),
     };
     assert_eq!(command("wavetable 2"), WavetableCommand::List);
@@ -391,14 +451,17 @@ fn reads_wavetable_commands() {
 
 #[test]
 fn reads_mod_routes() {
-    use super::super::{ModCommand, RouteOption};
+    use super::super::modulation::{ModCommand, RouteOption};
     assert_eq!(
         parse("mod 3"),
-        Ok(Some(ConsoleCommand::Mod(TrackId(3), ModCommand::List)))
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Mod(
+            TrackId(3),
+            ModCommand::List
+        ))))
     );
     assert_eq!(
         parse(r#"mod 3 add "LFO 1" "Filter 1 cutoff" 0.4 bipolar aux="Mod wheel""#),
-        Ok(Some(ConsoleCommand::Mod(
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Mod(
             TrackId(3),
             ModCommand::Add(
                 "LFO 1".into(),
@@ -409,11 +472,11 @@ fn reads_mod_routes() {
                     RouteOption::Aux(Some("Mod wheel".into())),
                 ]
             )
-        )))
+        ))))
     );
     assert_eq!(
         parse("mod 2 set 1 amount=-0.5 curve=0.3 aux=off off"),
-        Ok(Some(ConsoleCommand::Mod(
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Mod(
             TrackId(2),
             ModCommand::Set(
                 0,
@@ -424,15 +487,18 @@ fn reads_mod_routes() {
                     RouteOption::On(false),
                 ]
             )
-        )))
+        ))))
     );
     assert_eq!(
         parse("mod 2 remove 4"),
-        Ok(Some(ConsoleCommand::Mod(TrackId(2), ModCommand::Remove(3))))
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Mod(
+            TrackId(2),
+            ModCommand::Remove(3)
+        ))))
     );
     assert_eq!(
         parse("mod 2 lfo 3 rate=4 shape=square"),
-        Ok(Some(ConsoleCommand::Mod(
+        Ok(Some(ConsoleCommand::Synth(SynthCommand::Mod(
             TrackId(2),
             ModCommand::Modulator(
                 crate::controller::mods::Modulator::Lfo,
@@ -442,7 +508,7 @@ fn reads_mod_routes() {
                     ("shape".into(), "square".into())
                 ]
             )
-        )))
+        ))))
     );
     assert!(parse("mod 2 env 4 attack").is_err());
     assert!(parse("mod 2 remove 0").is_err());

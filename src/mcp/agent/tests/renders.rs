@@ -31,7 +31,7 @@ fn console_export_answers_when_the_file_is_done() {
     // Sounder waits for its end before it stops.
     let dir = sounder_test_dir::TestDir::new("wait-export");
     let file = dir.join("song.wav");
-    let Ok(Some(ConsoleCommand::Export(request))) =
+    let Ok(Some(ConsoleCommand::Project(ProjectCommand::Export(request)))) =
         console::parse(&format!("export {}", file.display()))
     else {
         panic!("export parses");

@@ -5,10 +5,42 @@ use std::path::PathBuf;
 use sounder_engine::TrackId;
 use sounder_model::ClipId;
 
-use super::ConsoleCommand;
+use super::Access;
 use super::args::{parse_clip, parse_number, parse_points, parse_track, quoted_words};
-use crate::console;
+use super::synth::SynthCommand;
 use crate::controller::{self, Controller};
+
+/// The help lines of this subject.
+pub(super) const HELP: &str =
+    "  wavetable <TRACK>   Show the user wavetables and remap curves of the Synth v2 of a track.
+  wavetable <TRACK> <OSC> import <PATH> [frames=N|cut=N]
+                      Import a WAV file as the table of oscillator OSC (1 to 3). The
+                      oscillator plays it at once. Without a form: the `clm` frame size,
+                      frames of 2048, one cycle of 256 to 4096 samples, else 64 frames
+                      cut from the sample at its pitch. frames=N: frames of N samples.
+                      cut=N: N frames cut from the sample.
+  wavetable <TRACK> <OSC> clip <CLIP> [frames=N|cut=N]
+                      Make the table of oscillator OSC from audio clip CLIP (for example c3).
+  wavetable <TRACK> <OSC> clear      Remove the table of oscillator OSC.
+  wavetable <TRACK> <OSC> remap <X:Y,X:Y...>|off  Set the curve of the Remap warp.
+  wavetable <TRACK> <OSC> factory [NAME]
+                      Put a factory table on oscillator OSC. Without a name: the list.
+  wavetable <TRACK> <OSC> formula \"<EXPR>\" [frames=N|frame=N]
+                      Fill the table with a formula: x is the phase (0 to 1), y the
+                      frame position (0 to 1), for example \"sin(2*pi*x)*(1-y)+(2*x-1)*y\".
+                      Functions: sin cos tan abs sign floor min max pow exp log sqrt
+                      select, names pi e rand, operators + - * / % ^ < <= > >= == !=
+                      && || ! and c ? a : b. frames=N: a new table of N frames (default
+                      64, 1 if the formula has no y). frame=N: change frame N only.
+  wavetable <TRACK> <OSC> morph crossfade|spectral [keys=1,8,...] [frames=N]
+                      Keep the key frames (default: all) and make the frames between
+                      them. frames=N: the new number of frames (default: the same).
+  wavetable <TRACK> <OSC> normalize|dc  Bring each frame to a peak of 1, or remove its DC.
+  wavetable <TRACK> <OSC> frame add|copy|remove <N>  Add a sine after frame N, copy
+                      frame N or remove it.
+  wavetable <TRACK> <OSC> stretch <AMOUNT>  Stretch the distances between the harmonics
+                      (-0.5 to 3) from 0 on the first frame to AMOUNT on the last frame.
+";
 
 /// A change of the user wavetables of a Synth v2 (console `wavetable`).
 /// The oscillators count from 0.
@@ -39,7 +71,7 @@ pub enum WavetableCommand {
 }
 
 /// Read the words after `wavetable`.
-pub(super) fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
+pub(super) fn parse_wavetable(rest: &str) -> Result<SynthCommand, String> {
     use sounder_dsp::wavebank::TableForm;
     let message = "Type `wavetable <TRACK>`, `wavetable <TRACK> <OSC> import <PATH>`, \
                    `wavetable <TRACK> <OSC> clip <CLIP>`, `wavetable <TRACK> <OSC> clear` \
@@ -85,7 +117,7 @@ pub(super) fn parse_wavetable(rest: &str) -> Result<ConsoleCommand, String> {
         ),
         _ => return Err(message.into()),
     };
-    Ok(ConsoleCommand::Wavetable(parse_track(track)?, command))
+    Ok(SynthCommand::Wavetable(parse_track(track)?, command))
 }
 
 /// The words of the editor edits of the console `wavetable`.
@@ -163,12 +195,11 @@ fn parse_wave_edit(osc: usize, word: &str, rest: &[String]) -> Result<WavetableC
 }
 
 /// Run a console `wavetable` command and show the tables of the track.
-pub(crate) fn run_wavetable(
+pub(super) fn run_wavetable(
     controller: &mut Controller,
     track: TrackId,
-    command: console::WavetableCommand,
+    command: WavetableCommand,
 ) -> Result<(), String> {
-    use console::WavetableCommand;
     use controller::mods::ModOwner;
 
     let owner = ModOwner::Track(track);
@@ -219,4 +250,21 @@ pub(crate) fn run_wavetable(
         say!("Osc {}: {table}{remap}", osc + 1);
     }
     Ok(())
+}
+
+impl WavetableCommand {
+    /// Tell what the command needs from an agent.
+    pub(super) fn access(&mut self) -> Access<'_> {
+        match self {
+            // This path has no check yet.
+            Self::Import(..) => Access::Free,
+            Self::List
+            | Self::Clip(..)
+            | Self::Clear(_)
+            | Self::Remap(..)
+            | Self::Factory(..)
+            | Self::Edit(..)
+            | Self::Morph(..) => Access::Free,
+        }
+    }
 }

@@ -3,11 +3,129 @@
 use sounder_core::level::gain_to_db;
 use sounder_engine::{ChannelTarget, MAX_FREQUENCY, MIN_FREQUENCY};
 
-use super::args::parse_number;
+use super::args::{parse_gain, parse_number};
+use super::{Access, Line, Subject, help};
 use crate::controller::{self, Controller, percent};
 use crate::views;
 
-pub(super) fn parse_frequency(value: &str) -> Result<f32, String> {
+/// The help lines of the test tone.
+pub(super) const HELP_TONE: &str = "\
+Test tone:
+  freq <HZ>           Set the tone frequency (20 to 20000 Hz).
+  vol <GAIN>          Set the tone volume (0 to 1). `vol 0` turns the tone off.
+  vol <DB>db          Set the tone volume in dB, for example `vol -12db`.
+";
+
+/// The help lines of this subject.
+pub(super) const HELP: &str = "\
+Other:
+  peak                Show the peak level since the last `peak` command.
+  info                Show the output device and the stream format.
+  cpu                 Show the CPU load of the engine, each track and each device, with the device peaks.
+  devices             Show the output devices.
+  help                Show this text.
+  quit                Stop Sounder.";
+
+/// A command of the program itself.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ProgramCommand {
+    /// Set the tone frequency in Hz.
+    Frequency(f32),
+    /// Set the tone volume as a linear gain.
+    Volume(f32),
+    /// Show the peak level.
+    Peak,
+    /// Show the output device and the stream format.
+    Info,
+    /// Show the CPU load of the engine and of each track.
+    Cpu,
+    /// Show the output devices.
+    Devices,
+    /// Show the help text.
+    Help,
+    /// Stop Sounder.
+    Quit,
+}
+
+impl Subject for ProgramCommand {
+    const WORDS: &'static [&'static str] = &[
+        "freq", "vol", "peak", "info", "cpu", "devices", "help", "quit", "exit",
+    ];
+
+    fn parse(line: &Line) -> Result<Option<Self>, String> {
+        Ok(Some(match (line.name, line.args.as_slice()) {
+            ("freq", [hz]) => Self::Frequency(parse_frequency(hz)?),
+            ("vol", [volume]) => Self::Volume(parse_gain(volume, 0.0)?),
+            ("peak", []) => Self::Peak,
+            ("info", []) => Self::Info,
+            ("cpu", []) => Self::Cpu,
+            ("devices", []) => Self::Devices,
+            ("help", []) => Self::Help,
+            ("quit" | "exit", []) => Self::Quit,
+            _ => return Ok(None),
+        }))
+    }
+
+    fn run(self, controller: &mut Controller) -> Result<(), String> {
+        match self {
+            Self::Frequency(hz) => {
+                controller.set_tone_frequency(hz);
+                Ok(())
+            }
+            Self::Volume(gain) => {
+                controller.set_tone_volume(gain);
+                Ok(())
+            }
+            Self::Peak => show_peak(controller),
+            Self::Info => {
+                print_info(controller);
+                Ok(())
+            }
+            Self::Cpu => {
+                print_cpu(controller);
+                Ok(())
+            }
+            Self::Devices => {
+                if let Err(error) = print_devices() {
+                    say!("Cannot read the devices: {error}");
+                }
+                Ok(())
+            }
+            Self::Help => {
+                say!("{}", help::HELP);
+                Ok(())
+            }
+            Self::Quit => Ok(()),
+        }
+    }
+
+    fn access(&mut self) -> Access<'_> {
+        match self {
+            Self::Quit => Access::Refused("Agents cannot stop Sounder."),
+            Self::Frequency(_)
+            | Self::Volume(_)
+            | Self::Peak
+            | Self::Info
+            | Self::Cpu
+            | Self::Devices
+            | Self::Help => Access::Free,
+        }
+    }
+}
+
+/// Show the peak level and the limiter.
+fn show_peak(controller: &mut Controller) -> Result<(), String> {
+    controller.tick();
+    let (peak, limiter) = controller.take_peak();
+    say!(
+        "Peak: {:.1} dBFS, limiter: {:.1} dB",
+        gain_to_db(peak),
+        gain_to_db(limiter)
+    );
+    Ok(())
+}
+
+fn parse_frequency(value: &str) -> Result<f32, String> {
     let hz: f32 = parse_number(value)?;
     if !(MIN_FREQUENCY..=MAX_FREQUENCY).contains(&hz) {
         return Err(format!(
@@ -17,7 +135,7 @@ pub(super) fn parse_frequency(value: &str) -> Result<f32, String> {
     Ok(hz)
 }
 
-pub(crate) fn print_info(controller: &Controller) {
+fn print_info(controller: &Controller) {
     let Some(device) = controller.device_info() else {
         say!("The audio output does not run.");
         return;
@@ -56,7 +174,7 @@ pub(crate) fn print_info(controller: &Controller) {
 }
 
 /// Show the CPU load of the engine (mean and peak over the last half second) and of each track.
-pub(crate) fn print_cpu(controller: &Controller) {
+fn print_cpu(controller: &Controller) {
     let load = controller.cpu_load();
     say!(
         "Engine: {} (peak {}), {} worker thread(s)",
@@ -121,7 +239,7 @@ fn peak_text(peak: f32) -> String {
 }
 
 /// Show the output devices. `*` marks the default device.
-pub fn print_devices() -> anyhow::Result<()> {
+pub(crate) fn print_devices() -> anyhow::Result<()> {
     let devices = controller::output_devices()?;
     if devices.is_empty() {
         say!("No output devices.");

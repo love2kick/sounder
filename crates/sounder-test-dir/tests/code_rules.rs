@@ -26,7 +26,7 @@ const SLACK: usize = 50;
 const FUNCTION_LIMIT: usize = 150;
 
 /// The number of functions over [`FUNCTION_LIMIT`]. It only gets smaller.
-const LONG_FUNCTIONS: usize = 28;
+const LONG_FUNCTIONS: usize = 25;
 
 /// The reason of a file that waits for its split.
 const TO_SPLIT: &str = "not split yet";
@@ -36,8 +36,6 @@ const TABLE: &str = "one table of presets, no logic";
 
 /// The files over [`FILE_LIMIT`]: path, lines of code, reason. A number only gets smaller.
 const LARGE_FILES: &[(&str, usize, &str)] = &[
-    ("src/console.rs", 1344, TO_SPLIT),
-    ("src/console_app.rs", 1239, TO_SPLIT),
     ("src/controller/mixing.rs", 1464, TO_SPLIT),
     ("src/controller/mod.rs", 1782, TO_SPLIT),
     ("src/controller/project.rs", 1066, TO_SPLIT),

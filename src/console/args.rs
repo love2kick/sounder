@@ -122,7 +122,7 @@ pub(super) fn parse_tempo(value: &str) -> Result<f64, String> {
     Ok(bpm)
 }
 
-pub fn parse_signature(value: &str) -> Result<TimeSignature, String> {
+pub(crate) fn parse_signature(value: &str) -> Result<TimeSignature, String> {
     let message =
         || format!("`{value}` is not a correct time signature. Type for example `4/4` or `6/8`.");
     let (numerator, denominator) = value.split_once('/').ok_or_else(message)?;
@@ -383,7 +383,7 @@ pub(super) fn parse_pad(value: &str) -> Result<usize, String> {
 
 /// Read an instrument: `synth`, `classic` (the first synth), `sampler`,
 /// `drums`, `rack`, or `none` for no instrument.
-pub fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
+pub(crate) fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
     match value {
         "none" => Ok(None),
         "synth" => Ok(Some(InstrumentKind::Synth2)),
@@ -402,7 +402,7 @@ pub fn parse_instrument(value: &str) -> Result<Option<InstrumentKind>, String> {
 
 /// Read an automation owner: a track (`3`), a slot (`TRACK:SCENE`, like
 /// `10:2`) or the envelopes of a timeline clip (`TRACK:cCLIP`, like `10:c4`).
-pub fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
+pub(crate) fn parse_owner(value: &str) -> Result<AutomationOwner, String> {
     match value.split_once(':') {
         Some((track, clip)) if clip.starts_with('c') => Ok(AutomationOwner::Clip(
             parse_track(track)?,
@@ -430,7 +430,7 @@ pub(super) fn parse_automation_target(value: &str) -> Result<AutomationTarget, S
 }
 
 /// Read an automation value: a number, a gain in dB (`-6db`), or `on` and `off` (1 and 0).
-pub fn parse_automation_value(value: &str) -> Result<f32, String> {
+pub(crate) fn parse_automation_value(value: &str) -> Result<f32, String> {
     match value {
         "on" => return Ok(1.0),
         "off" => return Ok(0.0),
@@ -449,7 +449,7 @@ pub fn parse_automation_value(value: &str) -> Result<f32, String> {
 /// # Errors
 ///
 /// Gives a message if the text is not a value of the parameter.
-pub fn parse_param_value(info: &ParamInfo, text: &str) -> Result<f32, String> {
+pub(super) fn parse_param_value(info: &ParamInfo, text: &str) -> Result<f32, String> {
     match text.parse::<f32>() {
         Ok(number) if info.unit != Unit::Percent => Ok(info.clamp(number)),
         _ => info
@@ -507,7 +507,7 @@ pub(super) fn quoted_words(line: &str) -> Result<Vec<String>, String> {
 }
 
 /// Give the description of parameter `index` (from 0) of a device or an instrument.
-pub(crate) fn param_of(
+pub(super) fn param_of(
     infos: &'static [ParamInfo],
     index: usize,
 ) -> Result<&'static ParamInfo, String> {
@@ -518,4 +518,22 @@ pub(crate) fn param_of(
             index + 1
         )
     })
+}
+
+/// Give the first word of a text and the rest after it, or `None` if no text follows.
+pub(super) fn next_word(text: &str) -> Option<(&str, &str)> {
+    text.trim_start().split_once(char::is_whitespace)
+}
+
+/// Give a path without the spaces and the quotes around it, or `None` for an empty path.
+pub(super) fn unquoted_path(text: &str) -> Option<PathBuf> {
+    let path = text.trim().trim_matches(|c| c == '"' || c == '\'');
+    (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// Read a number from 1. Give the index from 0.
+pub(super) fn parse_index(value: &str) -> Result<usize, String> {
+    parse_number::<usize>(value)?
+        .checked_sub(1)
+        .ok_or_else(|| "Numbers start at 1.".to_owned())
 }
