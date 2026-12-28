@@ -625,6 +625,7 @@ pub(super) const PICTURES: &[Picture] = &[
         1.25,
         View::Arrangement,
         |w| {
+            offer_new_version(w, false);
             press_key(w, Key::F1, Modifiers::NONE);
             live(w, 0.3);
             window_area(w, "Help")

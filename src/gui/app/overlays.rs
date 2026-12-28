@@ -40,6 +40,7 @@ impl SounderApp {
         self.palette(ctx, controller, actions, file_request);
         self.show_choosers(frame);
         self.whats_new_window(&frame.ctx);
+        self.show_updates(&frame.ctx, areas.free);
         self.show_editor_message();
         self.show_work_windows(frame);
         self.follow_pointer(&frame.ctx, areas);

@@ -96,6 +96,22 @@ impl SettingsUi {
                      that scrolls under the pointer changes no value. Off: the wheel only scrolls.",
                 );
             ui.end_row();
+
+            ui.label("New versions");
+            let allowed = &mut self.draft.updates.allowed;
+            let mut on = *allowed == Some(true);
+            if ui
+                .checkbox(&mut on, "Check for a new version at the start")
+                .hint(
+                    "At most one time each day, Sounder asks GitHub for the number of the latest \
+                     version. The request has no data about you or this computer. Help (F1) → \
+                     \"Check now\" checks at any time.",
+                )
+                .changed()
+            {
+                *allowed = Some(on);
+            }
+            ui.end_row();
         });
     }
 
@@ -111,5 +127,7 @@ impl SettingsUi {
         draft.heard_marks = new.heard_marks;
         draft.show_last_work = new.show_last_work;
         draft.wheel_knobs = new.wheel_knobs;
+        // Off as at the first start, but an answered question does not come again.
+        draft.updates.allowed = draft.updates.allowed.map(|_| false);
     }
 }

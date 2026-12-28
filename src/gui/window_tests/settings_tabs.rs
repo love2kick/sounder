@@ -183,6 +183,7 @@ fn the_tabs_have_all_settings_and_the_window_keeps_its_size() {
                 "Open the clip after a slot recording",
                 "Play steps on click",
                 "Mark the heard sounds",
+                "Check for a new version at the start",
             ],
         ),
     ];

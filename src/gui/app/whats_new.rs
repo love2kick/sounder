@@ -1,4 +1,4 @@
-//! The window "What's new".
+//! The window "What's new" and the check for a new version.
 
 use eframe::egui::{self, Key};
 
@@ -6,6 +6,7 @@ use super::SounderApp;
 use super::startup::window_from_env;
 use crate::gui::info::Hint;
 use crate::settings::Settings;
+use crate::updates::UpdateChoices;
 
 /// The "What's new" text: the first line names the version, each other line is one change.
 pub(in crate::gui) const WHATS_NEW: &str = include_str!("../whats_new.txt");
@@ -102,6 +103,21 @@ impl SounderApp {
             if self.settings.saved().whats_new_seen != title {
                 self.update_settings(move |s| s.whats_new_seen = title.clone());
             }
+        }
+    }
+
+    /// Show the question or the line about a new version in the `view`, and keep the answers
+    /// of the user in the settings.
+    pub(super) fn show_updates(&mut self, ctx: &egui::Context, view: egui::Rect) {
+        let mut choices = self.settings.saved().updates.clone();
+        self.updates.show(ctx, view, &mut choices);
+        self.keep_update_choices(choices);
+    }
+
+    /// Write changed choices about new versions into the settings.
+    pub(super) fn keep_update_choices(&mut self, choices: UpdateChoices) {
+        if choices != self.settings.saved().updates {
+            self.update_settings(move |s| s.updates = choices.clone());
         }
     }
 }

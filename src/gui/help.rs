@@ -7,6 +7,9 @@ use eframe::egui::{self, Ui};
 
 use super::commands;
 use super::shortcuts::{self, Shortcut};
+use super::ui_driver::person_only;
+use super::updates::UpdatesUi;
+use crate::updates::UpdateChoices;
 
 /// The tab with all keys.
 const ALL: &str = "All";
@@ -78,8 +81,14 @@ impl HelpUi {
         self.tab = tabs().into_iter().find(|tab| *tab == place).unwrap_or(ALL);
     }
 
-    /// Show the window. Give the shortcut of a key button that the user clicked.
-    pub fn show(&mut self, ctx: &egui::Context) -> Option<Shortcut> {
+    /// Show the window. Give the shortcut of a key button that the user clicked. "Check now"
+    /// uses `updates` and changes `choices`.
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        updates: &mut UpdatesUi,
+        choices: &mut UpdateChoices,
+    ) -> Option<Shortcut> {
         let mut open = self.open;
         let mut run = None;
         // At the right side at half the width: the work area at the left stays free.
@@ -91,7 +100,10 @@ impl HelpUi {
             .max_width(screen.width() / 2.0 - 8.0)
             .constrain(true)
             .show(ctx, |ui| {
-                ui.weak(format!("Sounder {}", env!("CARGO_PKG_VERSION")));
+                ui.horizontal(|ui| {
+                    ui.weak(format!("Sounder {}", env!("CARGO_PKG_VERSION")));
+                    person_only(ui, |ui| updates.check_row(ui, choices));
+                });
                 ui.horizontal_wrapped(|ui| {
                     for tab in tabs() {
                         ui.selectable_value(&mut self.tab, tab, tab);

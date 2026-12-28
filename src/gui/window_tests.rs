@@ -138,6 +138,7 @@ mod tool_panels;
 mod transport_bar;
 mod try_sample;
 mod try_sound;
+mod updates;
 mod value_texts;
 mod vocoder_panel;
 mod warp_quality;

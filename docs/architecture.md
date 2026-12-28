@@ -24,6 +24,7 @@ The text names the development phase that added or measured a function
 - [The cost of a block](#the-cost-of-a-block)
 - [Real-time priority](#real-time-priority)
 - [Stop by the system](#stop-by-the-system)
+- [Check for a new version](#check-for-a-new-version)
 - [Console on Windows](#console-on-windows)
 - [Open event on macOS](#open-event-on-macos)
 - [CPU load](#cpu-load)
@@ -835,6 +836,27 @@ The lock file of an autosave has the process ID and the start time of the proces
 (`src/process_mark.rs`). The system uses IDs again, but not with the same start time. A lock file of
 version 0.6.0 has only the ID: then the name of the process decides. Version 0.6.0 cannot read the
 new lock file.
+
+## Check for a new version
+
+`src/updates.rs` has the version numbers, the parts of the answer and the choices of the user
+(`UpdateChoices` in the settings file). `src/updates/request.rs` has the request. `src/gui/updates.rs` has
+the question, the line, the window with the text and "Check now".
+
+- Only `gui::run` turns the check on (`UpdatesUi::for_run`), and not with `--no-audio` or `SOUNDER_SCREENSHOT`. The
+  console, the MCP server and an export never reach this code. The window tests give their own answers.
+- Before a "Yes" (`allowed: Some(true)`) only "Check now" sends a request. `last_day` changes before the request,
+  so a check without a network counts too.
+- The request runs on the thread `sounder-updates`. Nothing waits for the thread, also not the end of the program.
+- `ureq` sends the request with `rustls`, `ring` and the root certificates of `webpki-roots`: no system package, no
+  CMake. The limits: 5 s for the connection, 10 s for each request, 512 KiB for the answer, 3 redirects, and only to
+  `https://api.github.com/` and `https://github.com/`.
+- The answer is untrusted data. Sounder reads the tag and the text. The tag must be `v` and three or four numbers.
+  The address of the download page is a constant and this number, not a link of the answer. The text loses its
+  control characters, ends after 6000 characters and shows in a label, which makes no links.
+- GitHub gives the release that it marks as "latest", without drafts and pre-releases.
+- The line lies over the view (`egui::Area`), so it moves no control. It is `person_only`: the window tools
+  of an agent cannot use it.
 
 ## Console on Windows
 
@@ -2514,6 +2536,7 @@ Start, files and settings of the program, in `src/`.
 | `src/process_mark.rs` | The mark of a running Sounder in a lock file |
 | `src/stop_watch.rs`, `src/stop_watch/windows.rs` | The stop by the system: signals, end of the session, closed console |
 | `src/windows_console.rs` | The console window on Windows |
+| `src/updates.rs`, `src/updates/request.rs` | The check for a new version: version numbers, the answer, the choices; the request to GitHub |
 | `src/audio_edit.rs`, `src/warp_render.rs`, `src/midi_file.rs`, `src/kit.rs` | Edits of audio in a clip, warp renders, MIDI files, drum kits |
 | `src/demo.rs` | Finds the demo folder |
 
@@ -2606,6 +2629,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/menus/` | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
 | `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
 | `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` (keys of one view, for the Help list) |
+| `src/gui/updates.rs` | The question of the first start, the line about a new version, "Check now" |
 | `src/gui/info.rs` | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/again.rs` | "Again": the last command for another clip, track or device |
 | `src/gui/chooser.rs` | The frame of the windows with a search and a list: keys, place, rank, rows |

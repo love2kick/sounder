@@ -38,6 +38,9 @@ folder). The details for all systems are in the
 [user guide, section 1](docs/user-guide.md#1-install). You can also [build Sounder](#build-and-run) from the
 source code.
 
+**Network:** Sounder sends no data about you. If you say yes at the first start, it asks GitHub at most one time each
+day for the number of the latest version ([user guide](docs/user-guide.md#check-for-a-new-version)).
+
 ## Key features
 
 - Session view with clips and scenes, Arrangement view with a timeline.

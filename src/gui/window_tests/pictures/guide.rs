@@ -10,6 +10,7 @@ use egui::{Align2, FontId, LayerId, Order, vec2};
 
 use super::features::wide;
 use super::*;
+use crate::gui::window_tests::updates::offer_new_version;
 
 /// All pictures of the guide.
 pub(super) fn all() -> impl Iterator<Item = &'static Picture> {

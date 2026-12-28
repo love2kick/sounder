@@ -654,6 +654,37 @@ list again, open the Help window (F1) and click "What's new".
 ![The window What's new](images/guide-window-whats-new.png)
 *"More…" shows all changes.*
 
+### Check for a new version
+
+At the first start, a line at the bottom left of the view asks: "Check for a new version of Sounder
+one time each day?" The line stays until you answer. You can work without an answer.
+
+- "Yes": Sounder checks now, and then at the start on each new day.
+- "No": Sounder sends no request, and does not ask again.
+- To change the answer, use Settings → General → "Check for a new version at the start".
+- To check at any time, open the Help window (F1) and click "Check now". The result shows next to the
+  button.
+
+If there is a new version, a line shows "Version 0.7.0 is available" with these buttons:
+
+| Button                 | Function                                                         |
+|------------------------|------------------------------------------------------------------|
+| What's new             | Shows the text of the new version.                               |
+| Open the download page | Opens the page of the version on GitHub in your browser.         |
+| Skip this version      | Shows no line for this version again. The next version shows a line. |
+| ×                      | Closes the line. The check of another day shows it again.        |
+
+![The line about a new version over the view](images/guide-window-new-version.png)
+*The line about a new version at the bottom left of the view.*
+
+- Sounder downloads and installs nothing. To update, see [Install](#1-install).
+- The request goes to `api.github.com`. It has only the program name "Sounder", without its version, and no
+  data about you or your computer. As for each web page, GitHub sees the network address of your connection.
+- Sounder uses the proxy of the system variables `ALL_PROXY`, `HTTPS_PROXY` and `HTTP_PROXY`.
+- Without a network, the check of the start shows no message, and the next try is on another day. The
+  check never delays the start or the end of Sounder.
+- The console mode, `--mcp`, `--no-audio` and exports send no request.
+
 ### Info view
 
 The info view is the line above the status bar. It tells what the control
@@ -7285,6 +7316,7 @@ Tab "General":
 | Browser                  | "Mark the heard sounds" (on by default): a "✓" at each row of the browser that you heard in this run. |
 | Notes                    | "Show the last work in Notes" (on by default): the window "Notes" (F3) shows the last 5 edits before the last save. |
 | Mouse wheel              | "The mouse wheel turns knobs" (on by default): the wheel turns the knob, the slider or the handle of a graph under the pointer. Off: the wheel only scrolls. |
+| New versions             | "Check for a new version at the start" (off until you answer the question of the first start): at most one request to GitHub each day. See [Check for a new version](#check-for-a-new-version). |
 
 - A change of the output device, the block size, the sample rate or the
   worker threads starts the audio output again. The transport continues at
@@ -7384,7 +7416,8 @@ Press F1 (or click "Help" in the status bar) to see this list in the window.
 The Help window opens at the right half of the window. It has a tab for each part of the window (Global, Session,
 Arrangement, Clip editor, Device panel, Piano and others) and a tab with the
 console commands. Type words into "Search" to filter the lists. Click the keys
-of a global shortcut to run it. Press Ctrl+Shift+P to find any command by its
+of a global shortcut to run it. "Check now" at the top looks for a
+[new version](#check-for-a-new-version). Press Ctrl+Shift+P to find any command by its
 name (see [Command palette](#command-palette)).
 Escape closes the floating window that opened last or that got the last click:
 Help, Messages, Settings, Undo history, Notes, Mappings and MIDI. After a click in
@@ -8239,6 +8272,7 @@ A measured loop to make a sound like a sample:
     window tool.
   - An agent cannot use the agent panel ("Pause agent", "Ask the agent",
     "Stop") and the proposal bar. Only you can.
+  - An agent cannot use the lines about a new version and "Check now".
   - An agent cannot start a plugin scan: not with "Rescan plugins", the command
     palette or the Settings window.
   - A console line that an agent types into the command palette gets the

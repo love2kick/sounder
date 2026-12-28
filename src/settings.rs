@@ -21,6 +21,7 @@ use crate::browser::sort::SortOrder;
 use crate::browser::uses::Uses;
 use crate::candidates::MAX_CANDIDATES;
 use crate::monitor_choices::{DEFAULT_DIM, MonitorChoices};
+use crate::updates::UpdateChoices;
 
 /// The name of the settings file.
 const FILE_NAME: &str = "settings.ron";
@@ -597,6 +598,8 @@ pub struct Settings {
     /// The first line of the "What's new" text that the user saw last. Another
     /// line opens the "What's new" window at the start.
     pub whats_new_seen: String,
+    /// The choices about the check for a new version.
+    pub updates: UpdateChoices,
     /// Tells if the window runs the MCP server for AI agents (Settings → Agents). Off by default.
     pub agent_server: bool,
     /// The port of the MCP server on `127.0.0.1`.
@@ -774,6 +777,7 @@ impl Default for Settings {
             candidates: Vec::new(),
             recent: Vec::new(),
             whats_new_seen: String::new(),
+            updates: UpdateChoices::default(),
             agent_server: false,
             agent_port: DEFAULT_AGENT_PORT,
             agent_token: String::new(),

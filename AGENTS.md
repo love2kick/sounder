@@ -56,6 +56,7 @@ Modules of the program (`src/`):
 | `browser.rs`, `presets.rs`, `factory_presets.rs`, `kit.rs` | Browser catalog, preset files, factory presets, drum kits. |
 | `program_folder.rs` | Finds the folders that come with the program (demo, presets, impulses, plugins). |
 | `process_mark.rs`, `stop_watch.rs`, `windows_console.rs` | Lock files, the stop by the system, the console window on Windows. |
+| `updates.rs` | The check for a new version: version numbers, the request to GitHub. |
 | `settings.rs`, `midi_io.rs`, `midi_file.rs`, `warp_render.rs`, `audio_edit.rs` | Settings file, MIDI ports, MIDI files, warp renders, audio edits. |
 
 Other folders: `presets/` (factory presets), `demo/` (demo songs and their

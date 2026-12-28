@@ -143,6 +143,7 @@ mod transfer_picture;
 mod transport;
 mod tuner_panel;
 mod ui_driver;
+mod updates;
 mod utility_panel;
 mod vocoder_panel;
 mod wake_watch;
@@ -169,7 +170,7 @@ use crate::controller::Controller;
 /// Open the window and run it until the user closes it.
 ///
 /// `saved` are the settings of the settings file at `settings_path`. The
-/// Settings window changes them.
+/// Settings window changes them. `online` tells if the window can check for a new version.
 ///
 /// # Errors
 ///
@@ -178,19 +179,22 @@ pub fn run(
     controller: Controller,
     saved: crate::settings::Settings,
     settings_path: Option<PathBuf>,
+    online: bool,
 ) -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: window_state::main_builder(saved.window.as_ref(), window_size_from_env()),
         ..Default::default()
     };
     let settings = SettingsUi::new(saved, settings_path);
-    main_loop::run(options, |context| {
+    main_loop::run(options, move |context| {
         settings::apply_look(&context.egui_ctx, settings.saved());
         fonts::add_symbol_fonts(&context.egui_ctx);
         settings::apply_interface(&context.egui_ctx, settings.saved());
         let ctx = context.egui_ctx.clone();
         crate::stop_watch::start(move || ctx.request_repaint());
-        SounderApp::new(controller, settings)
+        let mut app = SounderApp::new(controller, settings);
+        app.updates = updates::UpdatesUi::for_run(online);
+        app
     })
     .map_err(|error| anyhow::anyhow!("cannot open the window: {error}. Try `--console`."))
 }

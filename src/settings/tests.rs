@@ -58,6 +58,11 @@ fn save_and_load_round_trip() {
         open_recorded_clip: false,
         play_frame_rate: 60,
         play_steps: false,
+        updates: UpdateChoices {
+            allowed: Some(false),
+            last_day: 20_815,
+            skipped: "0.6.3".into(),
+        },
         user_folders: vec!["/music/samples".into()],
         favorites: vec!["effect:eq".into()],
         recent: vec!["instrument:synth".into()],
@@ -107,6 +112,14 @@ fn missing_values_get_defaults_and_bad_values_are_fixed() {
     assert_eq!(settings.stream_threshold, DEFAULT_STREAM_THRESHOLD);
     assert_eq!(settings.output_device, None);
     assert_eq!(settings.eq_start_points, 5);
+}
+
+/// Phase 240: an old file has no answer about new versions, so the question shows one time.
+#[test]
+fn an_old_file_has_no_answer_about_new_versions() {
+    let path = temp_file("no-updates.ron");
+    fs::write(&path, "(theme: Light, whats_new_seen: \"Sounder 0.6.0\")").unwrap();
+    assert_eq!(Settings::load(&path).unwrap().updates.allowed, None);
 }
 
 /// Phase 143: `mixer_narrow` of an old file has no use now. The file loads.

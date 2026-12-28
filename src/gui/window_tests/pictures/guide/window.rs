@@ -134,6 +134,22 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-window-new-version",
+        Song::Neon,
+        VIEW,
+        1.75,
+        View::Arrangement,
+        |w| {
+            offer_new_version(w, true);
+            wait_for(w, "the line", |w| shows_text(w, "Version 0.7.0"));
+            live(w, 0.4);
+            let line = text_rect(w, "Version 0.7.0");
+            let close = nearest_rect(w, "×", line.right_center());
+            around(&[line, close], 24.0)
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-window-info",
         Song::Neon,
         VIEW,

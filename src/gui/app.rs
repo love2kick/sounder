@@ -71,7 +71,7 @@ use crate::gui::session::SessionUi;
 use crate::gui::settings::SettingsUi;
 use crate::gui::{
     again, agents, automation_chooser, browser, detail, devices, engine_load, help, messages,
-    monitor, notes, palette, plugin_params, screenshot, sound_chooser, tabs, wake_watch,
+    monitor, notes, palette, plugin_params, screenshot, sound_chooser, tabs, updates, wake_watch,
     wave_editor, window_state,
 };
 #[cfg(test)]
@@ -157,6 +157,8 @@ pub(super) struct SounderApp {
     pub(super) sounds: sound_chooser::SoundChooser,
     /// The window "What's new".
     pub(super) whats_new: WhatsNew,
+    /// The check for a new version. [`super::run`] turns it on.
+    pub(super) updates: updates::UpdatesUi,
     /// The notes: the button, the field and the window.
     pub(super) notes: notes::NotesUi,
     /// "Dim", "Mono", "Ref" and the window "Reference".
@@ -208,6 +210,7 @@ impl SounderApp {
         session.mixer_row = saved.session_mixer_row;
         let mut app = Self {
             whats_new: WhatsNew::at_start(saved),
+            updates: updates::UpdatesUi::new(None),
             shown_project: ShownProject::new(&controller),
             controller: Some(controller),
             meters: Meters::new(),

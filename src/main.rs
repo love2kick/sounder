@@ -36,6 +36,7 @@ mod project_views;
 mod sample_info;
 mod settings;
 mod stop_watch;
+mod updates;
 #[cfg(test)]
 mod value_texts;
 mod views;
@@ -245,7 +246,7 @@ fn run() -> anyhow::Result<()> {
         console_app::run(controller);
         Ok(())
     } else {
-        gui::run(controller, saved, settings_path)
+        gui::run(controller, saved, settings_path, !cli.no_audio)
     }
 }
 
