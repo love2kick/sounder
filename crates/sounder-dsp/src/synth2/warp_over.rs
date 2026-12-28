@@ -16,7 +16,7 @@
 //! - An oscillator without a warp with corners keeps its samples: the
 //!   history only delays them. An oscillator that modulates an oversampled one
 //!   (FM, AM, RM, a phase link) gives a sample for both half frames.
-//! - A note keeps the mode of its start ([`super::SynthVoice::over`]): a move of
+//! - A note keeps the mode of its start ([`super::voice::SynthVoice::over`]): a move of
 //!   the switch does not change a note that sounds. A note that starts in a voice
 //!   that still sounds (mono) moves the phases, so the wave goes on.
 
@@ -203,7 +203,7 @@ fn wrap(phase: f32) -> f32 {
 }
 
 /// Run the unison copies of one oscillator for one frame like
-/// [`super::run_copies_with_mod`], with the wave function `sample(half, copy,
+/// `run_copies_with_mod` of [`super::osc_run`], with the wave function `sample(half, copy,
 /// phase, increment)`. Give the sums at the start and in the middle of the frame.
 #[inline(always)]
 fn run_pairs(
@@ -316,7 +316,7 @@ impl SynthVoice {
             }
             let o = &self.block.oscs[osc];
             let [mono, left, right, _] = if o.needed && o.warp.corners {
-                history.filtered(input.frame.warp_taps)
+                history.filtered(&input.frame.tables.warp_taps)
             } else {
                 history.delayed()
             };
@@ -450,14 +450,14 @@ impl SynthVoice {
         let osc = m.base.osc;
         let o = &self.block.oscs[osc];
         let (phases, increments) = (&mut self.phases[osc], &self.increments[osc]);
-        let table = input.frame.table(osc, o.table);
+        let table = input.frame.tables.table(osc, o.table);
         if !o.warp.on {
             return run_pairs(m, phases, increments, o, wrapped, |_, _, t, increment| {
                 o.wave.sample(t, increment, o.shape, table)
             });
         }
         let (table, position) = o.wave.warp_table(table, o.shape);
-        let remap = &input.frame.remaps[osc];
+        let remap = &input.frame.tables.remaps[osc];
         let spread = self.block.warp_spread;
         // One loop for each kind of table: the reads need no switch.
         macro_rules! run {

@@ -9,6 +9,44 @@ use super::{Synth2, noise};
 use crate::instrument;
 use crate::instrument::{Voice, velocity_gain};
 
+/// The held keys of the mono modes, the newest last.
+#[derive(Default)]
+pub(super) struct HeldKeys {
+    keys: [u8; 16],
+    count: usize,
+}
+
+impl HeldKeys {
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.count = 0;
+    }
+
+    /// Give the key that went down last.
+    fn newest(&self) -> Option<u8> {
+        self.keys[..self.count].last().copied()
+    }
+
+    /// Make `key` the newest key. A key that has no place is not held.
+    fn push(&mut self, key: u8) {
+        self.remove(key);
+        if self.count < self.keys.len() {
+            self.keys[self.count] = key;
+            self.count += 1;
+        }
+    }
+
+    fn remove(&mut self, key: u8) {
+        if let Some(position) = self.keys[..self.count].iter().position(|&k| k == key) {
+            self.keys.copy_within(position + 1..self.count, position);
+            self.count -= 1;
+        }
+    }
+}
+
 impl Synth2 {
     /// The number of voices that the polyphony allows.
     pub(super) fn voice_limit(&self) -> usize {
@@ -37,7 +75,7 @@ impl Synth2 {
 
     /// Start the note of voice `index`: the glide from `glide_from` (a pitch),
     /// the filter and mod envelopes, the LFOs and the random value.
-    pub(super) fn begin(&mut self, index: usize, glide_from: Option<f32>) {
+    fn begin(&mut self, index: usize, glide_from: Option<f32>) {
         let random = self.next_random();
         let p = |i: usize| self.ramps.target(i);
         let glide_time = p(GLIDE_TIME);
@@ -71,7 +109,7 @@ impl Synth2 {
         }
         voice
             .note_bend
-            .set_target_in(self.note_bend[usize::from(voice.state.note)], 0);
+            .set_target_in(self.notes.bend(usize::from(voice.state.note)), 0);
         voice.age = 0;
         voice.random = random;
         voice.noise_place = (0.5 + 0.5 * random) * (noise::LENGTH - 1) as f32;
@@ -95,11 +133,20 @@ impl Synth2 {
     }
 
     /// Give the pitch to glide from for a new note, or `None` for no glide.
-    pub(super) fn glide_from(&self, another_held: bool) -> Option<f32> {
+    fn glide_from(&self, another_held: bool) -> Option<f32> {
         match self.ramps.target(GLIDE) as usize {
             1 => self.last_note,
             2 if another_held => self.last_note,
             _ => None,
+        }
+    }
+
+    /// Give the time of a pitch change without a new note start in seconds.
+    fn legato_time(&self) -> f32 {
+        if self.ramps.target(GLIDE) >= 1.0 {
+            self.ramps.target(GLIDE_TIME)
+        } else {
+            0.0
         }
     }
 
@@ -122,19 +169,11 @@ impl Synth2 {
     }
 
     pub(super) fn mono_note_on(&mut self, pitch: u8, velocity: u8) {
-        let another_held = self.held_count > 0;
-        self.remove_held(pitch);
-        if self.held_count < self.held.len() {
-            self.held[self.held_count] = pitch;
-            self.held_count += 1;
-        }
+        let another_held = !self.held.is_empty();
+        self.held.push(pitch);
         let legato = self.ramps.target(VOICE_MODE) >= 2.0 && another_held;
         let from = self.glide_from(another_held);
-        let legato_time = if self.ramps.target(GLIDE) >= 1.0 {
-            self.ramps.target(GLIDE_TIME)
-        } else {
-            0.0
-        };
+        let legato_time = self.legato_time();
         self.clock += 1;
         let voice = &mut self.voices[0];
         if voice.state.amp.is_idle() {
@@ -159,45 +198,79 @@ impl Synth2 {
         }
     }
 
-    fn remove_held(&mut self, pitch: u8) {
-        if let Some(position) = self.held[..self.held_count]
-            .iter()
-            .position(|&k| k == pitch)
-        {
-            self.held
-                .copy_within(position + 1..self.held_count, position);
-            self.held_count -= 1;
-        }
-    }
-
     pub(super) fn mono_note_off(&mut self, pitch: u8) {
-        self.remove_held(pitch);
+        self.held.remove(pitch);
         let sustain = self.expression.sustain;
-        let voice = &mut self.voices[0];
+        let voice = &self.voices[0];
         if !voice.state.held || voice.state.note != pitch {
             return;
         }
-        if self.held_count > 0 {
+        if let Some(previous) = self.held.newest() {
             // Go back to the newest key that is still down, without a new attack.
-            let previous = self.held[self.held_count - 1];
+            let time = self.legato_time();
+            let voice = &mut self.voices[0];
             voice.state.note = previous;
-            let time = if self.ramps.target(GLIDE) as usize > 0 {
-                self.ramps.target(GLIDE_TIME)
-            } else {
-                0.0
-            };
             voice
                 .glide
                 .set_target(f32::from(previous), time, self.sample_rate);
             self.last_note = Some(f32::from(previous));
             return;
         }
+        let voice = &mut self.voices[0];
         voice.state.held = false;
         if sustain {
             voice.state.sustained = true;
         } else {
             voice.state.amp.gate_off();
             voice.release_mods();
+        }
+    }
+
+    /// Start the notes of stolen voices after their fast release.
+    #[inline]
+    pub(super) fn start_waiting(&mut self) {
+        let mut waiting = self.live;
+        while waiting != 0 {
+            let index = waiting.trailing_zeros() as usize;
+            waiting &= waiting - 1;
+            let voice = &mut self.voices[index];
+            let waits = voice.state.pending.is_some();
+            instrument::start_pending(voice);
+            if waits && voice.state.pending.is_none() {
+                let held = self.voices.iter().any(|v| v.state.held);
+                let from = self.glide_from(held);
+                self.begin(index, from);
+            }
+        }
+    }
+
+    /// Set the pitch bend of the voices that play `pitch` to the bend of the note.
+    pub(super) fn bend_note(&mut self, pitch: u8) {
+        let semitones = self.notes.bend(usize::from(pitch & 127));
+        for voice in &mut self.voices {
+            if voice.state.note == pitch && !voice.state.amp.is_idle() {
+                voice.note_bend.set_target(semitones);
+            }
+        }
+    }
+
+    /// End the notes that only the sustain pedal holds.
+    pub(super) fn release_sustained(&mut self) {
+        let ended = if self.mono() {
+            let voice = &mut self.voices[0];
+            let ended = voice.state.sustained && self.held.is_empty();
+            voice.state.sustained = false;
+            if ended {
+                voice.state.amp.gate_off();
+            }
+            u64::from(ended)
+        } else {
+            instrument::release_sustained(&mut self.voices)
+        };
+        for (index, voice) in self.voices.iter_mut().enumerate() {
+            if ended & (1 << index) != 0 {
+                voice.release_mods();
+            }
         }
     }
 }

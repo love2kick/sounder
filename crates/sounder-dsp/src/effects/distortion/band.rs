@@ -125,9 +125,24 @@ impl Band {
         (changed, solo, fresh): (Changes, bool, bool),
         rate: f32,
     ) {
-        let index = self.index;
-        let state = ramps.get(index.state);
         let was_active = self.is_active() && !fresh;
+        self.set_switches(ramps.get(self.index.state), solo, fresh, rate);
+        let starts = self.start_sound(self.wanted(ramps), was_active, rate);
+        self.tone.plan(ramps, self.index, (changed, starts), rate);
+        if self.tone.fourfold.plan(ramps.get(OVERSAMPLING), starts) {
+            (self.chains.iter_mut()).for_each(|chain| chain.quarters.reset());
+        }
+        if self.is_active() {
+            self.shape(ramps, (changed, starts, !was_active, fresh), rate);
+        }
+        self.set_gains(ramps);
+        if fresh {
+            self.settle();
+        }
+    }
+
+    /// Set the fades of the state of the band and of a solo of another band.
+    fn set_switches(&mut self, state: f32, solo: bool, fresh: bool, rate: f32) {
         for (switch, on) in [
             (&mut self.engaged, state != STATE_BYPASS),
             (&mut self.sounding, state != STATE_MUTE),
@@ -138,50 +153,40 @@ impl Band {
             }
             switch.set(on);
         }
-        let wanted = self.wanted(ramps);
-        let mut starts = false;
-        if self.is_active() {
-            if !was_active {
-                self.voice = Switch::new(true, rate);
-                starts = true;
-            } else if self.voice.is_off() {
-                self.voice.set(true);
-                starts = true;
-            } else {
-                self.voice.set(wanted == self.tone.running);
-            }
-        }
-        if starts {
-            self.tone.running = wanted;
-            self.chains = [Chain::default(); 2];
-        }
-        self.tone.plan(ramps, index, (changed, starts), rate);
-        if self.tone.fourfold.plan(ramps.get(OVERSAMPLING), starts) {
-            (self.chains.iter_mut()).for_each(|chain| chain.quarters.reset());
-        }
-        if self.is_active() {
-            self.shape(ramps, (changed, starts, !was_active, fresh), rate);
-        }
-        self.width.to = ramps.get(index.width);
+    }
 
-        let voiced = self.voice.skip(PART);
+    /// Start the sound `wanted` if nobody hears the old one now, or fade the old
+    /// one out. Tell if the chains start again.
+    fn start_sound(&mut self, wanted: Voicing, was_active: bool, rate: f32) -> bool {
+        if !self.is_active() {
+            return false;
+        }
+        if !was_active {
+            self.voice = Switch::new(true, rate);
+        } else if self.voice.is_off() {
+            self.voice.set(true);
+        } else {
+            self.voice.set(wanted == self.tone.running);
+            return false;
+        }
+        self.tone.running = wanted;
+        self.chains = [Chain::default(); 2];
+        true
+    }
+
+    /// Set the gains and the width for the end of the next part.
+    fn set_gains(&mut self, ramps: &Ramps<PARAM_COUNT>) {
+        let index = self.index;
+        self.width.to = ramps.get(index.width);
+        self.tone.voiced.to = self.voice.skip(PART);
         let sound = self.sounding.skip(PART) * self.heard.skip(PART);
         let mix = ramps.get(index.mix) * self.engaged.skip(PART);
         let level = db_to_gain(ramps.get(index.level)) * mix * sound;
+        self.dry.to = (1.0 - mix) * sound;
+        self.through.to = self.heard.skip(0);
         let (left, right) = constant_power_pan(ramps.get(index.pan));
-        let targets = [
-            (&mut self.tone.voiced, voiced),
-            (&mut self.dry, (1.0 - mix) * sound),
-            (&mut self.through, self.heard.skip(0)),
-        ];
-        for (glide, value) in targets {
-            glide.to = value;
-        }
         for (glide, pan) in self.wet.iter_mut().zip([left, right]) {
             glide.to = level * pan;
-        }
-        if fresh {
-            self.settle();
         }
     }
 
@@ -345,18 +350,12 @@ impl Band {
                     .distort(chain, &piece[..count], at, &mut out[place.clone()]);
             }
             if has_feedback {
-                for (chain, (tap, out)) in self.chains.iter_mut().zip(piece.iter_mut().zip(&out)) {
-                    tap[..count].copy_from_slice(&out[place.clone()]);
-                    if self.tone.running.kind == Kind::Clean {
-                        // The other types have no DC. A loop would make it 20 times as large.
-                        for x in &mut tap[..count] {
-                            *x = chain.dc.high(*x, self.tone.dc);
-                        }
-                    }
-                }
-                let voiced = self.tone.voiced;
-                let taps = piece.iter_mut().map(|tap| &mut tap[..count]);
-                self.feedback.write(at, voiced, taps);
+                self.write_feedback(
+                    at,
+                    count,
+                    piece,
+                    &out.each_ref().map(|out| &out[place.clone()]),
+                );
             }
             done += count;
         }
@@ -370,6 +369,30 @@ impl Band {
                 wet.iter_mut().zip(&opens).for_each(|(x, open)| *x *= open);
             }
         }
+    }
+
+    /// Write the output `out` of `count` frames into the loop of the feedback.
+    /// `piece` is a work buffer for the channels in use.
+    #[inline]
+    fn write_feedback(
+        &mut self,
+        at: usize,
+        count: usize,
+        piece: &mut [[f32; PART]],
+        out: &[&[f32]; 2],
+    ) {
+        for (chain, (tap, out)) in self.chains.iter_mut().zip(piece.iter_mut().zip(out)) {
+            tap[..count].copy_from_slice(out);
+            if self.tone.running.kind == Kind::Clean {
+                // The other types have no DC. A loop would make it 20 times as large.
+                for x in &mut tap[..count] {
+                    *x = chain.dc.high(*x, self.tone.dc);
+                }
+            }
+        }
+        let voiced = self.tone.voiced;
+        let taps = piece.iter_mut().map(|tap| &mut tap[..count]);
+        self.feedback.write(at, voiced, taps);
     }
 
     /// Tell if the band holds only silence in the channels in use.

@@ -2,12 +2,13 @@
 
 use sounder_modkit::Matrix;
 
+use super::frame::Frame;
 use super::params::{
     CUTOFF, DRIVE, ENV_AMOUNT, FILTER_TYPE, FILTER1, FILTER2, KEY_TRACK, PARAM_COUNT, RESONANCE,
 };
 use super::voice::{VoiceControl, VoiceMore};
 use crate::approx;
-use crate::filter::kind::{Coefficients, FilterKind};
+use crate::filter::kind::{Coefficients, FilterKind, formant_coefficients};
 use crate::filter::{Formant, FormantCoefficients, Ladder, LadderCoefficients, StackedSvf};
 
 /// The state of one filter for one side of a voice.
@@ -30,18 +31,18 @@ pub(super) struct More<'a> {
 /// The settings of one filter for one sample.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FilterFrame {
-    pub(super) kind: FilterKind,
+    kind: FilterKind,
     pub(super) cutoff: f32,
     pub(super) resonance: f32,
-    pub(super) drive: f32,
+    drive: f32,
     /// The rate of one filter step: the sample rate, or twice it with oversampling.
     pub(super) rate: f32,
-    pub(super) oversample: bool,
+    oversample: bool,
     /// The coefficients of the ladder, made once for each control block (the
     /// default for the other kinds).
-    pub(super) ladder: LadderCoefficients,
+    ladder: LadderCoefficients,
     /// The coefficients of the formant filter, made like the ones of the ladder.
-    pub(super) formant: FormantCoefficients,
+    formant: FormantCoefficients,
 }
 
 impl FilterChannel {
@@ -102,6 +103,37 @@ impl FilterChannel {
 }
 
 impl FilterFrame {
+    /// Make the settings of a filter of type `kind` at `cutoff` in Hz with `knobs`.
+    #[inline]
+    pub(super) fn new(
+        kind: FilterKind,
+        cutoff: f32,
+        knobs: &FilterKnobs,
+        frame: &Frame<'_>,
+    ) -> Self {
+        let (resonance, rate) = (knobs.resonance, frame.filter_rate);
+        let ladder = if kind == FilterKind::Ladder {
+            LadderCoefficients::new(cutoff, resonance, rate)
+        } else {
+            LadderCoefficients::default()
+        };
+        let formant = if kind == FilterKind::Formant {
+            formant_coefficients(cutoff, resonance, rate)
+        } else {
+            FormantCoefficients::default()
+        };
+        Self {
+            kind,
+            cutoff,
+            resonance,
+            drive: knobs.drive,
+            rate,
+            oversample: frame.oversample,
+            ladder,
+            formant,
+        }
+    }
+
     /// Give the coefficients of a type of phase 106 for the settings of this
     /// frame, the `morph` and the drawn band gains `drawn`.
     #[inline]
@@ -131,6 +163,31 @@ pub(super) fn filter_pair(pair: &mut [FilterChannel; 2], f: &FilterFrame) {
     }
 }
 
+/// The knobs of a filter that a voice reads for each control block.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct FilterKnobs {
+    pub(super) cutoff: f32,
+    resonance: f32,
+    drive: f32,
+    pub(super) key_track: f32,
+    pub(super) env: f32,
+}
+
+impl FilterKnobs {
+    /// Read the knobs of the filter with the first parameter `first` from
+    /// `value`, which gives the value of a parameter.
+    #[inline]
+    pub(super) fn new(first: usize, value: impl Fn(usize) -> f32) -> Self {
+        Self {
+            cutoff: value(first + CUTOFF),
+            resonance: value(first + RESONANCE),
+            drive: value(first + DRIVE),
+            key_track: value(first + KEY_TRACK),
+            env: value(first + ENV_AMOUNT),
+        }
+    }
+}
+
 /// The settings of one filter without modulation, for all voices.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct FilterPlan {
@@ -138,11 +195,7 @@ pub(super) struct FilterPlan {
     pub(super) first: usize,
     /// The type, or `None` for filter 2 when it is off.
     pub(super) kind: Option<FilterKind>,
-    pub(super) cutoff: f32,
-    pub(super) resonance: f32,
-    pub(super) drive: f32,
-    pub(super) key_track: f32,
-    pub(super) env: f32,
+    pub(super) knobs: FilterKnobs,
     /// Tells if the matrix modulates a setting of the filter: then each voice reads them.
     pub(super) modulated: bool,
 }
@@ -161,11 +214,7 @@ impl FilterPlan {
         Self {
             first,
             kind: step.map(FilterKind::from_step),
-            cutoff: base[first + CUTOFF],
-            resonance: base[first + RESONANCE],
-            drive: base[first + DRIVE],
-            key_track: base[first + KEY_TRACK],
-            env: base[first + ENV_AMOUNT],
+            knobs: FilterKnobs::new(first, |index| base[index]),
             modulated: [CUTOFF, RESONANCE, DRIVE, KEY_TRACK, ENV_AMOUNT]
                 .iter()
                 .any(|offset| matrix.modulates(first + offset)),

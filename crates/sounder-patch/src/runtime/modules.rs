@@ -10,9 +10,7 @@
 //! envelope and the LFO of `sounder_dsp`, the wave banks of the wavetables,
 //! the noise loops of Synth v2 and the effect devices.
 
-use sounder_dsp::filter::{Diode, SallenKey, Svf};
-use sounder_dsp::lfo::Lfo;
-use sounder_dsp::{Adsr, Ladder, WaveOscillator, approx};
+use sounder_dsp::{Adsr, approx};
 
 use super::Ctx;
 use crate::BLOCK;
@@ -154,49 +152,24 @@ pub(crate) fn make(spec: &NodeSpec, rate: f32, voice: usize, samples: &Samples) 
         ModuleKind::AudioOut => Box::new(AudioOut),
         ModuleKind::Knob => Box::new(Knob),
         ModuleKind::Constant => Box::new(Constant),
-        ModuleKind::Osc => Box::new(Osc {
-            osc: WaveOscillator::new(0.0),
-            sync: Edge::default(),
-            rate,
-        }),
-        ModuleKind::Operator => Box::new(Operator {
-            phase: 0.0,
-            last: [0.0; 2],
-            rate,
-        }),
+        ModuleKind::Osc => Box::new(Osc::new(rate)),
+        ModuleKind::Operator => Box::new(Operator::new(rate)),
         ModuleKind::Grain => Box::new(grain::Grain::new(samples, seed, rate)),
         ModuleKind::Spectral => Box::new(spectral::Spectral::new(seed)),
         ModuleKind::Wavetable => Box::new(Wavetable::new(param(WAVETABLE_TABLE), rate)),
         ModuleKind::Noise => Box::new(Noise::new(seed, rate)),
-        ModuleKind::Filter => Box::new(Filter {
-            svf: Svf::new(),
-            ladder: Ladder::default(),
-            diode: Diode::default(),
-            sallen: SallenKey::default(),
+        ModuleKind::Filter => Box::new(Filter::new(rate)),
+        ModuleKind::Adsr => Box::new(Envelope::new(Adsr::new(
             rate,
-        }),
-        ModuleKind::Adsr => Box::new(Envelope {
-            adsr: Adsr::new(rate, param(0), param(1), param(2), param(3)),
-            gate: Edge::default(),
-            retrigger: Edge::default(),
-        }),
-        ModuleKind::Decay => Box::new(Decay {
-            level: 0.0,
-            attacking: false,
-            trigger: Edge::default(),
-            rate,
-        }),
-        ModuleKind::Lfo => Box::new(LfoModule {
-            lfo: Lfo::new(0.0, seed),
-            reset: Edge::default(),
-            rate,
-        }),
-        ModuleKind::Clock => Box::new(Clock { phase: 0.0, rate }),
-        ModuleKind::StepSeq => Box::new(StepSeq {
-            step: None,
-            clock: Edge::default(),
-            reset: Edge::default(),
-        }),
+            param(0),
+            param(1),
+            param(2),
+            param(3),
+        ))),
+        ModuleKind::Decay => Box::new(Decay::new(rate)),
+        ModuleKind::Lfo => Box::new(LfoModule::new(seed, rate)),
+        ModuleKind::Clock => Box::new(Clock::new(rate)),
+        ModuleKind::StepSeq => Box::new(StepSeq::default()),
         ModuleKind::Add => Box::new(Binary(|a, b| a + b)),
         ModuleKind::Subtract => Box::new(Binary(|a, b| a - b)),
         ModuleKind::Multiply => Box::new(Binary(|a, b| a * b)),
@@ -206,27 +179,13 @@ pub(crate) fn make(spec: &NodeSpec, rate: f32, voice: usize, samples: &Samples) 
         ModuleKind::Curve => Box::new(Curve),
         ModuleKind::Compare => Box::new(Compare),
         ModuleKind::Select => Box::new(Select),
-        ModuleKind::Slew => Box::new(Slew { value: 0.0, rate }),
-        ModuleKind::SampleHold => Box::new(SampleHold {
-            value: 0.0,
-            trigger: Edge::default(),
-        }),
+        ModuleKind::Slew => Box::new(Slew::new(rate)),
+        ModuleKind::SampleHold => Box::new(SampleHold::default()),
         ModuleKind::ToControl => Box::new(ToControl),
         ModuleKind::Gate => Box::new(Gate),
-        ModuleKind::Trigger => Box::new(Trigger {
-            edge: Edge::default(),
-        }),
-        ModuleKind::Counter => Box::new(Counter {
-            count: 0,
-            trigger: Edge::default(),
-            reset: Edge::default(),
-        }),
-        ModuleKind::ClockDivider => Box::new(Divider {
-            count: None,
-            passing: false,
-            clock: Edge::default(),
-            reset: Edge::default(),
-        }),
+        ModuleKind::Trigger => Box::new(Trigger::default()),
+        ModuleKind::Counter => Box::new(Counter::default()),
+        ModuleKind::ClockDivider => Box::new(Divider::default()),
         ModuleKind::Logic => Box::new(Logic),
         ModuleKind::Delay => Box::new(DelayModule::new(rate)),
         kind if kind.is_effect() => Box::new(Effect::new(kind, rate, &spec.params)),

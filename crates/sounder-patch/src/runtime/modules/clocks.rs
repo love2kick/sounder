@@ -8,8 +8,14 @@ use crate::library::{SEQ_COUNT, SEQ_STEPS};
 
 /// A clock: a gate that is high for the first part (the width) of each cycle.
 pub(super) struct Clock {
-    pub(super) phase: f64,
-    pub(super) rate: f32,
+    phase: f64,
+    rate: f32,
+}
+
+impl Clock {
+    pub(super) fn new(rate: f32) -> Self {
+        Self { phase: 0.0, rate }
+    }
 }
 
 impl Dsp for Clock {
@@ -37,11 +43,12 @@ impl Dsp for Clock {
 }
 
 /// A step sequencer: each rising edge of the clock moves to the next step.
+#[derive(Default)]
 pub(super) struct StepSeq {
     /// The current step, or `None` before the first clock.
-    pub(super) step: Option<usize>,
-    pub(super) clock: Edge,
-    pub(super) reset: Edge,
+    step: Option<usize>,
+    clock: Edge,
+    reset: Edge,
 }
 
 impl Dsp for StepSeq {
@@ -63,8 +70,9 @@ impl Dsp for StepSeq {
 }
 
 /// A pulse at each rising edge: one frame long, or one block long for a control signal.
+#[derive(Default)]
 pub(super) struct Trigger {
-    pub(super) edge: Edge,
+    edge: Edge,
 }
 
 impl Dsp for Trigger {
@@ -78,10 +86,11 @@ impl Dsp for Trigger {
 }
 
 /// Counts the rising edges from 0 to max - 1.
+#[derive(Default)]
 pub(super) struct Counter {
-    pub(super) count: usize,
-    pub(super) trigger: Edge,
-    pub(super) reset: Edge,
+    count: usize,
+    trigger: Edge,
+    reset: Edge,
 }
 
 impl Dsp for Counter {
@@ -101,11 +110,12 @@ impl Dsp for Counter {
 }
 
 /// Passes the first of each N pulses of the clock.
+#[derive(Default)]
 pub(super) struct Divider {
-    pub(super) count: Option<usize>,
-    pub(super) passing: bool,
-    pub(super) clock: Edge,
-    pub(super) reset: Edge,
+    count: Option<usize>,
+    passing: bool,
+    clock: Edge,
+    reset: Edge,
 }
 
 impl Dsp for Divider {

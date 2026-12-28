@@ -48,7 +48,8 @@ pub(super) const PARAM_COUNT: usize = OVERSAMPLING + 1;
 /// [`BANDS`] for a band. It is not a parameter of [`PARAMS`]: no project has it.
 pub const SOLO: usize = PARAM_COUNT;
 
-/// The index that selects the band whose level [`Device::display_value`]
+/// The index that selects the band whose level
+/// [`Device::display_value`](crate::device::Device::display_value)
 /// gives: 0 for none, 1 to [`BANDS`] for a band. No project has it.
 pub const WATCH: usize = PARAM_COUNT + 1;
 

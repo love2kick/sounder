@@ -9,9 +9,19 @@ use super::{Dsp, Edge, Io, high, hz};
 
 /// A band-limited oscillator.
 pub(super) struct Osc {
-    pub(super) osc: WaveOscillator,
-    pub(super) sync: Edge,
-    pub(super) rate: f32,
+    osc: WaveOscillator,
+    sync: Edge,
+    rate: f32,
+}
+
+impl Osc {
+    pub(super) fn new(rate: f32) -> Self {
+        Self {
+            osc: WaveOscillator::new(0.0),
+            sync: Edge::default(),
+            rate,
+        }
+    }
 }
 
 impl Dsp for Osc {
@@ -38,9 +48,19 @@ impl Dsp for Osc {
 /// synths). The feedback input adds to the parameter once for each block.
 pub(super) struct Operator {
     /// The phase in cycles.
-    pub(super) phase: f32,
-    pub(super) last: [f32; 2],
-    pub(super) rate: f32,
+    phase: f32,
+    last: [f32; 2],
+    rate: f32,
+}
+
+impl Operator {
+    pub(super) fn new(rate: f32) -> Self {
+        Self {
+            phase: 0.0,
+            last: [0.0; 2],
+            rate,
+        }
+    }
 }
 
 impl Dsp for Operator {

@@ -2661,7 +2661,13 @@ job `engine-release` runs the other engine tests in a release build
 | `crates/sounder-dsp/src/effects/saturator/shape.rs`, `free_curve.rs` | The curves of the saturator with their fade, and the curve through 8 points |
 | `crates/sounder-dsp/src/effects/tone.rs` | Common tone parts: the tilt and the DC filter of the saturator, the cutoff of the DC filters |
 | `crates/sounder-dsp/src/effects/overdrive.rs` | Overdrive: band-pass, asymmetric curve, tone filter |
-| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/curve.rs`, `distortion/dynamics.rs`, `distortion/fourfold.rs` | Distortion with up to 4 bands: the bands, the curves of its 10 types, the gate, the dynamics, the feedback and the width, and the change between 2x and 4x |
+| `crates/sounder-dsp/src/effects/distortion.rs`, `distortion/{params,chain,band,response,curve,dynamics,fourfold}.rs` | Distortion with up to 4 bands: the device, the parameters, the chain of the bands, one band, the numbers of the pictures, the curves of its 10 types, the gate and the dynamics, and the change between 2x and 4x |
+| `crates/sounder-dsp/src/synth2.rs`, `synth2/{params,param_table,targets,classic}.rs` | Synth v2: the device, the parameter numbers, the parameter table, the sources and targets of the matrix, the conversion from the classic synth |
+| `crates/sounder-dsp/src/synth2/{voice,voice_control,voice_render,notes,note_values}.rs` | A voice of the synth v2: its state, the control step, the next frame, the start and the end of notes, the values of a note |
+| `crates/sounder-dsp/src/synth2/{osc,osc_run,noise,filters}.rs` | The oscillators and their copies, the loops over the copies, the noise, the filters of a voice |
+| `crates/sounder-dsp/src/synth2/{frame,plans,tables,refresh,output}.rs` | The values that all voices read in a frame, the plans from the parameters, the wavetables, the update after a change, the output |
+| `crates/sounder-dsp/src/drums.rs`, `drums/{params,mutes,voice}.rs` | Drum machine: the device, the parameters of the pads, mute and solo, the voices |
+| `crates/sounder-patch/src/runtime/modules.rs`, `modules/{io,sources,filters,modulators,clocks,maths,effects}.rs` | The modules of a patch: the list and the start, then the modules by kind |
 | `crates/sounder-dsp/src/oversample.rs`, `oversample/quarters.rs` | Oversampling 2x, the dry delays next to it, and the samples in between for 4x |
 | `crates/sounder-dsp/src/effects/crossover.rs` | Splits a signal into up to 4 bands whose sum is flat |
 | `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, and the numbers of the pictures |

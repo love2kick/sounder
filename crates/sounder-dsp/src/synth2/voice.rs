@@ -1,14 +1,17 @@
 //! The state of a voice and its settings for a control block.
 
 use sounder_core::route::INSERTS;
-use sounder_modkit::{Ramp, SourceValues, VoiceMods};
+use sounder_modkit::{Ramp, SOURCE_COUNT, SourceValues, VoiceMods};
 
 use super::filters::{FilterChannel, FilterFrame};
 use super::fx::FX_TARGETS;
 use super::insert::InsertFrame;
 use super::noise::Noise;
 use super::osc::OscControl;
-use super::params::{MAX_UNISON, OSCILLATORS, PARAM_COUNT};
+use super::params::{
+    AMP_ENV, ATTACK, DECAY, FILTER_ENV, MAX_UNISON, MOD_ENV, OSCILLATORS, PARAM_COUNT, RELEASE,
+    SUSTAIN, VOICES,
+};
 use super::targets::AUDIO_TARGETS;
 use super::warp_over::WarpOver;
 use crate::envelope::Adsr;
@@ -16,6 +19,7 @@ use crate::filter::kind::{Coefficients, MoreFilter};
 use crate::glide::Glide;
 use crate::instrument::{NoteState, Voice};
 use crate::lfo::Lfo;
+use crate::smoothed::SmoothedValue;
 
 /// The parts of a voice that only the filter types and the inserts of phase
 /// 106 use. They stay out of [`SynthVoice`]: the voice loop keeps its size.
@@ -50,7 +54,7 @@ pub(super) struct SynthVoice {
     /// The pitch in semitones (MIDI note numbers) with the glide.
     pub(super) glide: Glide,
     /// The pitch bend of the note (MPE) in semitones.
-    pub(super) note_bend: crate::SmoothedValue,
+    pub(super) note_bend: SmoothedValue,
     /// The random value of the note, from -1 to 1.
     pub(super) random: f32,
     /// The LFO values of the last frame: the sources of this frame.
@@ -86,7 +90,7 @@ pub(super) struct SynthVoice {
     pub(super) noise_place: f32,
     /// Tells if the next frame clears the comb lines and the route state: a new note.
     pub(super) fresh_route: bool,
-    /// Tells if the note runs its oscillators through [`warp_over`]. It is
+    /// Tells if the note runs its oscillators through [`warp_over`](super::warp_over). It is
     /// here and not in [`VoiceMore`]: the voice loop reads it for each frame.
     pub(super) over: bool,
     /// The value of `over` for the note that starts.
@@ -94,6 +98,58 @@ pub(super) struct SynthVoice {
 }
 
 impl SynthVoice {
+    /// Make the voice `index` for a sample rate in Hz with the envelopes of
+    /// the parameter values `base`.
+    fn new(index: usize, rate: f32, base: &[f32; PARAM_COUNT]) -> Self {
+        let env = |first: usize| {
+            Adsr::new(
+                rate,
+                base[first + ATTACK],
+                base[first + DECAY],
+                base[first + SUSTAIN],
+                base[first + RELEASE],
+            )
+        };
+        let seed = 0x9e37_79b9_u32.wrapping_mul(index as u32 + 1);
+        Self {
+            state: NoteState::new(env(AMP_ENV)),
+            filter_env: env(FILTER_ENV),
+            mod_env: env(MOD_ENV),
+            phases: [[0.0; MAX_UNISON]; OSCILLATORS],
+            sub_phase: 0.0,
+            noise: Noise::new(seed),
+            filters: [[FilterChannel::default(); 2]; 2],
+            lfos: [Lfo::new(0.0, seed ^ 0x55), Lfo::new(0.0, seed ^ 0xaa)],
+            age: 0,
+            glide: Glide::new(60.0),
+            note_bend: SmoothedValue::new(0.0, SmoothedValue::ramp_samples_for(0.005, rate)),
+            random: 0.0,
+            lfo_values: [0.0; 2],
+            countdown: 0,
+            block: VoiceControl::default(),
+            pitch_cache: (f32::NAN, 0.0),
+            increments: [[0.0; MAX_UNISON]; OSCILLATORS],
+            increments_key: [(f32::NAN, 0); OSCILLATORS],
+            filter_cache: [(f32::NAN, 0.0, 0.0); 2],
+            cutoff_cache: [((f32::NAN, 0.0), 0.0); 2],
+            index: index as u8,
+            kit: VoiceMods::default(),
+            ramps: [Ramp::default(); AUDIO_TARGETS.len()],
+            fresh: true,
+            last_mono: [0.0; OSCILLATORS],
+            warp_noise: Noise::new(seed.rotate_left(16) ^ 0x5bd1_e995),
+            noise_place: 0.0,
+            fresh_route: false,
+            over: false,
+            over_next: false,
+        }
+    }
+
+    /// Make all voices of a synth, each with its own noise.
+    pub(super) fn all(rate: f32, base: &[f32; PARAM_COUNT]) -> [Self; VOICES] {
+        std::array::from_fn(|index| Self::new(index, rate, base))
+    }
+
     /// End the note for the filter, mod and kit envelopes and the kit LFOs.
     pub(super) fn release_mods(&mut self) {
         self.filter_env.gate_off();
@@ -144,7 +200,19 @@ pub(super) struct Scratch {
     pub(super) wrapped: [Option<f32>; MAX_UNISON],
 }
 
-/// The settings of a voice for one control block of [`CONTROL_FRAMES`] frames:
+impl Scratch {
+    pub(super) fn new() -> Self {
+        Self {
+            mods: [0.0; PARAM_COUNT],
+            audio: [0.0; PARAM_COUNT],
+            sources: [0.0; SOURCE_COUNT],
+            wrapped: [None; MAX_UNISON],
+        }
+    }
+}
+
+/// The settings of a voice for one control block of [`CONTROL_FRAMES`](super::CONTROL_FRAMES)
+/// frames:
 /// the matrix, the LFOs, the filter envelope and the pitch run once for each block.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct VoiceControl {

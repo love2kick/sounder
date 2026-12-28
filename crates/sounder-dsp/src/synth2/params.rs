@@ -21,10 +21,12 @@ pub const MAX_UNISON: usize = 16;
 /// The number of slots of the modulation matrix.
 pub const SLOTS: usize = 16;
 
-/// The number of LFO 3, the first LFO of the [`ModPatch`] (from 0): LFOs 1 and 2 are parameters.
+/// The number of LFO 3, the first LFO of the [`ModPatch`](sounder_modkit::ModPatch) (from 0): LFOs
+/// 1 and 2 are parameters.
 pub const FIRST_KIT_LFO: usize = 2;
 
-/// The number of envelope 4, the first envelope of the [`ModPatch`] (from 0):
+/// The number of envelope 4, the first envelope of the [`ModPatch`](sounder_modkit::ModPatch) (from
+/// 0):
 /// the amp, filter and mod envelopes are envelopes 1 to 3.
 pub const FIRST_KIT_ENVELOPE: usize = 3;
 
@@ -177,13 +179,14 @@ pub const LFO1: usize = 68;
 /// Parameter index: the first parameter of LFO 2.
 pub const LFO2: usize = 74;
 
-/// LFO parameter offset: the shape (see [`LfoShape::NAMES`]).
+/// LFO parameter offset: the shape (see [`LfoShape::NAMES`](crate::lfo::LfoShape::NAMES)).
 pub const LFO_SHAPE: usize = 0;
 
 /// LFO parameter offset: the free rate in Hz.
 pub const LFO_RATE: usize = 1;
 
-/// LFO parameter offset: the synced rate (see [`lfo::SYNC_NAMES`]; step 0 is free).
+/// LFO parameter offset: the synced rate (see [`lfo::SYNC_NAMES`](crate::lfo::SYNC_NAMES); step 0
+/// is free).
 pub const LFO_SYNC: usize = 2;
 
 /// LFO parameter offset: the delay after the note start in seconds.
@@ -198,10 +201,10 @@ pub const LFO_MODE: usize = 5;
 /// Parameter index: the first parameter of the modulation matrix.
 pub const MATRIX: usize = 80;
 
-/// Matrix parameter offset of a slot: the source (see [`SOURCE_NAMES`]).
+/// Matrix parameter offset of a slot: the source (see [`SOURCE_NAMES`](super::SOURCE_NAMES)).
 pub const SOURCE: usize = 0;
 
-/// Matrix parameter offset of a slot: the target (see [`TARGET_NAMES`]).
+/// Matrix parameter offset of a slot: the target (see [`TARGET_NAMES`](super::TARGET_NAMES)).
 pub const TARGET: usize = 1;
 
 /// Matrix parameter offset of a slot: the amount from -1 to 1 of the target range.
@@ -251,7 +254,7 @@ pub const CHORUS_MIX: usize = 139;
 /// Parameter index: the delay effect (off or on).
 pub const DELAY_ON: usize = 140;
 
-/// Parameter index: the delay sync (see [`echo::SYNC_STEPS`]).
+/// Parameter index: the delay sync (see [`echo::SYNC_STEPS`](crate::effects::echo::SYNC_STEPS)).
 pub const DELAY_SYNC: usize = 141;
 
 /// Parameter index: the free delay time in seconds.
@@ -294,7 +297,7 @@ pub const OSC_WARPS: usize = SLOT_ON1 + SLOTS;
 /// The number of warp parameters of one oscillator.
 pub const WARP_PARAMS: usize = 5;
 
-/// Warp parameter offset: the mode of warp 1 (see [`WARP_NAMES`]).
+/// Warp parameter offset: the mode of warp 1 (see [`WARP_NAMES`](super::WARP_NAMES)).
 pub const WARP1_MODE: usize = 0;
 
 /// Warp parameter offset: the amount of warp 1, from 0 to 1.
@@ -306,7 +309,8 @@ pub const WARP2_MODE: usize = 2;
 /// Warp parameter offset: the amount of warp 2.
 pub const WARP2_AMOUNT: usize = 3;
 
-/// Warp parameter offset: the source of the FM, AM and RM warps (see [`WARP_SOURCES`]).
+/// Warp parameter offset: the source of the FM, AM and RM warps (see
+/// [`WARP_SOURCES`](super::WARP_SOURCES)).
 pub const WARP_SOURCE: usize = 4;
 
 /// Give the index of warp parameter `offset` of oscillator `osc` (0 to 2).
@@ -357,10 +361,11 @@ pub const INSERT1: usize = SUB_OCTAVE + 3;
 /// The number of parameters of one insert.
 pub const INSERT_PARAMS: usize = 6;
 
-/// Insert parameter offset: the type (see [`INSERT_TYPES`]).
+/// Insert parameter offset: the type (see [`INSERT_TYPES`](super::INSERT_TYPES)).
 pub const INSERT_TYPE: usize = 0;
 
-/// Insert parameter offset: the amount from 0 to 1 (see [`insert::InsertValues::amount`]).
+/// Insert parameter offset: the amount from 0 to 1 (see
+/// [`insert::InsertValues::amount`](super::insert::InsertValues::amount)).
 pub const INSERT_AMOUNT: usize = 1;
 
 /// Insert parameter offset: the frequency in Hz (the comb and delay pitch,
@@ -382,8 +387,8 @@ pub const fn insert_param(n: usize, offset: usize) -> usize {
 }
 
 /// Parameter index: the effect in place 1 of the chain after the voices (a
-/// step of [`FX_NAMES`]). Places 2 to 10 follow. The steps start in the
-/// order of [`FX_NAMES`]: drive, chorus, delay and reverb keep the order of
+/// step of [`FX_NAMES`](super::FX_NAMES)). Places 2 to 10 follow. The steps start in the
+/// order of [`FX_NAMES`](super::FX_NAMES): drive, chorus, delay and reverb keep the order of
 /// the older synth.
 pub const FX_SLOT1: usize = INSERT1 + INSERTS * INSERT_PARAMS;
 
@@ -402,7 +407,7 @@ pub const HYPER_WIDTH: usize = HYPER_ON + 3;
 /// Parameter index: the mix of the hyper effect from 0 to 1.
 pub const HYPER_MIX: usize = HYPER_ON + 4;
 
-/// Parameter index: the mode of the distortion (see [`DIST_MODES`]). The
+/// Parameter index: the mode of the distortion (see [`DIST_MODES`](super::DIST_MODES)). The
 /// distortion is the older drive: [`DRIVE_ON`] and [`DRIVE_AMOUNT`].
 pub const DIST_MODE: usize = HYPER_ON + 5;
 
@@ -491,7 +496,7 @@ pub const FX_FILTER_RESONANCE: usize = FX_FILTER_ON + 3;
 pub const FX_FILTER_MIX: usize = FX_FILTER_ON + 4;
 
 /// Parameter index: the oversampling of the warps with corners (off or 2x,
-/// see [`warp_over`]). A note takes the value at its start.
+/// see [`warp_over`](super::warp_over)). A note takes the value at its start.
 pub const WARP_OVERSAMPLE: usize = FX_FILTER_MIX + 1;
 
 /// The number of parameters.

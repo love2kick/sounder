@@ -7,9 +7,19 @@ use super::{Dsp, Edge, Io};
 
 /// An ADSR envelope.
 pub(super) struct Envelope {
-    pub(super) adsr: Adsr,
-    pub(super) gate: Edge,
-    pub(super) retrigger: Edge,
+    adsr: Adsr,
+    gate: Edge,
+    retrigger: Edge,
+}
+
+impl Envelope {
+    pub(super) fn new(adsr: Adsr) -> Self {
+        Self {
+            adsr,
+            gate: Edge::default(),
+            retrigger: Edge::default(),
+        }
+    }
 }
 
 impl Dsp for Envelope {
@@ -34,10 +44,21 @@ impl Dsp for Envelope {
 /// An attack-decay envelope: a linear attack, then an exponential decay to
 /// -60 dB in the decay time.
 pub(super) struct Decay {
-    pub(super) level: f32,
-    pub(super) attacking: bool,
-    pub(super) trigger: Edge,
-    pub(super) rate: f32,
+    level: f32,
+    attacking: bool,
+    trigger: Edge,
+    rate: f32,
+}
+
+impl Decay {
+    pub(super) fn new(rate: f32) -> Self {
+        Self {
+            level: 0.0,
+            attacking: false,
+            trigger: Edge::default(),
+            rate,
+        }
+    }
 }
 
 impl Dsp for Decay {
@@ -69,9 +90,19 @@ impl Dsp for Decay {
 
 /// An LFO. The rate input adds octaves to the rate.
 pub(super) struct LfoModule {
-    pub(super) lfo: Lfo,
-    pub(super) reset: Edge,
-    pub(super) rate: f32,
+    lfo: Lfo,
+    reset: Edge,
+    rate: f32,
+}
+
+impl LfoModule {
+    pub(super) fn new(seed: u32, rate: f32) -> Self {
+        Self {
+            lfo: Lfo::new(0.0, seed),
+            reset: Edge::default(),
+            rate,
+        }
+    }
 }
 
 impl Dsp for LfoModule {
@@ -96,8 +127,14 @@ impl Dsp for LfoModule {
 
 /// A glide: a one-pole low pass with a time constant.
 pub(super) struct Slew {
-    pub(super) value: f32,
-    pub(super) rate: f32,
+    value: f32,
+    rate: f32,
+}
+
+impl Slew {
+    pub(super) fn new(rate: f32) -> Self {
+        Self { value: 0.0, rate }
+    }
 }
 
 impl Dsp for Slew {
@@ -119,9 +156,10 @@ impl Dsp for Slew {
 }
 
 /// A sample and hold.
+#[derive(Default)]
 pub(super) struct SampleHold {
-    pub(super) value: f32,
-    pub(super) trigger: Edge,
+    value: f32,
+    trigger: Edge,
 }
 
 impl Dsp for SampleHold {

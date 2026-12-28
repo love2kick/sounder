@@ -27,12 +27,11 @@ use sounder_core::level::db_to_gain;
 use sounder_core::midi::NoteOffsets;
 
 use crate::device::Device;
-use crate::envelope::{Adsr, Stage, curve_coefficient};
-use crate::filter::Svf;
+use crate::envelope::Stage;
 use crate::instrument::{Instrument, velocity_gain};
 use crate::smoothed::SmoothedValue;
 use params::pad_values;
-use voice::{DrumVoice, Noise, Pad, SynthState, set_envelope};
+use voice::{DrumVoice, Hit, Noise, Pad};
 
 mod mutes;
 mod params;
@@ -44,14 +43,8 @@ pub use params::*;
 /// The fade before the end of the part of the sample, in seconds. A part that does not end in silence has no click.
 const END_FADE_SECONDS: f32 = 0.002;
 
-/// The pitch envelope ends under this change in octaves (0.1 cent).
-const BEND_END: f32 = 1e-4;
-
 /// The length of the volume ramp in seconds.
 const VOLUME_RAMP_SECONDS: f32 = 0.02;
-
-/// The number of octaves that the cutoff goes down at velocity 1 with a velocity effect of 1.
-const VELOCITY_FILTER_OCTAVES: f32 = 4.0;
 
 /// The drum machine. See the module documentation.
 pub struct DrumMachine {
@@ -91,24 +84,6 @@ impl DrumMachine {
         let params: [f32; PARAM_COUNT] = std::array::from_fn(|i| {
             infos[i].clamp(values.get(i).copied().unwrap_or(infos[i].default))
         });
-        let voice = DrumVoice {
-            pad: 0,
-            amp: Adsr::new(sample_rate, 0.001, 0.1, 0.0, 0.05),
-            velocity: 0.0,
-            cutoff_factor: 1.0,
-            held: false,
-            age: 0,
-            position: 0.0,
-            part: (0.0, 0.0),
-            bend: 0.0,
-            bend_coefficient: 0.0,
-            synth: SynthState::default(),
-            filters: [Svf::new(); 2],
-            offsets: NoteOffsets::default(),
-            speed: 1.0,
-            gains: (0.0, 0.0),
-            leaving: None,
-        };
         let ramp = SmoothedValue::ramp_samples_for(VOLUME_RAMP_SECONDS, sample_rate);
         let mut machine = Self {
             sample_rate,
@@ -117,7 +92,7 @@ impl DrumMachine {
             samples,
             leaving: Default::default(),
             note_map: [None; 128],
-            voices: [voice; VOICES],
+            voices: [DrumVoice::new(sample_rate); VOICES],
             clock: 0,
             volume: SmoothedValue::new(db_to_gain(params[VOLUME]), ramp),
             end_fade: f64::from(END_FADE_SECONDS * sample_rate).max(1.0),
@@ -211,68 +186,48 @@ impl DrumMachine {
         if settings.voice == Voice::Sample && self.samples[pad].is_none() {
             return;
         }
+        self.stop_others(pad);
+        self.clock += 1;
+        self.hits |= 1 << pad;
+        let index = self.free_voice();
+        let hit = Hit {
+            pad,
+            settings: &settings,
+            values: &pad_values(&self.params, pad),
+            gain: velocity_gain(velocity),
+            offsets,
+            frames: self.samples[pad].as_ref().map_or(0, |s| s.frames()) as f64,
+            age: self.clock,
+        };
+        self.voices[index].start(&hit, self.sample_rate);
+    }
+
+    /// Stop the notes that a new note of `pad` ends: a new note of the pad
+    /// replaces its old note, and the pad stops its choke group. The test note
+    /// of a silent pad stops only the pad.
+    fn stop_others(&mut self, pad: usize) {
+        let group = self.pads[pad].choke;
+        let chokes = group != 0 && !self.silent[pad];
         for voice in &mut self.voices {
             if voice.amp.is_idle() {
                 continue;
             }
-            let other = self.pads[voice.pad];
-            // A new note of the pad replaces its old note, and the pad stops its choke group.
-            // The test note of a silent pad stops only the pad.
-            let chokes = settings.choke != 0 && !self.silent[pad];
-            if voice.pad == pad || (chokes && other.choke == settings.choke) {
+            if voice.pad == pad || (chokes && self.pads[voice.pad].choke == group) {
                 voice.amp.kill();
             }
         }
-        self.clock += 1;
-        self.hits |= 1 << pad;
-        let index = self
-            .voices
+    }
+
+    /// Give the voice for a new note.
+    fn free_voice(&self) -> usize {
+        self.voices
             .iter()
             .position(|v| v.amp.is_idle())
             .or_else(|| {
                 // All voices play: take the oldest. It can click, but 32 voices rarely end.
                 (0..VOICES).min_by_key(|&i| self.voices[i].age)
             })
-            .unwrap_or(0);
-        let p = &pad_values(&self.params, pad);
-        let gain = velocity_gain(velocity);
-        let frames = self.samples[pad].as_ref().map_or(0, |s| s.frames()) as f64;
-        let start = f64::from(p[START].min(p[END])) * frames;
-        let end = f64::from(p[START].max(p[END])) * frames;
-        let voice = &mut self.voices[index];
-        voice.pad = pad;
-        voice.leaving = None;
-        voice.offsets = offsets;
-        voice.speed = (f32::from(offsets.pitch) / 12.0).exp2();
-        voice.gains = settings.gains(offsets.pan);
-        set_envelope(voice, p);
-        voice.amp.reset();
-        voice.amp.gate_on();
-        voice.velocity = 1.0 - settings.velocity_level + settings.velocity_level * gain;
-        voice.cutoff_factor =
-            2.0_f32.powf(settings.velocity_filter * VELOCITY_FILTER_OCTAVES * (gain - 1.0));
-        voice.held = true;
-        voice.age = self.clock;
-        // The limit is only at the end of the hit: a hit whose direction
-        // changes can go back to the sample start.
-        (voice.position, voice.part) = if settings.reverse {
-            let position = (frames - 1.0 - start).max(0.0);
-            (position, (frames - end, frames - 1.0))
-        } else {
-            (start, (0.0, end - 1.0))
-        };
-        voice.bend = p[PITCH_AMOUNT] / 12.0;
-        voice.bend_coefficient = curve_coefficient(p[PITCH_TIME], self.sample_rate);
-        voice.synth = SynthState::default();
-        voice.filters = [Svf::new(); 2];
-        let pitch_drop_seconds = match settings.voice {
-            Voice::Kick => 0.03 + 0.05 * (1.0 - settings.tone),
-            Voice::Tom => 0.06,
-            Voice::Snare | Voice::Rim => 0.08 * (p[DECAY] * offsets.decay_factor()).min(1.0) / 0.25,
-            _ => 0.01,
-        };
-        voice.synth.env = 1.0;
-        voice.synth.env_coefficient = (-1.0 / (pitch_drop_seconds * self.sample_rate)).exp();
+            .unwrap_or(0)
     }
 
     /// Give the next frame of the main output, and add the output of each pad
@@ -298,82 +253,22 @@ impl DrumMachine {
         mut pads: Option<&mut [(f32, f32)]>,
     ) -> (f32, f32) {
         let volume = self.volume.next_value();
-        let rate = self.sample_rate;
+        let times = (self.sample_rate, self.end_fade);
         let mut main = (0.0, 0.0);
         for voice in &mut self.voices {
             if voice.amp.is_idle() {
                 continue;
             }
             let pad = &self.pads[voice.pad];
-            let kind = voice.leaving.unwrap_or(pad.voice);
-            if !pad.gate && kind != Voice::Sample && voice.amp.stage() == Stage::Sustain {
-                // A one-shot pad ignores the note end. A synthesized voice has no
-                // end, so its release starts after the decay. A sample plays to its end.
-                voice.amp.gate_off();
-            }
-            let mut speed = pad.speed * voice.speed;
-            if voice.bend != 0.0 {
-                speed *= voice.bend.exp2();
-                voice.bend *= voice.bend_coefficient;
-                if voice.bend.abs() < BEND_END {
-                    voice.bend = 0.0;
-                }
-            }
-            let (mut left, mut right) = if kind == Voice::Sample {
-                let samples = match voice.leaving {
-                    Some(_) => &self.leaving,
-                    None => &self.samples,
-                };
-                let Some(sample) = &samples[voice.pad] else {
-                    voice.amp.reset();
-                    continue;
-                };
-                let remaining = if pad.reverse {
-                    voice.position - voice.part.0
-                } else {
-                    voice.part.1 - voice.position
-                };
-                if remaining <= 0.0 {
-                    // The part ended. The end fade already brought the level to 0.
-                    voice.amp.reset();
-                    continue;
-                }
-                let index = voice.position.floor();
-                let fraction = (voice.position - index) as f32;
-                let (l0, r0) = sample.stereo_frame(index as usize);
-                let (l1, r1) = sample.stereo_frame(index as usize + 1);
-                let end_gain = (remaining / self.end_fade).min(1.0) as f32;
-                let speed = f64::from(speed);
-                voice.position += if pad.reverse { -speed } else { speed };
-                (
-                    (l0 + (l1 - l0) * fraction) * end_gain,
-                    (r0 + (r1 - r0) * fraction) * end_gain,
-                )
-            } else {
-                let state = &mut voice.synth;
-                let mono = Self::synth_sample(state, kind, pad, speed, &mut self.noise, rate);
-                (mono, mono)
+            let samples = match voice.leaving {
+                Some(_) => &self.leaving,
+                None => &self.samples,
             };
-            if pad.drive > 1.0 {
-                left = (left * pad.drive).tanh();
-                right = (right * pad.drive).tanh();
-            }
-            if pad.filter != 0 {
-                let cutoff = pad.cutoff * voice.cutoff_factor;
-                let [filter_left, filter_right] = &mut voice.filters;
-                let pick = |out: crate::filter::SvfOutput| match pad.filter {
-                    1 => out.low,
-                    2 => out.high,
-                    _ => out.band,
-                };
-                left = pick(filter_left.process_all(left, cutoff, pad.resonance, rate));
-                right = pick(filter_right.process_all(right, cutoff, pad.resonance, rate));
-            }
-            let gain = voice.amp.next_level() * voice.velocity;
-            let out = (
-                left * gain * voice.gains.0 * volume,
-                right * gain * voice.gains.1 * volume,
-            );
+            let sample = samples[voice.pad].as_deref();
+            let Some(out) = voice.next_frame(pad, sample, volume, &mut self.noise, times) else {
+                voice.amp.reset();
+                continue;
+            };
             let target = match pads.as_deref_mut().and_then(|p| p.get_mut(voice.pad)) {
                 Some(slot) if pad.chain => slot,
                 _ => &mut main,
@@ -476,7 +371,7 @@ impl Device for DrumMachine {
             ATTACK | DECAY | SUSTAIN | RELEASE => {
                 for voice in self.voices.iter_mut().filter(|v| v.pad == pad) {
                     if voice.amp.stage() != Stage::Release {
-                        set_envelope(voice, values);
+                        voice.set_envelope(values);
                     }
                 }
             }

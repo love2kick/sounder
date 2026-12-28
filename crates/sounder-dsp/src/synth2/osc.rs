@@ -223,7 +223,7 @@ impl OscWarp {
 /// Give the warps of oscillator `osc` for one control block with the values of `v`.
 #[inline]
 pub(super) fn osc_warp(osc: usize, frame: &Frame<'_>, v: &Values<'_>) -> OscWarp {
-    let plan = &frame.oscs[osc];
+    let plan = &frame.plans.oscs[osc];
     if plan.warps == [Warp::Off; 2] {
         return OscWarp::default();
     }

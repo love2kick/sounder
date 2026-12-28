@@ -10,11 +10,11 @@ use super::{Dsp, Io};
 
 /// A filter of one of the types of [`crate::library::FILTER_TYPES`].
 pub(super) struct Filter {
-    pub(super) svf: Svf,
-    pub(super) ladder: Ladder,
-    pub(super) diode: Diode,
-    pub(super) sallen: SallenKey,
-    pub(super) rate: f32,
+    svf: Svf,
+    ladder: Ladder,
+    diode: Diode,
+    sallen: SallenKey,
+    rate: f32,
 }
 
 /// The frames between two coefficient changes of a filter with an audio-rate cutoff.
@@ -29,6 +29,16 @@ enum Coefficients {
 }
 
 impl Filter {
+    pub(super) fn new(rate: f32) -> Self {
+        Self {
+            svf: Svf::new(),
+            ladder: Ladder::default(),
+            diode: Diode::default(),
+            sallen: SallenKey::default(),
+            rate,
+        }
+    }
+
     /// Make the coefficients of `kind` for a cutoff in Hz and a resonance from 0 to 1.
     fn coefficients(&self, kind: usize, cutoff: f32, resonance: f32) -> Coefficients {
         let cutoff = cutoff.clamp(10.0, self.rate * 0.49);

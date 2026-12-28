@@ -35,7 +35,7 @@ pub(super) fn run_plain(
             }),
             Wave::Sine => run_copies(phases, increments, copies, |t, _| approx::sin_cycles(t)),
             // One loop for each kind of table: the reads need no switch.
-            Wave::Table => match frame.table(osc, o.table) {
+            Wave::Table => match frame.tables.table(osc, o.table) {
                 TableRef::User(bank) => run_copies(phases, increments, copies, |t, i| {
                     bank.sample(t, o.shape, i)
                 }),
@@ -48,14 +48,14 @@ pub(super) fn run_plain(
             },
             // Pulse and triangle read no user table.
             wave => {
-                let table = TableRef::Builtin(&frame.tables[0]);
+                let table = frame.tables.basic();
                 run_copies(phases, increments, copies, |t, i| {
                     wave.sample(t, i, o.shape, table)
                 })
             }
         }
     } else {
-        let table = frame.table(osc, o.table);
+        let table = frame.tables.table(osc, o.table);
         run_copies_with_mod(
             modulation,
             phases,
@@ -123,7 +123,7 @@ pub(super) fn run_warped<T: WaveRead>(
 pub(super) fn next_sub(phase: &mut f32, ctl: &VoiceControl, frame: &Frame<'_>) -> f32 {
     let increment = ctl.osc1_increment * ctl.sub_ratio;
     let t = *phase;
-    let basic = TableRef::Builtin(&frame.tables[0]);
+    let basic = frame.tables.basic();
     let value = match frame.base[SUB_WAVE] as usize {
         0 => approx::sin_cycles(t),
         1 => Wave::Pulse.sample(t, increment, 0.0, basic),
