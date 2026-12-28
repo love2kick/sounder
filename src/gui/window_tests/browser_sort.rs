@@ -3,7 +3,7 @@
 
 use sounder_test_dir::{TestDir, WithDir};
 
-use super::browser_walk::{click_row, hits, list, playing, row, row_name, starts};
+use super::browser_walk::{click_row, hits, list, playing, row, row_name, starts, wait_starts};
 use super::mixer::Window;
 use super::*;
 use crate::browser::sort::SortOrder;
@@ -143,9 +143,13 @@ fn the_section_with_the_best_result_comes_first() {
 #[test]
 fn the_keys_follow_the_order() {
     let mut harness = sort_window(|s| s.browser_preview = true);
-    let hear = |h: &mut Window, name: &str| {
-        wait_for(h, name, |h| playing(h).as_deref() == Some(name));
-        frames(h, 2);
+    // The name of the file is known before its sound starts, and a row gets its mark at the
+    // start of its sound: Ctrl+Up goes to a row whose sound a next row cut off.
+    let mut count = 0;
+    let mut hear = |h: &mut Window, name: &str| {
+        count += 1;
+        wait_starts(h, count);
+        assert_eq!(playing(h).as_deref(), Some(name));
     };
     click_row(&mut harness, "SRT 9");
     hear(&mut harness, "SRT 9");

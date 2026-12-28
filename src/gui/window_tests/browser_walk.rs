@@ -81,7 +81,7 @@ pub(super) fn playing(harness: &Window) -> Option<String> {
 }
 
 /// Wait until `count` previews started and the marks show.
-fn wait_starts(harness: &mut Window, count: usize) {
+pub(super) fn wait_starts(harness: &mut Window, count: usize) {
     wait_for(harness, "the preview", |h| starts(h) >= count);
     frames(harness, 2);
     assert_eq!(starts(harness), count);

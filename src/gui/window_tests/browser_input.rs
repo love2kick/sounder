@@ -1,7 +1,9 @@
 //! Window tests of the clicks in a row of the browser: who gets a click where two areas meet or
 //! overlap (phase 210).
 
-use super::browser_walk::{click_row, hits_window, list, row, row_name, starts};
+use super::browser_walk::{
+    click_row, hits_window, list, playing, row, row_name, starts, wait_starts,
+};
 use super::mixer::Window;
 use super::*;
 
@@ -23,9 +25,8 @@ fn the_cells_of_a_row_share_no_click() {
     let mut harness = hits_window("parts", 4, |s| s.heard_marks = true);
     let name = |n: usize| row_name("parts", n);
     click_row(&mut harness, &name(0));
-    frames(&mut harness, 4);
+    wait_starts(&mut harness, 1);
     assert_eq!(selected(&harness), Some(name(0)));
-    let count = starts(&harness);
     let at = row(&harness, &name(2)).unwrap();
     let right = list(&harness).right();
     let mut others = vec![Pos2::new(at.left() - 12.0, at.center().y)];
@@ -40,23 +41,25 @@ fn the_cells_of_a_row_share_no_click() {
         click_at(&mut harness, place, Modifiers::NONE);
         frames(&mut harness, 4);
         assert_eq!(selected(&harness), Some(name(0)), "{place:?}");
+        // A new preview changes this name at once, its sound can start later.
+        assert_eq!(playing(&harness), Some(name(0)), "{place:?}");
         right_click(&mut harness, place);
         assert!(rects_of(&harness, "Add to a new track").is_empty());
     }
-    assert_eq!(starts(&harness), count);
+    assert_eq!(starts(&harness), 1);
     // The edges of the name.
     let edges = [
         at.left_top() + Vec2::splat(1.0),
         at.right_bottom() - Vec2::splat(1.0),
     ];
-    for place in edges {
+    for (n, place) in edges.into_iter().enumerate() {
         click_row(&mut harness, &name(0));
-        frames(&mut harness, 4);
+        wait_starts(&mut harness, 2 * n + 2);
         click_at(&mut harness, place, Modifiers::NONE);
-        frames(&mut harness, 4);
+        wait_starts(&mut harness, 2 * n + 3);
         assert_eq!(selected(&harness), Some(name(2)), "{place:?}");
+        assert_eq!(playing(&harness), Some(name(2)), "{place:?}");
     }
-    assert_eq!(starts(&harness), count + 4);
 }
 
 /// An open menu is over the rows: a click on its item does not select or play the row under it.
@@ -64,8 +67,7 @@ fn the_cells_of_a_row_share_no_click() {
 fn an_open_menu_takes_the_click_from_the_row_under_it() {
     let mut harness = hits_window("under", 12, |_| {});
     click_row(&mut harness, &row_name("under", 0));
-    frames(&mut harness, 4);
-    let count = starts(&harness);
+    wait_starts(&mut harness, 1);
     let at = row(&harness, &row_name("under", 2)).unwrap().center();
     right_click(&mut harness, at);
     let item = nearest_rect(&harness, "Add to favorites", at);
@@ -76,7 +78,8 @@ fn an_open_menu_takes_the_click_from_the_row_under_it() {
     click_at(&mut harness, item, Modifiers::NONE);
     frames(&mut harness, 4);
     assert_eq!(selected(&harness), Some(row_name("under", 0)));
-    assert_eq!(starts(&harness), count);
+    assert_eq!(playing(&harness), Some(row_name("under", 0)));
+    assert_eq!(starts(&harness), 1);
     let favorites = &harness.state().settings.saved().favorites;
     assert_eq!(favorites.len(), 1);
     assert!(favorites[0].contains(&row_name("under", 2)));

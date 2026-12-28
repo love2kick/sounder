@@ -301,7 +301,8 @@ fn a_collect_copies_the_sounds_and_changes_the_paths_also_in_the_undo_history() 
     assert_eq!(clip_file(c.project()), Some(copy.clone()));
     assert_eq!(c.history_depth(), 2, "a collect is no edit");
     assert!(!c.is_dirty());
-    let folder = dir.join("set/audio");
+    // The message has the separators of the system.
+    let folder = dir.join("set").join("audio");
     let last = told(&mut c).pop().unwrap();
     assert_eq!(last, format!("Copied 1 file(s) into {}.", folder.display()));
     c.undo().unwrap();
