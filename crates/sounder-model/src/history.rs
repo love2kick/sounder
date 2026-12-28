@@ -18,6 +18,12 @@ pub const MAX_STEPS: usize = 200;
 /// The longest pause between two edits that merge into one step.
 const MERGE_WINDOW: Duration = Duration::from_millis(1_500);
 
+/// The number of steps from that a helper thread frees them.
+///
+/// A project copy takes about 0.15 ms in a large song, and an edit runs on the window thread:
+/// the undone steps of a long drag would stop the window for more than one frame.
+const MANY_STEPS: usize = 8;
+
 /// One undo or redo step.
 #[derive(Debug, Clone)]
 struct Step {
@@ -25,6 +31,15 @@ struct Step {
     edit: u64,
     label: String,
     project: Project,
+}
+
+/// Free `steps`, many of them on a helper thread.
+fn free(steps: Vec<Step>) {
+    if steps.len() >= MANY_STEPS {
+        let thread = std::thread::Builder::new().name("sounder-history".to_owned());
+        // Without a thread the steps go away here, with the closure.
+        let _ = thread.spawn(move || drop(steps));
+    }
 }
 
 /// The undo and redo history.
@@ -69,7 +84,7 @@ impl History {
     }
 
     fn record_at(&mut self, label: &str, merge: Option<&str>, before: &Project, now: Instant) {
-        self.redo.clear();
+        self.clear_redo();
         if let (Some(key), Some((last, time))) = (merge, &mut self.last)
             && key == last
             && now.duration_since(*time) < MERGE_WINDOW
@@ -183,14 +198,14 @@ impl History {
         if from >= self.undo.len() {
             return;
         }
-        self.undo.truncate(from + 1);
+        free(self.undo.split_off(from + 1).into());
         self.undo[from].label = label.to_owned();
         self.last = None;
     }
 
     /// Remove the redo steps.
     pub fn clear_redo(&mut self) {
-        self.redo.clear();
+        free(std::mem::take(&mut self.redo));
     }
 
     /// Remove all steps.
@@ -216,6 +231,8 @@ impl History {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     fn names(project: &Project) -> Vec<String> {
@@ -372,6 +389,41 @@ mod tests {
         assert_eq!(history.states_mut().count(), 2);
         history.redo(&mut project);
         assert!(names(&project).contains(&"x".to_owned()));
+    }
+
+    #[test]
+    fn a_new_edit_after_many_undone_steps_frees_them_on_a_helper_thread() {
+        for count in [MANY_STEPS - 1, 3 * MANY_STEPS] {
+            let mut history = History::new();
+            let mut project = Project::new();
+            let shared = Arc::new(crate::MidiClip::new(Vec::new(), 960.0, false));
+            for _ in 0..count {
+                history.record("Knob", None, &project);
+                project.add_track("a");
+            }
+            for _ in 0..count {
+                history.undo(&mut project);
+            }
+            let content = crate::TimelineContent::Midi(crate::MidiArrangementClip {
+                clip: Arc::clone(&shared),
+                start: 0.0,
+                length: 960.0,
+                offset: 0.0,
+            });
+            for state in history.states_mut() {
+                let track = state.tracks()[0].id;
+                state.add_clip(track, "a", None, content.clone()).unwrap();
+            }
+            drop(content);
+            assert_eq!(Arc::strong_count(&shared), 1 + count);
+            history.record("Add", None, &project);
+            assert_eq!((history.len(), history.redo_label()), (1, None));
+            let start = Instant::now();
+            while Arc::strong_count(&shared) > 1 {
+                assert!(start.elapsed() < Duration::from_secs(20), "the steps stay");
+                std::thread::yield_now();
+            }
+        }
     }
 
     #[test]

@@ -22,7 +22,7 @@ use sounder_modkit::{
 };
 use sounder_plugin::Owner;
 use sounder_synths::kit::{decode_kit, replace_kit};
-use sounder_synths::waves::{decode_waves, replace_waves};
+use sounder_synths::waves::{decode_waves, has_same_kit_text, replace_waves};
 
 use super::Controller;
 
@@ -692,34 +692,49 @@ impl Controller {
             let Some(instrument) = &track.instrument else {
                 continue;
             };
-            owners.push(ModOwner::Track(track.id));
-            if let Some(rack) = &instrument.rack {
-                owners.extend((0..rack.chains.len()).map(|chain| ModOwner::Chain(track.id, chain)));
+            owners.push((ModOwner::Track(track.id), Owner::Instrument(track.id)));
+            for (index, chain) in instrument.rack.iter().flat_map(|r| &r.chains).enumerate() {
+                if let Some(id) = chain.instrument.as_ref().and_then(|i| i.id) {
+                    owners.push((ModOwner::Chain(track.id, index), Owner::Chain(id)));
+                }
             }
         }
-        for owner in owners {
-            let Ok(place) = self.mods(owner) else {
-                continue;
-            };
-            let Some(plugin) = place.plugin else {
-                continue;
-            };
-            let mods = place.mods.into_owned();
-            let waves = self.waves(owner).map(Cow::into_owned).unwrap_or_default();
-            let Some(live) = self.plugins.live_state(plugin) else {
-                continue;
-            };
-            let live = String::from_utf8_lossy(&live);
-            if decode_kit(&live) == mods && decode_waves(&live) == waves {
-                continue;
-            }
-            let edit = |state: &str| replace_waves(&replace_kit(state, &mods), &waves);
-            if let Err(error) = self.plugin_state_with(plugin, edit) {
-                self.notice(
-                    super::NoticeKind::Error,
-                    format!("The plugin cannot load the routes and the tables: {error}."),
-                );
-            }
+        for (owner, plugin) in owners {
+            self.sync_plugin_kit(owner, plugin);
+        }
+    }
+
+    /// Do the work of [`Self::sync_plugin_kits`] for the plugin `plugin` of `owner`.
+    fn sync_plugin_kit(&mut self, owner: ModOwner, plugin: Owner) {
+        let has_kit = (self.plugin_ref(plugin))
+            .is_some_and(|p| synth_kit(InstrumentKind::Plugin, Some(p)).is_some());
+        if !has_kit {
+            return;
+        }
+        let Some(live) = self.plugins.live_state(plugin) else {
+            return;
+        };
+        let live = String::from_utf8_lossy(&live);
+        let state = self.plugin_ref(plugin).and_then(|p| p.state.as_deref());
+        let state = String::from_utf8_lossy(state.unwrap_or_default());
+        // The usual case, without reading the tables.
+        if has_same_kit_text(&live, &state) {
+            return;
+        }
+        let Ok(place) = self.mods(owner) else {
+            return;
+        };
+        let mods = place.mods.into_owned();
+        let waves = self.waves(owner).map(Cow::into_owned).unwrap_or_default();
+        if decode_kit(&live) == mods && decode_waves(&live) == waves {
+            return;
+        }
+        let edit = |state: &str| replace_waves(&replace_kit(state, &mods), &waves);
+        if let Err(error) = self.plugin_state_with(plugin, edit) {
+            self.notice(
+                super::NoticeKind::Error,
+                format!("The plugin cannot load the routes and the tables: {error}."),
+            );
         }
     }
 

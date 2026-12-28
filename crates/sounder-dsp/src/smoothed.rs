@@ -35,7 +35,13 @@ impl SmoothedValue {
     }
 
     /// Start a ramp from the current value to `target`.
+    ///
+    /// A value that rests at `target` stays at rest: automation and a new render graph set
+    /// each value again, and a ramp to the same value costs time and changes nothing.
     pub fn set_target(&mut self, target: f32) {
+        if self.remaining == 0 && self.current == target && self.target == target {
+            return;
+        }
         self.target = target;
         if self.ramp_samples == 0 {
             self.current = target;
@@ -349,5 +355,22 @@ mod tests {
         }
         assert!(switch.is_full());
         assert_eq!(switch.next_level(), 1.0);
+    }
+
+    #[test]
+    fn a_value_at_rest_stays_at_rest_when_it_is_set_again() {
+        let mut value = SmoothedValue::new(0.5, 4);
+        value.set_target(0.5);
+        assert!(!value.is_smoothing() && value.next_value() == 0.5);
+        // In the middle of a ramp the same target starts the ramp again.
+        value.set_target(1.0);
+        value.next_value();
+        value.next_value();
+        value.set_target(1.0);
+        let rest: Vec<f32> = (0..4).map(|_| value.next_value()).collect();
+        assert_eq!(rest, [0.8125, 0.875, 0.9375, 1.0]);
+        assert!(!value.is_smoothing());
+        value.set_target(1.0);
+        assert!(!value.is_smoothing());
     }
 }

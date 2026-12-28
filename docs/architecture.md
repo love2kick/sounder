@@ -736,6 +736,18 @@ Phase 83 made big projects (64 tracks, 64 × 16 slots, 200 clips) like the demo:
   view.
 - **The undo history** drops its oldest step from a deque.
 
+Phase 218 took work out of the edits while a song plays:
+
+- **A new graph sets only what is new.** The running devices get all values of the project again after a
+  graph swap. `Synth2::set_params` makes the matrix and the envelopes one time, not for each value. A
+  smoothed value that rests at its target starts no ramp (`SmoothedValue::set_target`), so no device
+  makes its coefficients again for 10 ms. The samples are the same.
+- **Undo compares text.** `Controller::sync_plugin_kits` compares the kit and the wavetable lines of the project
+  and of the running plugin as text, and reads the tables only when the text differs.
+- **Many undone steps** go away on a helper thread (`sounder-history`) at the next edit.
+- **The key of a wavetable** has the hash of its samples from the first use on. Each graph asks for it.
+- **The pictures of the drum clips** in the Session view read the notes one time for each pad, not for each step.
+
 Phase 92 made the playback of MIDI tracks cheaper (the TBM song with 9
 Synth version 2 tracks: about half of the audio work):
 

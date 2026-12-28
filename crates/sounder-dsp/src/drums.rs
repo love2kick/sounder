@@ -355,7 +355,12 @@ impl Device for DrumMachine {
         let Some(info) = params().get(index) else {
             return;
         };
-        self.params[index] = info.clamp(value);
+        let value = info.clamp(value);
+        // A new graph sets each value again. Only the ramp of the volume starts again.
+        if self.params[index] == value && index != VOLUME {
+            return;
+        }
+        self.params[index] = value;
         if index == VOLUME {
             self.volume.set_target(db_to_gain(self.params[VOLUME]));
             return;

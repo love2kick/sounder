@@ -13,6 +13,7 @@ use crate::analysis::{magnitude, peak, rms, zero_crossing_pitch};
 use crate::param::defaults;
 
 mod routes;
+mod set_params;
 mod voices;
 
 const RATE: f32 = 48_000.0;

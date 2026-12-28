@@ -126,6 +126,18 @@ impl StepSettings {
         ((start + 1e-6) / self.step).floor().max(0.0) as usize
     }
 
+    /// Tell for each of the first `count` steps of the row `pitch` if it has a note, as
+    /// [`Self::read`] does. It reads the notes one time, not for each step.
+    pub fn used_steps(&self, notes: &[Note], pitch: u8, count: usize) -> Vec<bool> {
+        let mut used = vec![false; count];
+        for note in notes.iter().filter(|note| note.pitch == pitch) {
+            if let Some(step) = used.get_mut(self.index_of(note.start)) {
+                *step = true;
+            }
+        }
+        used
+    }
+
     /// Read step `index` of the row `pitch`, or `None` if it has no note.
     pub fn read(&self, notes: &[Note], pitch: u8, index: usize) -> Option<Step> {
         let mut in_step = notes
@@ -476,5 +488,30 @@ mod tests {
         let settings = StepSettings::new(STEP);
         assert_eq!(settings.count(BAR), 16);
         assert_eq!(settings.count(BAR + 1.0), 17);
+    }
+
+    #[test]
+    fn used_steps_are_the_steps_that_read_finds() {
+        let mut settings = StepSettings::new(STEP);
+        settings.swing = 0.25;
+        let mut notes = Vec::new();
+        for (pitch, index, ratchet) in [(36, 0, 1), (36, 3, 4), (38, 3, 1), (36, 15, 2)] {
+            let step = Step {
+                ratchet,
+                ..Step::default()
+            };
+            notes = settings.write(&notes, pitch, index, Some(step), BAR);
+        }
+        // A note after the end and one at the edge of a step.
+        notes.push(Note::new(BAR + 1.0, 10.0, 36, 100));
+        notes.push(Note::new(5.0 * STEP - 1e-7, 10.0, 36, 100));
+        for pitch in [36, 38, 40] {
+            let found = (0..16).map(|index| settings.read(&notes, pitch, index).is_some());
+            assert_eq!(
+                settings.used_steps(&notes, pitch, 16),
+                found.collect::<Vec<_>>()
+            );
+        }
+        assert!(settings.used_steps(&notes, 36, 16)[5]);
     }
 }

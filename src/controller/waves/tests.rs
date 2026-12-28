@@ -2,7 +2,9 @@ use std::f32::consts::TAU;
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_core::wave::FRAME_SIZE;
-use sounder_model::{ClipModel, ClipParams};
+use sounder_model::{ClipModel, ClipParams, RackOwner};
+use sounder_modkit::ModPatch;
+use sounder_synths::kit::decode_kit;
 
 use super::*;
 use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
@@ -316,4 +318,89 @@ fn supernova_keeps_its_table_in_the_plugin_state() {
         )
         .unwrap();
     assert!(c.waves(ModOwner::Track(fm6)).is_err());
+}
+
+/// The kit and the tables of the running plugin `plugin`, as its state text tells them.
+fn running(c: &mut Controller, plugin: Owner) -> (ModPatch, WavePatch) {
+    let state = c.plugins.live_state(plugin).expect("the plugin runs");
+    let state = String::from_utf8_lossy(&state);
+    (decode_kit(&state), decode_waves(&state))
+}
+
+/// Undo and redo skip the decode for a plugin with the same text. Each step that changes the
+/// kit or the tables must still reach the running plugin.
+#[test]
+fn undo_and_redo_load_the_kit_and_the_tables_into_the_running_supernova() {
+    use sounder_modkit::{Route, Source};
+    use sounder_plugin::catalog::{self, Scanner};
+
+    crate::controller::register_builtin_synths();
+    let mut c = offline_controller();
+    c.plugins
+        .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
+    let supernova = InstrumentChoice::Plugin(sounder_supernova::ID.into());
+    let track = c.add_track(NewTrack::Midi(Some(supernova)), None).unwrap();
+    let rack = InstrumentChoice::Builtin(InstrumentKind::Rack);
+    let rack = c.add_track(NewTrack::Midi(Some(rack)), None).unwrap();
+    let rack_owner = RackOwner::Instrument(rack);
+    if c.project.rack(rack_owner).unwrap().chains.is_empty() {
+        c.add_rack_chain(rack_owner).unwrap();
+    }
+    c.set_chain_plugin(rack, 0, sounder_supernova::ID).unwrap();
+    let chain = c.project.rack(rack_owner).unwrap().chains[0]
+        .instrument
+        .as_ref();
+    let chain = chain.and_then(|instrument| instrument.id).unwrap();
+    let engine = c.start_bare_engine(48_000, 256);
+
+    let places = [
+        (ModOwner::Track(track), Owner::Instrument(track)),
+        (ModOwner::Chain(rack, 0), Owner::Chain(chain)),
+    ];
+    let mut names = sounder_core::wavefactory::names().map(|(name, _)| name);
+    let other = names.find(|name| *name != "PWM").unwrap();
+    for (owner, plugin) in places {
+        let presets = c.presets(plugin);
+        let with_table = presets.iter().find(|preset| {
+            let loaded = c.project_with_preset(plugin, &preset.path);
+            let state = loaded.unwrap().0;
+            let state = match plugin {
+                Owner::Chain(id) => state.chain_instrument(id).unwrap().plugin.clone(),
+                _ => {
+                    (state.track(track).unwrap().instrument.as_ref()).and_then(|i| i.plugin.clone())
+                }
+            };
+            let state = state.and_then(|p| p.state).unwrap_or_default();
+            !decode_waves(&String::from_utf8_lossy(&state)).is_empty()
+        });
+        let preset = with_table.unwrap_or(&presets[0]).path.clone();
+        // A state for each step: the start, a table, another table, a route, a parameter, a preset.
+        let cutoff = sounder_supernova::index::CUTOFF as u16;
+        let mut states = vec![running(&mut c, plugin)];
+        let mut keep = |c: &mut Controller| states.push(running(c, plugin));
+        c.factory_wavetable(owner, 0, "PWM").unwrap();
+        keep(&mut c);
+        c.factory_wavetable(owner, 0, other).unwrap();
+        keep(&mut c);
+        c.add_mod_route(owner, Route::new(Source::Lfo(2), cutoff, 0.5))
+            .unwrap();
+        keep(&mut c);
+        c.load_preset(plugin, &preset).unwrap();
+        keep(&mut c);
+        assert!(
+            states.windows(2).all(|pair| pair[0] != pair[1]),
+            "a step without a change"
+        );
+        for _ in 0..2 {
+            for state in states.iter().rev().skip(1) {
+                c.undo().unwrap();
+                assert_eq!(running(&mut c, plugin), *state);
+            }
+            for state in &states[1..] {
+                c.redo().unwrap();
+                assert_eq!(running(&mut c, plugin), *state);
+            }
+        }
+    }
+    drop(engine);
 }

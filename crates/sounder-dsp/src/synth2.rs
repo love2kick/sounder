@@ -499,25 +499,12 @@ impl Synth2 {
 
 impl Device for Synth2 {
     fn set_param(&mut self, index: usize, value: f32) {
-        if !self.ramps.set(index, value) {
-            return;
-        }
-        self.dirty = true;
-        match index {
-            i if (AMP_ENV..MOD_ENV + ENV_PARAMS).contains(&i) => self.update_envelopes(),
-            i if (MATRIX..VOICE_MODE).contains(&i) || (SLOT_ON1..FX_SLOT1).contains(&i) => {
-                self.build_matrix();
-            }
-            VOICE_MODE => self.release_all(),
-            BEND_RANGE => self
-                .expression
-                .set_bend_range(self.ramps.target(BEND_RANGE)),
-            i if fx::is_chain_param(i) => {
-                let params = self.params();
-                self.chain.set(i, params[i], &params);
-            }
-            _ => {}
-        }
+        self.set_targets(std::iter::once((index, value)));
+    }
+
+    /// Set all parameters. The matrix and the envelopes are made one time, not for each value.
+    fn set_params(&mut self, params: &[f32]) {
+        self.set_targets(params.iter().copied().enumerate());
     }
 
     /// Add the instrument signal to the input.

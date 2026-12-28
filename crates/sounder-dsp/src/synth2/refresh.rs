@@ -5,14 +5,65 @@ use sounder_core::level::db_to_gain;
 
 use super::Synth2;
 use super::frame::Values;
+use super::fx;
 use super::params::{
-    AMP_ENV, ATTACK, DECAY, FILTER_ENV, MOD_ENV, PARAM_COUNT, RELEASE, SUSTAIN, VOLUME,
+    AMP_ENV, ATTACK, BEND_RANGE, DECAY, ENV_PARAMS, FILTER_ENV, FX_SLOT1, MATRIX, MOD_ENV,
+    PARAM_COUNT, RELEASE, SLOT_ON1, SUSTAIN, VOICE_MODE, VOLUME,
 };
 use super::plans::{ModUses, REFRESH_ALL, REFRESH_VOLUME};
 use super::targets::{audio_target, slot_routes};
 use crate::envelope::Adsr;
+use crate::instrument::Instrument;
+
+/// What a new parameter value makes again for all voices.
+#[derive(Debug, Clone, Copy, Default)]
+struct Rebuild {
+    envelopes: bool,
+    matrix: bool,
+}
 
 impl Synth2 {
+    /// Set the values of `params`, parameter index and value, and make what follows from them
+    /// one time. An index out of range changes nothing.
+    pub(super) fn set_targets(&mut self, params: impl Iterator<Item = (usize, f32)> + Clone) {
+        let mut parts = Rebuild::default();
+        for (index, value) in params.clone() {
+            self.set_target(index, value, &mut parts);
+        }
+        if parts.envelopes {
+            self.update_envelopes();
+        }
+        if parts.matrix {
+            self.build_matrix();
+        }
+        let mut targets = None;
+        for (index, _) in params.filter(|(index, _)| fx::is_chain_param(*index)) {
+            let targets = targets.get_or_insert_with(|| self.params());
+            self.chain.set(index, targets[index], targets);
+        }
+    }
+
+    /// Set the target of parameter `index` and add to `parts` what follows from it.
+    fn set_target(&mut self, index: usize, value: f32, parts: &mut Rebuild) {
+        let before = self.ramps.target_of(index);
+        if !self.ramps.set(index, value) {
+            return;
+        }
+        self.dirty = true;
+        match index {
+            // Also for the same value: a voice can have other times (a modulation, a fast release).
+            i if (AMP_ENV..MOD_ENV + ENV_PARAMS).contains(&i) => parts.envelopes = true,
+            i if (MATRIX..VOICE_MODE).contains(&i) || (SLOT_ON1..FX_SLOT1).contains(&i) => {
+                parts.matrix |= self.ramps.target_of(i) != before;
+            }
+            VOICE_MODE => self.release_all(),
+            BEND_RANGE => self
+                .expression
+                .set_bend_range(self.ramps.target(BEND_RANGE)),
+            _ => {}
+        }
+    }
+
     /// Compile the slots of the matrix and the routes of the kit.
     pub(super) fn build_matrix(&mut self) {
         let params = self.params();

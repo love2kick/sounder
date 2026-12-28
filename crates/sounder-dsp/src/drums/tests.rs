@@ -714,3 +714,20 @@ fn a_mute_stops_the_pad_chain_output_and_the_send() {
     }
     assert_eq!(level(&mut machine), 0.0);
 }
+
+/// A new graph sets each value again: the hits that sound go on as without it.
+#[test]
+fn the_same_values_again_change_no_hit() {
+    let mut machines = [(); 2].map(|()| machine());
+    for call in 0..6 {
+        for machine in &mut machines {
+            for pad in 0..12 {
+                machine.note_on(note((pad + call) % 16), 60 + pad as u8);
+            }
+        }
+        let [first, second] = &mut machines;
+        let values = first.params().to_vec();
+        first.set_params(&values);
+        assert_eq!(render(first, 1_000), render(second, 1_000));
+    }
+}

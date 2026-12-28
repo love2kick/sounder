@@ -15,7 +15,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -47,6 +47,19 @@ pub struct TableData {
     factory: Option<u32>,
     /// How the samples were made, or `None` for a table with its own samples.
     recipe: Option<Recipe>,
+    samples_key: SamplesKey,
+}
+
+/// The hash of the samples of a table, made at its first use: each new render graph asks for
+/// it, and 32 frames take 0.5 ms. The samples of a table never change.
+#[derive(Clone, Default)]
+struct SamplesKey(OnceLock<u64>);
+
+impl PartialEq for SamplesKey {
+    /// The key follows from the samples: it makes no difference between two tables.
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
 }
 
 /// How a table was made from numbers (a formula or harmonic levels): the
@@ -152,6 +165,7 @@ impl<'de> Deserialize<'de> for TableData {
                 samples: file.samples,
                 factory: None,
                 recipe: None,
+                samples_key: SamplesKey::default(),
             });
         };
         if version != crate::wavefactory::VERSION {
@@ -201,6 +215,7 @@ impl TableData {
             samples,
             factory: None,
             recipe: None,
+            samples_key: SamplesKey::default(),
         })
     }
 
@@ -229,6 +244,7 @@ impl TableData {
             samples,
             factory: Some(crate::wavefactory::VERSION),
             recipe: None,
+            samples_key: SamplesKey::default(),
         }
     }
 
@@ -268,9 +284,18 @@ impl TableData {
 
     fn hash_into(&self, hasher: &mut impl Hasher) {
         self.name.hash(hasher);
-        for sample in &self.samples {
-            sample.to_bits().hash(hasher);
-        }
+        self.samples_key().hash(hasher);
+    }
+
+    /// Give the hash of the samples.
+    fn samples_key(&self) -> u64 {
+        *self.samples_key.0.get_or_init(|| {
+            let mut hasher = std::hash::DefaultHasher::new();
+            for sample in &self.samples {
+                sample.to_bits().hash(&mut hasher);
+            }
+            hasher.finish()
+        })
     }
 }
 
@@ -435,6 +460,15 @@ mod tests {
         b.remaps[0] = vec![[0.0, 0.0], [1.0, 1.0]];
         assert_ne!(a.key(), b.key());
         assert_ne!(a.key(), 0);
+        // The samples and the name count, also after the first use of the key.
+        let first = table(2);
+        let key = first.key();
+        let mut renamed = first.clone();
+        assert_eq!(renamed.key(), key);
+        renamed.name = "Other".into();
+        assert_ne!(renamed.key(), key);
+        assert_ne!(table(3).key(), key);
+        assert!(table(2) == first, "a key that is there makes no difference");
     }
 
     #[test]

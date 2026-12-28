@@ -15,6 +15,8 @@ use sounder_core::wave::OSCILLATORS;
 pub use sounder_core::wave::WavePatch;
 use sounder_dsp::wavebank::{self, WaveBank};
 
+use crate::kit::KIT_WORD;
+
 /// The first word of the state line of the wavetables.
 pub const WAVES_WORD: &str = "waves";
 
@@ -80,6 +82,19 @@ pub fn replace_waves(state: &str, waves: &WavePatch) -> String {
     text
 }
 
+/// Tell if two state texts have the same lines of the Mod kit and the wavetables: then
+/// [`decode_kit`](crate::kit::decode_kit) and [`decode_waves`] give the same for both. A
+/// comparison of the texts takes much less time than reading large tables.
+///
+/// `false` does not tell that the kits and the tables are different: one state can have two texts.
+pub fn has_same_kit_text(a: &str, b: &str) -> bool {
+    // Each word on its own: an edit puts its line at the end, so the order differs.
+    [KIT_WORD, WAVES_WORD].into_iter().all(|word| {
+        let lines = |state| str::lines(state).filter(|line| line.starts_with(word));
+        lines(a).eq(lines(b))
+    })
+}
+
 /// The band-limited tables of the oscillators of a synth, `None` for an
 /// oscillator without a user table.
 #[derive(Debug, Default, Clone)]
@@ -131,6 +146,31 @@ mod tests {
         let banks = WaveBanks::new(&waves);
         assert_eq!(banks.banks[0].as_ref().map(|b| b.frame_count()), Some(32));
         assert!(banks.banks[1].is_none());
+    }
+
+    #[test]
+    fn states_have_the_same_kit_text_only_with_the_same_kit_and_waves() {
+        let state = |values: &str, kit: &str, waves: &str| {
+            format!("sounder-synth 1\n{values}\n{kit}\n{waves}\n")
+        };
+        let first = state("1 2", "kit 1 (a)", "waves 2 (b)");
+        assert!(has_same_kit_text(
+            &first,
+            &state("1 3", "kit 1 (a)", "waves 2 (b)")
+        ));
+        // An edit of the routes puts the kit after the tables.
+        let other_order = state("1 2", "waves 2 (b)", "kit 1 (a)");
+        assert!(has_same_kit_text(&first, &other_order));
+        for other in [
+            state("1 2", "kit 1 (c)", "waves 2 (b)"),
+            state("1 2", "kit 1 (a)", "waves 2 (c)"),
+            state("1 2", "kit 1 (a)", ""),
+            state("1 2", "", "waves 2 (b)"),
+            String::new(),
+        ] {
+            assert!(!has_same_kit_text(&first, &other), "{other}");
+            assert!(!has_same_kit_text(&other, &first), "{other}");
+        }
     }
 
     #[test]

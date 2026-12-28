@@ -218,8 +218,9 @@ fn steps_picture(
     for (row, &pitch) in used.iter().enumerate() {
         // Pad 1 is at the bottom, as in the step view.
         let top = rect.bottom() - (row + 1) as f32 * row_height;
-        for index in 0..count {
-            if settings.read(notes, pitch, index).is_some() {
+        let steps = settings.used_steps(notes, pitch, count);
+        for (index, is_used) in steps.into_iter().enumerate() {
+            if is_used {
                 let left = rect.left() + index as f32 * cell;
                 let step = Rect::from_min_size(
                     Pos2::new(left, top),

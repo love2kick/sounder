@@ -25,6 +25,8 @@ use crate::controller::{
     register_builtin_synths,
 };
 
+mod swaps;
+
 const RATE: u32 = 48_000;
 
 /// The length of the test song in ticks: one bar, 2 s at 120 BPM.
@@ -121,23 +123,26 @@ fn print(name: &str, project: &Project, catalog: &Catalog) {
     println!("{:016x} {peak:.3} {name}", hash.finish());
 }
 
-/// Print the fingerprints of the start values and of each factory preset of the device `owner`.
-/// `prepare` adds the sound or the notes to the project.
+/// Print the fingerprints of the start values and of each factory preset of the device `owner`
+/// on `track`, also with new graphs. `prepare` adds the sound or the notes to the project.
 fn print_presets(
     controller: &mut Controller,
     catalog: &Catalog,
-    owner: Owner,
+    (track, owner): (TrackId, Owner),
     prepare: impl Fn(&mut Project),
 ) {
     let id = controller.preset_id(owner).unwrap();
     let mut project = controller.project().clone();
     prepare(&mut project);
     print(&id, &project, catalog);
+    swaps::print(&id, &project, track, owner, catalog);
     for preset in controller.presets(owner) {
         let loaded = controller.project_with_preset(owner, &preset.path);
         let (mut project, name) = loaded.unwrap();
         prepare(&mut project);
-        print(&format!("{id}/{name}"), &project, catalog);
+        let name = format!("{id}/{name}");
+        print(&name, &project, catalog);
+        swaps::print(&name, &project, track, owner, catalog);
     }
 }
 
@@ -157,7 +162,8 @@ fn print_device(catalog: &Catalog, kind: DeviceKind) {
         .insert_device(ChannelTarget::Track(track), None, &device)
         .unwrap();
     let prepare = |project: &mut Project| prepare_device(project, kind, device, [track, key]);
-    print_presets(&mut controller, catalog, Owner::Device(device), prepare);
+    let place = (track, Owner::Device(device));
+    print_presets(&mut controller, catalog, place, prepare);
 }
 
 /// Give the device its input: a sound or notes, a side-chain and a target.
@@ -210,8 +216,8 @@ fn print_fingerprints() {
         let mut controller = controller(&catalog);
         let new = NewTrack::Midi(Some(instrument));
         let track = controller.add_track(new, None).unwrap();
-        let owner = Owner::Instrument(track);
+        let place = (track, Owner::Instrument(track));
         let prepare = |project: &mut Project| add_notes(project, track);
-        print_presets(&mut controller, &catalog, owner, prepare);
+        print_presets(&mut controller, &catalog, place, prepare);
     }
 }

@@ -322,7 +322,10 @@ impl Chain {
         } else if index == COMP_TIME {
             self.ott.set_time(value);
         } else if let Some(fx) = Fx::ALL.into_iter().find(|fx| fx.on_param() == index) {
-            self.reset_effect(fx);
+            // The state of an effect that is off has no use: it starts empty when it comes on.
+            if value > 0.0 {
+                self.reset_effect(fx);
+            }
             self.update_order(params);
         } else if (FX_SLOT1..FX_SLOT1 + FX_COUNT).contains(&index) {
             self.update_order(params);

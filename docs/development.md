@@ -358,7 +358,9 @@ The fingerprints show that a change of the audio code keeps each sample. Each li
 hash, the highest sample and a name:
 
 - `src/fingerprints.rs`: each effect, MIDI effect, modulator and instrument with its
-  default values and with all its factory presets.
+  default values and with all its factory presets. `src/fingerprints/swaps.rs` does the same
+  with new render graphs while the notes sound: `swaps` with the same and with other values,
+  `lanes` also with automation.
 - `crates/sounder-engine/tests/fingerprints.rs`: a script with the Session (launches,
   scenes, follow actions), recordings, live MIDI, the mixer, automation, routing and
   changes of the graph. Its hashes also contain the statuses and the MIDI output.
@@ -370,7 +372,7 @@ cargo test --release -p sounder -p sounder-engine --bin sounder --test fingerpri
 
 Run the command before and after the change and compare the two files with `diff`. Use the
 same computer and the same Rust version for both: the last bits of a sample can be different
-on another computer. Thus no hash is in the repository. The run takes about 45 s after the
+on another computer. Thus no hash is in the repository. The run takes about 2 min after the
 build. An external instrument has no sound here, because it needs an input device.
 
 ## Pictures of the documentation
