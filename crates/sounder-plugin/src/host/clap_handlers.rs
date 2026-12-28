@@ -66,7 +66,8 @@ pub struct SharedState {
     pub(super) main_thread: ThreadId,
     pub(super) callback: AtomicBool,
     pub(super) restart: AtomicBool,
-    /// The plugin asked for a restart on the main thread (see [`takes_restart`]).
+    /// The plugin asked for a restart on the main thread (see
+    /// [`super::clap_plugin::ClapPlugin`]).
     pub(super) restart_main: AtomicBool,
     pub(super) gui_closed: AtomicBool,
     /// The size that the plugin asks for its window (width, then height in the

@@ -8,18 +8,18 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use sounder_dsp::{Device, Instrument, TransportInfo};
+use sounder_dsp::{Device, Instrument};
 use sounder_model::{DeviceId, TrackId};
 use sounder_synths::live_step::encode_step;
 
 use super::protocol::{OpenWindow, Reply, Request, StartPlugin, StartedPlugin, WindowMessage};
 use super::shared_block::{
     DONE, EVENT_CONTROL, EVENT_NOTE_OFF, EVENT_NOTE_ON, EVENT_PARAM, EVENT_RESET, MAX_EVENTS,
-    REQUEST, SLOTS, SharedBlock, control_kind,
+    REQUEST, SharedBlock, Slot, control_kind, read_samples, write_samples,
 };
 use crate::PluginError;
 use crate::catalog::Catalog;
-use crate::host::{Owner, PluginHost};
+use crate::host::{Owner, PluginHost, StartRequest};
 use crate::processor::{BLOCK_FRAMES, PluginProcessor, Role};
 
 /// The time between two polls of the main thread of the child.
@@ -119,79 +119,93 @@ impl ChildHost {
     fn turn(&mut self, request: Result<(u64, Request), mpsc::RecvTimeoutError>) -> bool {
         match request {
             Ok((_, Request::Quit)) | Err(mpsc::RecvTimeoutError::Disconnected) => return false,
-            Ok((_, Request::FindWindow(desktop))) => {
-                if let Some(host) = &mut self.host {
-                    host.set_desktop(Some(desktop));
-                    let exists = host.has_window(self.owner);
-                    send(0, &Reply::Window(WindowMessage::Exists(exists)));
-                }
-            }
-            Ok((_, Request::OpenWindow(window))) => {
-                if let Err(error) = self.open_window(&window) {
-                    send(0, &Reply::Window(WindowMessage::Failed(error.to_string())));
-                }
-            }
-            Ok((_, Request::CloseWindow)) => {
-                if let Some(host) = &mut self.host {
-                    host.close_window(self.owner);
-                }
-            }
             Ok((id, request)) => {
-                let reply = self.handle(request);
-                send(id, &reply);
+                if let Some(reply) = self.answer(request) {
+                    // The news of the window are messages, not answers.
+                    let id = if matches!(reply, Reply::Window(_)) {
+                        0
+                    } else {
+                        id
+                    };
+                    send(id, &reply);
+                }
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
         }
         crate::window::pump_messages();
-        if let Some(host) = &mut self.host {
-            let step = encode_step(host.live_step(self.owner));
-            self.shared.get().live_step.store(step, Ordering::Relaxed);
-            let (changes, restarts) = host.poll();
-            for change in changes {
-                send(0, &Reply::Change(change.change));
-            }
-            // Sounder stops this process and starts a new one with the state.
-            if !restarts.is_empty() {
-                send(0, &Reply::Restart);
-            }
-            if host.take_space() {
-                send(0, &Reply::Window(WindowMessage::Space));
-            }
-            let open = host.window_open(self.owner);
-            if open != self.window_open {
-                self.window_open = open;
-                send(
-                    0,
-                    &Reply::Window(if open {
-                        WindowMessage::Opened
-                    } else {
-                        WindowMessage::Closed(host.window_place(self.owner))
-                    }),
-                );
-            }
-        }
+        self.report();
         true
     }
-    fn handle(&mut self, request: Request) -> Reply {
+
+    /// Do `request`. Give the reply, if there is one now.
+    fn answer(&mut self, request: Request) -> Option<Reply> {
         match request {
-            Request::Start(start) => self.start(*start),
+            Request::Start(start) => Some(self.start(*start)),
             Request::SaveState(base) => {
-                Reply::State(self.host.as_mut().and_then(|host| match base {
-                    Some(base) => host.base_state(self.owner, &base),
-                    None => host.live_state(self.owner),
-                }))
+                Some(Reply::State(self.host.as_mut().and_then(
+                    |host| match base {
+                        Some(base) => host.base_state(self.owner, &base),
+                        None => host.live_state(self.owner),
+                    },
+                )))
             }
-            Request::LoadState(state) => match &mut self.host {
-                Some(host) => match host.load_preset_state(self.owner, &state) {
-                    Ok(values) => Reply::Values(values),
-                    Err(error) => Reply::Failed(error.to_string()),
-                },
-                None => Reply::Failed("the plugin does not run".into()),
-            },
-            Request::FindWindow(_)
-            | Request::OpenWindow(_)
-            | Request::CloseWindow
-            | Request::Quit => Reply::Done,
+            Request::LoadState(state) => Some(self.load_state(&state)),
+            Request::FindWindow(desktop) => {
+                let host = self.host.as_mut()?;
+                host.set_desktop(Some(desktop));
+                let exists = host.has_window(self.owner);
+                Some(Reply::Window(WindowMessage::Exists(exists)))
+            }
+            Request::OpenWindow(window) => {
+                let error = self.open_window(&window).err()?;
+                Some(Reply::Window(WindowMessage::Failed(error.to_string())))
+            }
+            Request::CloseWindow => {
+                self.host.as_mut()?.close_window(self.owner);
+                None
+            }
+            // The end of the process: see `turn`.
+            Request::Quit => None,
+        }
+    }
+
+    /// Do the regular work of the plugin and tell Sounder its news.
+    fn report(&mut self) {
+        let Some(host) = &mut self.host else {
+            return;
+        };
+        let step = encode_step(host.live_step(self.owner));
+        self.shared.get().live_step.store(step, Ordering::Relaxed);
+        let (changes, restarts) = host.poll();
+        for change in changes {
+            send(0, &Reply::Change(change.change));
+        }
+        // Sounder stops this process and starts a new one with the state.
+        if !restarts.is_empty() {
+            send(0, &Reply::Restart);
+        }
+        if host.take_space() {
+            send(0, &Reply::Window(WindowMessage::Space));
+        }
+        let open = host.window_open(self.owner);
+        if open != self.window_open {
+            self.window_open = open;
+            let news = if open {
+                WindowMessage::Opened
+            } else {
+                WindowMessage::Closed(host.window_place(self.owner))
+            };
+            send(0, &Reply::Window(news));
+        }
+    }
+
+    fn load_state(&mut self, state: &[u8]) -> Reply {
+        let Some(host) = &mut self.host else {
+            return Reply::Failed("the plugin does not run".into());
+        };
+        match host.load_preset_state(self.owner, state) {
+            Ok(values) => Reply::Values(values),
+            Err(error) => Reply::Failed(error.to_string()),
         }
     }
 
@@ -223,7 +237,14 @@ impl ChildHost {
             (Role::Effect, Owner::Device(DeviceId(0)))
         };
         let mut host = PluginHost::new(Catalog::from_plugins(vec![info]));
-        let processor = match host.start_local(owner, &plugin, &params, sample_rate, role) {
+        let request = StartRequest {
+            owner,
+            plugin: &plugin,
+            params: &params,
+            sample_rate,
+            role,
+        };
+        let processor = match host.start_local(&request) {
             Ok(processor) => processor,
             Err(error) => return Reply::Failed(error.to_string()),
         };
@@ -263,7 +284,7 @@ fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
     let mut next = 0u64;
     let mut spins: u32 = 0;
     while block.quit.load(Ordering::Acquire) == 0 {
-        let slot = &block.slots[(next % SLOTS as u64) as usize];
+        let slot = block.slot(next);
         if slot.state.load(Ordering::Acquire) != REQUEST {
             spins = spins.saturating_add(1);
             match child_pause(spins) {
@@ -273,55 +294,39 @@ fn serve(mut processor: PluginProcessor, shared: &SharedBlock) {
             continue;
         }
         spins = 0;
-        for (side, input) in input.iter_mut().enumerate() {
-            for (sample, shared) in input.iter_mut().zip(&slot.input[side]) {
-                *sample = f32::from_bits(shared.load(Ordering::Relaxed));
-            }
-        }
+        read_samples(&slot.input, &mut input);
         // The start values first: the events of the block are newer.
         processor.send_start_values();
-        let count = (slot.event_count.load(Ordering::Relaxed) as usize).min(MAX_EVENTS);
-        for event in &slot.events[..count] {
-            let frame = event.frame.load(Ordering::Relaxed) as usize;
-            let a = event.a.load(Ordering::Relaxed);
-            let b = event.b.load(Ordering::Relaxed);
-            processor.set_event_frame(frame);
-            match event.kind.load(Ordering::Relaxed) {
-                EVENT_PARAM => processor.set_param(a as usize, f32::from_bits(b)),
-                EVENT_NOTE_ON => processor.note_on(a as u8, b as u8),
-                EVENT_NOTE_OFF => processor.note_off_velocity(a as u8, b.min(127) as u8),
-                EVENT_CONTROL => processor.control(control_kind(a), b as u16),
-                EVENT_RESET => Device::reset(&mut processor),
-                _ => {}
-            }
-        }
-        let transport = (slot.has_transport.load(Ordering::Relaxed) == 1).then(|| {
-            let value = |i: usize| slot.transport[i].load(Ordering::Relaxed);
-            TransportInfo {
-                playing: value(0) != 0,
-                tempo: f64::from_bits(value(1)),
-                beats: f64::from_bits(value(2)),
-                beats_per_frame: f64::from_bits(value(3)),
-                numerator: value(4) as u16,
-                denominator: value(5) as u16,
-                // The plugin formats have no bar origin.
-                ..TransportInfo::default()
-            }
-        });
+        send_events(&mut processor, slot);
         let [left, right] = &mut output;
         processor.run_whole_block(
             [&input[0], &input[1]],
             [left.as_mut_slice(), right.as_mut_slice()],
-            transport.as_ref(),
+            slot.transport().as_ref(),
         );
-        for (side, output) in output.iter().enumerate() {
-            for (sample, shared) in output.iter().zip(&slot.output[side]) {
-                shared.store(sample.to_bits(), Ordering::Relaxed);
-            }
-        }
+        write_samples(&output, &slot.output);
         slot.state.store(DONE, Ordering::Release);
         next += 1;
         block.done.store(next, Ordering::Release);
+    }
+}
+
+/// Give the plugin the events of `slot`.
+fn send_events(processor: &mut PluginProcessor, slot: &Slot) {
+    let count = (slot.event_count.load(Ordering::Relaxed) as usize).min(MAX_EVENTS);
+    for event in &slot.events[..count] {
+        let frame = event.frame.load(Ordering::Relaxed) as usize;
+        let a = event.a.load(Ordering::Relaxed);
+        let b = event.b.load(Ordering::Relaxed);
+        processor.set_event_frame(frame);
+        match event.kind.load(Ordering::Relaxed) {
+            EVENT_PARAM => processor.set_param(a as usize, f32::from_bits(b)),
+            EVENT_NOTE_ON => processor.note_on(a as u8, b as u8),
+            EVENT_NOTE_OFF => processor.note_off_velocity(a as u8, b.min(127) as u8),
+            EVENT_CONTROL => processor.control(control_kind(a), b as u16),
+            EVENT_RESET => Device::reset(processor),
+            _ => {}
+        }
     }
 }
 

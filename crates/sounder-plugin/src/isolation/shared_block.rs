@@ -3,10 +3,11 @@
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use memmap2::MmapMut;
 use sounder_core::midi::ControlKind;
+use sounder_dsp::TransportInfo;
 
 use crate::processor::BLOCK_FRAMES;
 
@@ -42,13 +43,83 @@ pub(super) struct EventSlot {
 pub(super) struct Slot {
     pub(super) state: AtomicU32,
     pub(super) event_count: AtomicU32,
-    pub(super) has_transport: AtomicU32,
-    pub(super) _reserved: AtomicU32,
+    has_transport: AtomicU32,
+    _reserved: AtomicU32,
     /// Playing, tempo, beats, beats per frame, numerator, denominator.
-    pub(super) transport: [AtomicU64; 6],
-    pub(super) input: [[AtomicU32; BLOCK_FRAMES]; 2],
-    pub(super) output: [[AtomicU32; BLOCK_FRAMES]; 2],
+    transport: [AtomicU64; 6],
+    pub(super) input: SharedStereo,
+    pub(super) output: SharedStereo,
     pub(super) events: [EventSlot; MAX_EVENTS],
+}
+
+/// The samples of both sides of a block.
+pub(super) type Stereo = [[f32; BLOCK_FRAMES]; 2];
+
+/// The samples of both sides of a block in shared memory.
+type SharedStereo = [[AtomicU32; BLOCK_FRAMES]; 2];
+
+/// Copy `from` into shared memory.
+pub(super) fn write_samples(from: &Stereo, to: &SharedStereo) {
+    for (from, to) in from.iter().zip(to) {
+        for (sample, shared) in from.iter().zip(to) {
+            shared.store(sample.to_bits(), Ordering::Relaxed);
+        }
+    }
+}
+
+/// Copy `from` out of shared memory.
+pub(super) fn read_samples(from: &SharedStereo, to: &mut Stereo) {
+    for (from, to) in from.iter().zip(to) {
+        for (shared, sample) in from.iter().zip(to) {
+            *sample = f32::from_bits(shared.load(Ordering::Relaxed));
+        }
+    }
+}
+
+impl Block {
+    /// Give the slot of the block with the number `number`.
+    pub(super) fn slot(&self, number: u64) -> &Slot {
+        &self.slots[(number % SLOTS as u64) as usize]
+    }
+}
+
+impl Slot {
+    /// Write the transport of the block, or that it has none.
+    pub(super) fn set_transport(&self, transport: Option<&TransportInfo>) {
+        let Some(info) = transport else {
+            self.has_transport.store(0, Ordering::Relaxed);
+            return;
+        };
+        let values = [
+            u64::from(info.playing),
+            info.tempo.to_bits(),
+            info.beats.to_bits(),
+            info.beats_per_frame.to_bits(),
+            u64::from(info.numerator),
+            u64::from(info.denominator),
+        ];
+        for (shared, value) in self.transport.iter().zip(values) {
+            shared.store(value, Ordering::Relaxed);
+        }
+        self.has_transport.store(1, Ordering::Relaxed);
+    }
+
+    /// Read the transport of the block.
+    pub(super) fn transport(&self) -> Option<TransportInfo> {
+        (self.has_transport.load(Ordering::Relaxed) == 1).then(|| {
+            let value = |i: usize| self.transport[i].load(Ordering::Relaxed);
+            TransportInfo {
+                playing: value(0) != 0,
+                tempo: f64::from_bits(value(1)),
+                beats: f64::from_bits(value(2)),
+                beats_per_frame: f64::from_bits(value(3)),
+                numerator: value(4) as u16,
+                denominator: value(5) as u16,
+                // The plugin formats have no bar origin.
+                ..TransportInfo::default()
+            }
+        })
+    }
 }
 
 /// The shared memory of one plugin.

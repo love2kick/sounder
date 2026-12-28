@@ -2,11 +2,11 @@
 
 #[cfg(unix)]
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, mpsc};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -14,7 +14,8 @@ use sounder_model::PluginParam;
 use sounder_synths::live_step::decode_step;
 
 use super::PLUGIN_HOST_FLAG;
-use super::processor::RemoteProcessor;
+use super::inbox::{Inbox, no_answer};
+use super::processor::{ProcessorSpec, RemoteProcessor};
 use super::protocol::{OpenWindow, Reply, Request, StartPlugin, WindowMessage};
 use super::shared_block::SharedBlock;
 use crate::PluginError;
@@ -54,16 +55,10 @@ impl HostProgram {
 pub(crate) struct Remote {
     child: Child,
     stdin: ChildStdin,
-    /// The answers with the ID of their request.
-    replies: mpsc::Receiver<(u64, Reply)>,
+    /// The answers and the messages of the process.
+    inbox: Inbox,
     /// The ID of the last request. The first request has the ID 1.
     last_id: u64,
-    changes: mpsc::Receiver<ParamChange>,
-    /// The changes that [`Remote::has_news`] took from the channel already.
-    early_changes: Vec<ParamChange>,
-    window_messages: mpsc::Receiver<WindowMessage>,
-    /// The messages that [`Remote::has_news`] took from the channel already.
-    early_messages: Vec<WindowMessage>,
     /// Tells if the window of the plugin is open or opens now.
     window_open: bool,
     /// The request for a state copy that waits for its answer, and its time.
@@ -76,8 +71,6 @@ pub(crate) struct Remote {
     /// The last known plugin state.
     pub(crate) last_state: Option<Vec<u8>>,
     last_state_time: Instant,
-    /// Set by the reader thread when the plugin asks for a restart.
-    restart: Arc<AtomicBool>,
 }
 
 /// The result of the start of a plugin process.
@@ -93,7 +86,7 @@ impl Remote {
     /// Start a plugin process and start the plugin of `start` in it.
     ///
     /// `key` is the instance key of the processor, and `lag` the lag in plugin
-    /// blocks (see [`lag_blocks`]).
+    /// blocks (see [`super::lag_blocks`]).
     pub(crate) fn start(
         program: &HostProgram,
         key: u64,
@@ -107,62 +100,14 @@ impl Remote {
         };
         // The plugin process runs the plugin in its own process.
         start.plugin.isolated = false;
-        let error = |e: std::io::Error| PluginError::Load(format!("plugin process: {e}"));
-        // Each host counts its own keys: the file name also needs a number of the process.
-        static FILES: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "sounder-plugin-{}-{key}-{}.shm",
-            std::process::id(),
-            FILES.fetch_add(1, Ordering::Relaxed)
-        ));
-        let shared = Arc::new(SharedBlock::create(&path).map_err(error)?);
-        let mut child = crate::plugin_command(&program.program)
-            .args(&program.args)
-            .arg(PLUGIN_HOST_FLAG)
-            .arg(&path)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(crate::log_output())
-            .spawn()
-            .map_err(error)?;
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            // Both pipes were asked for, so this does not happen.
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(PluginError::Load("plugin process: no pipes".into()));
-        };
-        let (reply_tx, replies) = mpsc::channel();
-        let (change_tx, changes) = mpsc::channel();
-        let (window_tx, window_messages) = mpsc::channel();
-        let restart = Arc::new(AtomicBool::new(false));
-        let restart_flag = Arc::clone(&restart);
-        thread::spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
-                let sent = match ron::from_str::<(u64, Reply)>(&line) {
-                    Ok((_, Reply::Change(change))) => change_tx.send(change).is_ok(),
-                    Ok((_, Reply::Window(message))) => window_tx.send(message).is_ok(),
-                    Ok((_, Reply::Restart)) => {
-                        restart_flag.store(true, Ordering::Release);
-                        true
-                    }
-                    Ok(answer) => reply_tx.send(answer).is_ok(),
-                    Err(_) => true,
-                };
-                if !sent {
-                    break;
-                }
-            }
-        });
+        let path = memory_file(key);
+        let shared = Arc::new(SharedBlock::create(&path).map_err(process_error)?);
+        let (child, stdin, stdout) = spawn(program, &path)?;
         let mut remote = Self {
             child,
             stdin,
-            replies,
+            inbox: Inbox::read(stdout),
             last_id: 0,
-            changes,
-            early_changes: Vec::new(),
-            window_messages,
-            early_messages: Vec::new(),
             window_open: false,
             state_copy: None,
             shared: Arc::clone(&shared),
@@ -170,7 +115,6 @@ impl Remote {
             crashed: None,
             last_state: start.plugin.state.clone(),
             last_state_time: Instant::now(),
-            restart,
         };
         let param_count = start.params.len();
         let request = Request::Start(Box::new(start));
@@ -182,16 +126,15 @@ impl Remote {
         // Both processes have the map now: the file name is not necessary.
         #[cfg(unix)]
         let _ = fs::remove_file(&path);
-        let latency = started.latency + (lag - 1) * BLOCK_FRAMES as u32;
-        let mut processor = Box::new(RemoteProcessor::new(
+        let spec = ProcessorSpec {
             key,
             role,
-            shared,
-            latency,
-            u64::from(lag),
-            param_count,
-        ));
-        processor.takes_input = started.input && role == Role::Instrument;
+            latency: started.latency + (lag - 1) * BLOCK_FRAMES as u32,
+            lag: u64::from(lag),
+            params: param_count,
+            takes_input: started.input && role == Role::Instrument,
+        };
+        let processor = Box::new(RemoteProcessor::new(spec, shared));
         Ok(RemoteStart {
             remote,
             processor,
@@ -219,7 +162,7 @@ impl Remote {
         let id = self.send(request)?;
         let copy = self.state_copy.map(|(id, _)| id);
         let mut state = None;
-        let reply = wait_reply(&self.replies, id, timeout, |answer, reply| {
+        let reply = self.inbox.wait(id, timeout, |answer, reply| {
             if Some(answer) == copy {
                 state = Some(reply);
             }
@@ -240,7 +183,7 @@ impl Remote {
         let line = ron::to_string(&(id, request)).map_err(|e| PluginError::Load(e.to_string()))?;
         writeln!(self.stdin, "{line}")
             .and_then(|()| self.stdin.flush())
-            .map_err(|e| PluginError::Load(format!("plugin process: {e}")))?;
+            .map_err(process_error)?;
         Ok(id)
     }
 
@@ -257,11 +200,11 @@ impl Remote {
     /// Take the answer to the state copy, if it is here.
     fn take_state_copy(&mut self) {
         while let Some((id, _)) = self.state_copy {
-            match self.replies.try_recv() {
-                Ok((answer, reply)) if answer == id => self.keep_state_copy(reply),
+            match self.inbox.next_reply() {
+                Some((answer, reply)) if answer == id => self.keep_state_copy(reply),
                 // The late answer to a request that nobody waits for.
-                Ok(_) => {}
-                Err(_) => break,
+                Some(_) => {}
+                None => break,
             }
         }
     }
@@ -307,8 +250,7 @@ impl Remote {
 
     /// Give the news of the window since the last call.
     pub(crate) fn take_window_messages(&mut self) -> Vec<WindowMessage> {
-        let mut messages = std::mem::take(&mut self.early_messages);
-        messages.extend(self.window_messages.try_iter());
+        let messages = self.inbox.take_window_messages();
         for message in &messages {
             match message {
                 WindowMessage::Opened => self.window_open = true,
@@ -321,9 +263,7 @@ impl Remote {
 
     /// Tell if parameter changes or window messages wait.
     pub(crate) fn has_news(&mut self) -> bool {
-        self.early_changes.extend(self.changes.try_iter());
-        self.early_messages.extend(self.window_messages.try_iter());
-        !self.early_changes.is_empty() || !self.early_messages.is_empty()
+        self.inbox.has_news()
     }
 
     /// Give the reason of the crash, or `None` while the plugin runs.
@@ -343,14 +283,12 @@ impl Remote {
 
     /// Give the parameter changes that the plugin made itself.
     pub(crate) fn take_changes(&mut self) -> Vec<ParamChange> {
-        let mut changes = std::mem::take(&mut self.early_changes);
-        changes.extend(self.changes.try_iter());
-        changes
+        self.inbox.take_changes()
     }
 
     /// Tell if the plugin asked for a restart since the last call.
     pub(crate) fn take_restart(&self) -> bool {
-        self.restart.swap(false, Ordering::AcqRel)
+        self.inbox.take_restart()
     }
 
     /// Check the process. Gives `true` if it crashed or hung now; then it is stopped.
@@ -447,27 +385,40 @@ impl Drop for Remote {
     }
 }
 
-/// Wait at most `timeout` for the answer to request `id`.
-///
-/// An answer to an older request came after the timeout of that request:
-/// it goes to `other`, so each request gets its own answer.
-pub(super) fn wait_reply(
-    replies: &mpsc::Receiver<(u64, Reply)>,
-    id: u64,
-    timeout: Duration,
-    mut other: impl FnMut(u64, Reply),
-) -> Result<Reply, PluginError> {
-    let end = Instant::now() + timeout;
-    loop {
-        let left = end.saturating_duration_since(Instant::now());
-        match replies.recv_timeout(left) {
-            Ok((answer, reply)) if answer == id => return Ok(reply),
-            Ok((answer, reply)) => other(answer, reply),
-            Err(_) => return Err(no_answer()),
-        }
-    }
+/// Give the path of a new file for the shared memory of the instance `key`.
+fn memory_file(key: u64) -> PathBuf {
+    // Each host counts its own keys: the file name also needs a number of the process.
+    static FILES: AtomicU64 = AtomicU64::new(0);
+    std::env::temp_dir().join(format!(
+        "sounder-plugin-{}-{key}-{}.shm",
+        std::process::id(),
+        FILES.fetch_add(1, Ordering::Relaxed)
+    ))
 }
 
-fn no_answer() -> PluginError {
-    PluginError::Load("the plugin process does not answer".into())
+/// Start `program` as the plugin process of the shared memory file `path`. Give it with its pipes.
+fn spawn(
+    program: &HostProgram,
+    path: &Path,
+) -> Result<(Child, ChildStdin, ChildStdout), PluginError> {
+    let mut child = crate::plugin_command(&program.program)
+        .args(&program.args)
+        .arg(PLUGIN_HOST_FLAG)
+        .arg(path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(crate::log_output())
+        .spawn()
+        .map_err(process_error)?;
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        // Both pipes were asked for, so this does not happen.
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(PluginError::Load("plugin process: no pipes".into()));
+    };
+    Ok((child, stdin, stdout))
+}
+
+fn process_error(error: std::io::Error) -> PluginError {
+    PluginError::Load(format!("plugin process: {error}"))
 }

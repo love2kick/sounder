@@ -1,60 +1,57 @@
 //! The plugin host: plugin instances on the UI thread and their callbacks.
 //!
 //! The UI thread owns each plugin instance (the CLAP "main thread"). The
-//! render graph owns the [`PluginProcessor`] of the instance. An instance is
+//! render graph owns the [`PluginProcessor`](crate::PluginProcessor) of the instance. An instance is
 //! freed only after its processor is dropped: the processor sets its "alive"
 //! flag to `false`, and [`PluginHost::collect`] then deactivates and frees the
 //! instance.
 //!
-//! A plugin with [`PluginRef::isolated`] runs in a plugin process instead
-//! (see [`crate::isolation`]). Its record keeps the process, and the render
-//! graph gets a [`RemoteProcessor`].
+//! A plugin with [`PluginRef::isolated`](sounder_model::PluginRef::isolated) runs in a plugin
+//! process instead (see [`crate::isolation`]). Its record keeps the process, and the render
+//! graph gets a [`RemoteProcessor`](crate::RemoteProcessor).
+//!
+//! The host knows a running plugin only as a `RunningPlugin` (`running`): a CLAP plugin
+//! (`clap_plugin`), a VST3 plugin (`vst3_plugin`) or a plugin process (`remote_plugin`). The
+//! methods of the host are in `start`, `state` and `windows`. `clap_handlers` has the calls that
+//! a CLAP plugin makes, `clap_calls` the calls that it gets.
 
 mod clap_calls;
 mod clap_handlers;
+mod clap_plugin;
 mod record;
+mod remote_plugin;
+mod running;
 mod start;
 mod state;
+mod vst3_plugin;
 mod windows;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use clack_host::prelude::*;
 use sounder_model::{DeviceId, PluginParam, TrackId};
 
 use crate::catalog::Catalog;
-use crate::isolation::{self, HostProgram, WindowMessage};
+use crate::isolation::{self, HostProgram, Remote};
 use crate::processor::ParamChange;
 use crate::vst3;
 use crate::window::Desktop;
-use clap_calls::{clap_live_step, is_new_latency, service_clap, takes_restart};
-use record::{Backend, Record};
+use record::Record;
 
 pub(crate) use clap_calls::{extensions, unit_of};
 pub use clap_handlers::SounderHost;
+pub(crate) use start::StartRequest;
 pub use windows::PumpResult;
 
 /// The longest time that a plugin process can wait for one block before
 /// Sounder stops it as hung.
 const HANG_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The time between two copies of the state of an isolated plugin. A restart
-/// after a crash uses the last copy.
-const STATE_COPY_PERIOD: Duration = Duration::from_secs(5);
-
 /// The audio callback size that the host expects before the output starts, in frames.
 const DEFAULT_AUDIO_BLOCK: u32 = 512;
-
-/// The longest time for a state request to a plugin process.
-const STATE_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// The longest time for a state request with the values of the project: the
-/// plugin process can load the plugin a second time for it.
-const BASE_STATE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The owner of a plugin instance in the project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -202,34 +199,27 @@ impl PluginHost {
     /// The number of blocks of the plugin process of `owner` that had no
     /// result in time, or `None` for a plugin in the Sounder process.
     pub fn dropouts(&self, owner: Owner) -> Option<u64> {
-        match &self.records.get(&owner)?.backend {
-            Backend::Remote(remote) => Some(remote.dropouts()),
-            Backend::Local { .. } | Backend::Vst3 { .. } => None,
-        }
+        self.records
+            .get(&owner)?
+            .plugin
+            .remote()
+            .map(Remote::dropouts)
     }
 
     /// Give the step that the sequencer of the Sounder synth of `owner` plays
     /// now (from 0), or `None` if no step plays or the plugin has no sequencer.
     pub fn live_step(&self, owner: Owner) -> Option<usize> {
-        match &self.records.get(&owner)?.backend {
-            Backend::Local { instance, .. } => clap_live_step(instance),
-            Backend::Remote(remote) => remote.live_step(),
-            Backend::Vst3 { .. } => None,
-        }
+        self.records.get(&owner)?.plugin.live_step()
     }
 
     /// Give a VST3 controller the new value of parameter `index` of `owner`
     /// (a plain value of the device). Sounder sends the value to the
     /// processor through the render graph. Other formats need no call.
     pub fn sync_param(&mut self, owner: Owner, index: usize, value: f32) {
-        if let Some(Record {
-            backend: Backend::Vst3 { instance, .. },
-            params,
-            ..
-        }) = self.records.get_mut(&owner)
-            && let Some(param) = params.get(index)
+        if let Some(record) = self.records.get_mut(&owner)
+            && let Some(param) = record.params.get(index)
         {
-            instance.set_controller_value(param, value);
+            record.plugin.show_value(param, value);
         }
     }
 
@@ -237,10 +227,7 @@ impl PluginHost {
     /// the device), or `None` for a plugin in another format or process.
     pub fn controller_values(&self, owner: Owner) -> Option<Vec<f32>> {
         let record = self.records.get(&owner)?;
-        match &record.backend {
-            Backend::Vst3 { instance, .. } => Some(instance.values(&record.params)),
-            Backend::Local { .. } | Backend::Remote(_) => None,
-        }
+        record.plugin.controller_values(&record.params)
     }
 
     /// Tell if the running plugin of `owner` has a side-chain input. Only a
@@ -267,10 +254,10 @@ impl PluginHost {
     /// Wait until the plugin process of `owner` processed all sent blocks,
     /// at most `timeout`. Gives `false` on a timeout. For tests.
     pub fn wait_idle(&self, owner: Owner, timeout: Duration) -> bool {
-        match self.records.get(&owner).map(|r| &r.backend) {
-            Some(Backend::Remote(remote)) => remote.wait_idle(timeout),
-            _ => true,
-        }
+        self.records
+            .get(&owner)
+            .and_then(|record| record.plugin.remote())
+            .is_none_or(|remote| remote.wait_idle(timeout))
     }
 
     /// The known plugins.
@@ -323,14 +310,10 @@ impl PluginHost {
         if let Some(reason) = self.missing.get(&owner) {
             return Some(PluginStatus::Missing(reason.clone()));
         }
-        self.records
-            .get(&owner)
-            .map(|record| match &record.backend {
-                Backend::Remote(remote) => remote.crashed().map_or(PluginStatus::Running, |r| {
-                    PluginStatus::Crashed(r.to_owned())
-                }),
-                Backend::Local { .. } | Backend::Vst3 { .. } => PluginStatus::Running,
-            })
+        let crash = (self.records.get(&owner)?.plugin.remote()).and_then(Remote::crashed);
+        Some(crash.map_or(PluginStatus::Running, |reason| {
+            PluginStatus::Crashed(reason.to_owned())
+        }))
     }
 
     /// Give the parameter lists that the running plugins describe in a new way
@@ -349,34 +332,16 @@ impl PluginHost {
     /// for example in their windows. Call it before a save: the values of the
     /// project win over the state of the plugin.
     pub fn take_changes(&mut self) -> Vec<OwnerChange> {
-        let mut changes = Vec::new();
-        for (owner, record) in &mut self.records {
-            let mut add = |change| {
-                changes.push(OwnerChange {
+        self.records
+            .iter_mut()
+            .flat_map(|(owner, record)| {
+                let changes = record.plugin.take_changes().into_iter();
+                changes.map(move |change| OwnerChange {
                     owner: *owner,
                     change,
-                });
-            };
-            match &mut record.backend {
-                Backend::Local { changes: queue, .. } => {
-                    while let Ok(change) = queue.pop() {
-                        add(change);
-                    }
-                }
-                Backend::Vst3 {
-                    instance,
-                    changes: queue,
-                    ..
-                } => {
-                    instance.take_changes().into_iter().for_each(&mut add);
-                    while let Ok(change) = queue.pop() {
-                        add(change);
-                    }
-                }
-                Backend::Remote(remote) => remote.take_changes().into_iter().for_each(add),
-            }
-        }
-        changes
+                })
+            })
+            .collect()
     }
 
     /// Do the regular work of the UI thread: plugin callbacks, timers and window
@@ -386,70 +351,26 @@ impl PluginHost {
         self.reopen_windows();
         let mut restarts = Vec::new();
         for (owner, record) in &mut self.records {
-            match &mut record.backend {
-                Backend::Local {
-                    instance, window, ..
-                } => {
-                    let news = service_clap(instance, window);
-                    self.space |= news.space;
-                    if news.closed
-                        && let Some(place) = record.close_window()
-                    {
-                        self.places.insert(*owner, place);
-                    }
-                    if let Backend::Local {
-                        instance, started, ..
-                    } = &mut record.backend
-                        && takes_restart(instance, started.elapsed(), record.latency)
-                    {
-                        restarts.push(*owner);
-                    }
-                }
-                Backend::Vst3 {
-                    instance, started, ..
-                } => {
-                    let news = instance.service();
-                    self.space |= news.space;
-                    let (age, latency) = (started.elapsed(), record.latency);
-                    if instance.take_restart(|now| is_new_latency(age, now, latency)) {
-                        restarts.push(*owner);
-                    }
-                    if news.closed
-                        && let Some(place) = instance.close_window()
-                    {
-                        self.places.insert(*owner, place);
-                    }
-                }
-                Backend::Remote(remote) => {
-                    if remote.check(self.hang_timeout, STATE_COPY_PERIOD)
-                        && let Some(reason) = remote.crashed()
-                    {
-                        self.messages
-                            .push(format!("Plugin {}: {reason}", record.plugin_id));
-                        *self.crashes.entry(*owner).or_default() += 1;
-                    }
-                    if remote.take_restart() {
-                        restarts.push(*owner);
-                    }
-                    for message in remote.take_window_messages() {
-                        match message {
-                            WindowMessage::Opened => {}
-                            WindowMessage::Exists(exists) => {
-                                record.has_window = exists;
-                                self.vst3_windows.insert(record.plugin_id.clone(), exists);
-                            }
-                            WindowMessage::Closed(place) => {
-                                if let Some(place) = place {
-                                    self.places.insert(*owner, place);
-                                }
-                            }
-                            WindowMessage::Failed(reason) => self
-                                .messages
-                                .push(format!("Cannot open the plugin window: {reason}.")),
-                            WindowMessage::Space => self.space = true,
-                        }
-                    }
-                }
+            let news = record.plugin.poll(record.latency, self.hang_timeout);
+            self.space |= news.space;
+            if let Some(reason) = news.crash {
+                self.messages
+                    .push(format!("Plugin {}: {reason}", record.plugin_id));
+                *self.crashes.entry(*owner).or_default() += 1;
+            }
+            if news.restart {
+                restarts.push(*owner);
+            }
+            if let Some(exists) = news.has_window {
+                record.has_window = exists;
+                self.vst3_windows.insert(record.plugin_id.clone(), exists);
+            }
+            if let Some(place) = news.place {
+                self.places.insert(*owner, place);
+            }
+            for reason in news.failures {
+                self.messages
+                    .push(format!("Cannot open the plugin window: {reason}."));
             }
         }
         (self.take_changes(), restarts)
@@ -459,13 +380,13 @@ impl PluginHost {
     /// open window closes, and opens again if the new instance has the same plugin.
     pub fn retire(&mut self, owner: Owner) {
         if let Some(mut record) = self.records.remove(&owner) {
-            if record.window_open()
+            if record.plugin.window_open()
                 && let Some(title) = self.titles.get(&owner)
             {
                 self.reopen
                     .insert(owner, (record.plugin_id.clone(), title.clone()));
             }
-            if let Some(place) = record.close_window() {
+            if let Some(place) = record.plugin.close_window() {
                 self.places.insert(owner, place);
             }
             self.retired.push(record);
@@ -496,30 +417,17 @@ impl PluginHost {
         }
         self.missing.retain(|owner, _| in_use.contains(owner));
         self.reopen.retain(|owner, _| in_use.contains(owner));
-        self.retired.retain_mut(|record| {
-            if record.alive.load(Ordering::Acquire) {
-                return true;
-            }
-            // The processor is gone: now the instance can deactivate and go.
-            // Dropping a remote record stops its process.
-            match &mut record.backend {
-                Backend::Local { instance, .. } => {
-                    instance.try_deactivate().is_err() && instance.is_active()
-                }
-                Backend::Vst3 { instance, .. } => {
-                    instance.deactivate();
-                    false
-                }
-                Backend::Remote(_) => false,
-            }
-        });
+        // The processor is gone: now the instance can deactivate and go.
+        // Dropping the record of a plugin process stops the process.
+        self.retired
+            .retain_mut(|record| record.has_processor() || !record.plugin.deactivate());
     }
 }
 
 impl Drop for PluginHost {
     fn drop(&mut self) {
         for record in self.records.values_mut() {
-            record.close_window();
+            record.plugin.close_window();
         }
     }
 }

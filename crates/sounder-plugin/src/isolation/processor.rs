@@ -8,7 +8,7 @@ use sounder_dsp::{Device, Instrument, TransportInfo};
 
 use super::shared_block::{
     DONE, EVENT_CONTROL, EVENT_NOTE_OFF, EVENT_NOTE_ON, EVENT_PARAM, EVENT_RESET, IDLE, MAX_EVENTS,
-    REQUEST, SLOTS, SharedBlock, control_code,
+    REQUEST, SharedBlock, Slot, Stereo, control_code, read_samples, write_samples,
 };
 use crate::processor::{BLOCK_FRAMES, PendingValues, Role};
 
@@ -19,6 +19,21 @@ struct PendingEvent {
     frame: u32,
     a: u32,
     b: u32,
+}
+
+/// The facts of a new [`RemoteProcessor`].
+pub(super) struct ProcessorSpec {
+    /// The instance key.
+    pub(super) key: u64,
+    pub(super) role: Role,
+    /// The total latency in frames.
+    pub(super) latency: u32,
+    /// The lag in plugin blocks (see [`super::lag_blocks`]).
+    pub(super) lag: u64,
+    /// The number of plugin parameters.
+    pub(super) params: usize,
+    /// Tells if the instrument takes the audio input of its track.
+    pub(super) takes_input: bool,
 }
 
 /// The audio thread side of an isolated plugin: a [`Device`] and an [`Instrument`].
@@ -33,12 +48,12 @@ pub struct RemoteProcessor {
     lag: u64,
     position: usize,
     shared: Arc<SharedBlock>,
-    input: [[f32; BLOCK_FRAMES]; 2],
-    output: [[f32; BLOCK_FRAMES]; 2],
+    input: Stereo,
+    output: Stereo,
     events: Vec<PendingEvent>,
     held: [bool; 128],
     /// Tells if the instrument takes the audio input of its track.
-    pub(super) takes_input: bool,
+    takes_input: bool,
     /// The last transport from the engine and the number of frames since then.
     transport: Option<(TransportInfo, u32)>,
     /// The transport at the first frame of the block.
@@ -49,31 +64,24 @@ pub struct RemoteProcessor {
 }
 
 impl RemoteProcessor {
-    /// Make the processor. `params` is the number of plugin parameters.
-    pub(super) fn new(
-        key: u64,
-        role: Role,
-        shared: Arc<SharedBlock>,
-        latency: u32,
-        lag: u64,
-        params: usize,
-    ) -> Self {
+    /// Make the processor `spec` for the plugin process of `shared`.
+    pub(super) fn new(spec: ProcessorSpec, shared: Arc<SharedBlock>) -> Self {
         Self {
-            key,
-            role,
-            latency,
-            lag,
+            key: spec.key,
+            role: spec.role,
+            latency: spec.latency,
+            lag: spec.lag,
             position: 0,
             shared,
             input: [[0.0; BLOCK_FRAMES]; 2],
             output: [[0.0; BLOCK_FRAMES]; 2],
             events: Vec::with_capacity(MAX_EVENTS),
             held: [false; 128],
-            takes_input: false,
+            takes_input: spec.takes_input,
             transport: None,
             block_transport: None,
             alive: None,
-            pending: PendingValues::idle(params),
+            pending: PendingValues::idle(spec.params),
         }
     }
 
@@ -130,36 +138,22 @@ impl RemoteProcessor {
     fn exchange(&mut self) {
         let block = self.shared.get();
         let sent = block.sent.load(Ordering::Relaxed);
-        if sent >= self.lag {
-            let slot = &block.slots[((sent - self.lag) % SLOTS as u64) as usize];
-            if slot.state.load(Ordering::Acquire) == DONE {
-                for (side, output) in self.output.iter_mut().enumerate() {
-                    for (sample, shared) in output.iter_mut().zip(&slot.output[side]) {
-                        *sample = f32::from_bits(shared.load(Ordering::Relaxed));
-                    }
-                }
-                slot.state.store(IDLE, Ordering::Release);
-            } else {
-                // A dropout: an effect plays its dry input of this block, an instrument silence.
-                block.dropouts.fetch_add(1, Ordering::Relaxed);
-                self.output = match self.role {
-                    Role::Effect => self.input,
-                    Role::Instrument => [[0.0; BLOCK_FRAMES]; 2],
-                };
-            }
-        } else {
+        if sent < self.lag {
             self.output = [[0.0; BLOCK_FRAMES]; 2];
+        } else if !take_result(block.slot(sent - self.lag), &mut self.output) {
+            // A dropout: an effect plays its dry input of this block, an instrument silence.
+            block.dropouts.fetch_add(1, Ordering::Relaxed);
+            self.output = match self.role {
+                Role::Effect => self.input,
+                Role::Instrument => [[0.0; BLOCK_FRAMES]; 2],
+            };
         }
-        let slot = &block.slots[(sent % SLOTS as u64) as usize];
+        let slot = block.slot(sent);
         if slot.state.load(Ordering::Acquire) == REQUEST {
             // The child is a whole ring late or gone: the events wait for the next block.
             return;
         }
-        for (side, input) in self.input.iter().enumerate() {
-            for (sample, shared) in input.iter().zip(&slot.input[side]) {
-                shared.store(sample.to_bits(), Ordering::Relaxed);
-            }
-        }
+        write_samples(&self.input, &slot.input);
         for (event, shared) in self.events.iter().zip(&slot.events) {
             shared.kind.store(event.kind, Ordering::Relaxed);
             shared.frame.store(event.frame, Ordering::Relaxed);
@@ -169,26 +163,20 @@ impl RemoteProcessor {
         slot.event_count
             .store(self.events.len() as u32, Ordering::Relaxed);
         self.events.clear();
-        match &self.block_transport {
-            Some(info) => {
-                let values = [
-                    u64::from(info.playing),
-                    info.tempo.to_bits(),
-                    info.beats.to_bits(),
-                    info.beats_per_frame.to_bits(),
-                    u64::from(info.numerator),
-                    u64::from(info.denominator),
-                ];
-                for (shared, value) in slot.transport.iter().zip(values) {
-                    shared.store(value, Ordering::Relaxed);
-                }
-                slot.has_transport.store(1, Ordering::Relaxed);
-            }
-            None => slot.has_transport.store(0, Ordering::Relaxed),
-        }
+        slot.set_transport(self.block_transport.as_ref());
         slot.state.store(REQUEST, Ordering::Release);
         block.sent.store(sent + 1, Ordering::Release);
     }
+}
+
+/// Move the result of `slot` into `output`. Give `false` if the child did not finish it.
+fn take_result(slot: &Slot, output: &mut Stereo) -> bool {
+    if slot.state.load(Ordering::Acquire) != DONE {
+        return false;
+    }
+    read_samples(&slot.output, output);
+    slot.state.store(IDLE, Ordering::Release);
+    true
 }
 
 impl Device for RemoteProcessor {

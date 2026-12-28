@@ -4,9 +4,9 @@
 //! A crash or a hang of the plugin then stops only the child, and Sounder
 //! keeps playing.
 //!
-//! - **Audio:** the file `<FILE>` is shared memory ([`Block`]) with a ring of
+//! - **Audio:** the file `<FILE>` is shared memory (`Block`) with a ring of
 //!   [`SLOTS`] slots. Each slot has the input, the output and the events of one
-//!   plugin block of [`BLOCK_FRAMES`] frames. At the end of block N the audio
+//!   plugin block of `BLOCK_FRAMES` frames. At the end of block N the audio
 //!   thread writes block N into a slot and sets its state to "request", and it
 //!   reads the result of block N - lag. The audio thread of the child processes
 //!   the slots in order and sets each to "done". Thus the audio thread never
@@ -14,8 +14,8 @@
 //!   engine processes all plugin blocks of a callback at once: the plugin gets
 //!   `lag` blocks more of latency. A result that is not done in time is a
 //!   dropout: an effect gives its dry input, an instrument gives silence.
-//! - **Control:** the main thread sends [`Request`]s as RON lines to the
-//!   standard input of the child and reads [`Reply`]s from its standard output:
+//! - **Control:** the main thread sends `Request`s as RON lines to the
+//!   standard input of the child and reads `Reply`s from its standard output:
 //!   start, state, presets and the window. The plugin process makes the
 //!   window of the plugin itself. Sounder does not wait for it.
 //! - **Crash detection:** the UI thread sees when the child stops, or when it
@@ -23,9 +23,12 @@
 //!   the child). The
 //!   last state of the plugin stays, and a restart starts a new child with it.
 //!
-//! The only `unsafe` code maps the shared memory and reads it as a [`Block`].
+//! The parts: `remote` and `inbox` are the UI thread of Sounder, `processor` its audio thread,
+//! `child` the plugin process, `protocol` the lines between them and `shared_block` the shared
+//! memory. The only `unsafe` code maps the shared memory and reads it as a `Block`.
 
 mod child;
+mod inbox;
 mod processor;
 mod protocol;
 mod remote;

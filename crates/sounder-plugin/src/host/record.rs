@@ -1,49 +1,13 @@
-//! One plugin instance on the UI thread and the place where it runs.
+//! One plugin instance on the UI thread.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use clack_host::prelude::*;
+use sounder_dsp::Instrument;
 use sounder_model::{PluginFormat, PluginParam};
 
-use super::STATE_TIMEOUT;
-use super::clap_calls::save_state;
-use super::clap_handlers::SounderHost;
-use crate::clap_gui::ClapWindowState;
-use crate::isolation::{Remote, RemoteProcessor};
-use crate::processor::{KnownValues, ParamChange, PluginProcessor};
-use crate::vst3::Vst3Instance;
-
-/// Where a plugin instance runs.
-pub(super) enum Backend {
-    /// A CLAP plugin in the Sounder process.
-    Local {
-        instance: PluginInstance<SounderHost>,
-        changes: rtrb::Consumer<ParamChange>,
-        known: Arc<KnownValues>,
-        /// The open window of the plugin.
-        window: Option<Box<ClapWindowState>>,
-        /// The time of the activation.
-        started: Instant,
-    },
-    /// A VST3 plugin in the Sounder process.
-    Vst3 {
-        instance: Box<Vst3Instance>,
-        changes: rtrb::Consumer<ParamChange>,
-        known: Arc<KnownValues>,
-        /// The time of the activation.
-        started: Instant,
-    },
-    /// In a plugin process.
-    Remote(Box<Remote>),
-}
-
-/// The processor of a new or running instance.
-pub(super) enum Started {
-    Local(PluginProcessor),
-    Remote(Box<RemoteProcessor>),
-}
+use super::running::RunningPlugin;
+use super::start::StartRequest;
 
 /// One plugin instance on the UI thread.
 pub(super) struct Record {
@@ -53,10 +17,12 @@ pub(super) struct Record {
     pub(super) sample_rate: u32,
     /// The total latency of the processor (block and plugin latency).
     pub(super) latency: u32,
-    pub(super) backend: Backend,
+    /// The plugin in this process or in a plugin process.
+    pub(super) plugin: Box<dyn RunningPlugin>,
     /// The parameters of the device.
     pub(super) params: Vec<PluginParam>,
-    pub(super) alive: Arc<AtomicBool>,
+    /// The processor sets this flag to `false` when the render graph drops it.
+    alive: Arc<AtomicBool>,
     /// Tells if the plugin has a window for this system.
     pub(super) has_window: bool,
     /// Tells if the plugin has a side-chain input.
@@ -76,51 +42,37 @@ pub(super) struct BaseState {
 }
 
 impl Record {
+    /// Make the record of `plugin`, which runs for `request`. `processor` is its processor, and
+    /// `alive` the flag of the processor.
+    pub(super) fn new(
+        request: &StartRequest<'_>,
+        format: PluginFormat,
+        processor: &impl Instrument,
+        alive: Arc<AtomicBool>,
+        plugin: Box<dyn RunningPlugin>,
+    ) -> Self {
+        Self {
+            key: processor.instance_key(),
+            plugin_id: request.plugin.id.clone(),
+            format,
+            sample_rate: request.sample_rate,
+            latency: processor.latency(),
+            plugin,
+            params: request.plugin.params.clone(),
+            alive,
+            has_window: false,
+            sidechain: false,
+            takes_input: processor.takes_audio_input(),
+            base: None,
+        }
+    }
+
     pub(super) fn isolated(&self) -> bool {
-        matches!(self.backend, Backend::Remote(_))
+        self.plugin.remote().is_some()
     }
 
-    /// Give the plugin state with the values that play now. A crashed plugin
-    /// process gives its last state.
-    pub(super) fn live_state(&mut self) -> Option<Vec<u8>> {
-        match &mut self.backend {
-            Backend::Local { instance, .. } => save_state(instance),
-            Backend::Vst3 { instance, .. } => instance.save_state(),
-            Backend::Remote(remote) => remote.state(None, STATE_TIMEOUT),
-        }
-    }
-
-    /// Tell if the window of the plugin is open.
-    pub(super) fn window_open(&self) -> bool {
-        match &self.backend {
-            Backend::Local { window, .. } => window.is_some(),
-            Backend::Vst3 { instance, .. } => instance.window_open(),
-            Backend::Remote(remote) => remote.window_open(),
-        }
-    }
-
-    /// Close the window of the plugin. Give its place on the screen if this
-    /// process knows it.
-    pub(super) fn close_window(&mut self) -> Option<(i32, i32)> {
-        match &mut self.backend {
-            Backend::Local {
-                instance, window, ..
-            } => window.take()?.close(instance),
-            Backend::Vst3 { instance, .. } => instance.close_window(),
-            Backend::Remote(remote) => {
-                remote.close_window();
-                None
-            }
-        }
-    }
-
-    /// Give the parameters whose value in the plugin is not the value in
-    /// `base` (the values of the project): index and base value. A plugin
-    /// process does this work itself.
-    pub(super) fn moved(&self, base: &[f32]) -> Vec<(usize, f32)> {
-        match &self.backend {
-            Backend::Local { known, .. } | Backend::Vst3 { known, .. } => known.moved(base),
-            Backend::Remote(_) => Vec::new(),
-        }
+    /// Tell if the processor lives: in the render graph, or on its way there or back.
+    pub(super) fn has_processor(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
     }
 }

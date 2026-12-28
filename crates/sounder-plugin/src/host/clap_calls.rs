@@ -3,10 +3,10 @@
 
 use std::io::Cursor;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use clack_extensions::audio_ports::AudioPortInfoBuffer;
-use clack_extensions::params::{ParamInfoBuffer, ParamInfoFlags, PluginParams};
+use clack_extensions::params::{ParamInfo, ParamInfoBuffer, ParamInfoFlags, PluginParams};
 #[cfg(target_os = "linux")]
 use clack_extensions::posix_fd::FdFlags;
 use clack_extensions::timer::TimerId;
@@ -19,12 +19,8 @@ use sounder_synths::live_step::PluginLiveStep;
 use super::clap_handlers::{Extensions, MainState, SharedState, SounderHost};
 use crate::PluginError;
 use crate::clap_gui::ClapWindowState;
-use crate::processor::{BLOCK_FRAMES, Role};
+use crate::processor::Role;
 use crate::window::WindowNews;
-
-/// In this time after its activation, a plugin only reports the latency that it
-/// has from the start (see [`takes_restart`]).
-const START_TIME: Duration = Duration::from_secs(2);
 
 /// The largest number of steps of a parameter whose step names the host reads.
 const MAX_STEP_NAMES: f64 = 32.0;
@@ -48,21 +44,8 @@ pub(super) fn read_params(instance: &mut PluginInstance<SounderHost>) -> Vec<Plu
                 return None;
             }
             let stepped = info.flags.contains(ParamInfoFlags::IS_STEPPED);
-            // The step names of a short stepped list, for the menus of the device panel.
-            let steps = if stepped && info.min_value == 0.0 && info.max_value <= MAX_STEP_NAMES {
-                (0..=info.max_value as u32)
-                    .map(|step| {
-                        params
-                            .value_to_text(&handle, info.id, f64::from(step), &mut text)
-                            .ok()
-                            .map(|bytes| {
-                                String::from_utf8_lossy(bytes)
-                                    .trim_end_matches('\0')
-                                    .to_owned()
-                            })
-                    })
-                    .collect::<Option<Vec<String>>>()
-                    .unwrap_or_default()
+            let steps = if stepped {
+                step_names(&params, &handle, &info)
             } else {
                 Vec::new()
             };
@@ -90,6 +73,26 @@ pub(super) fn read_params(instance: &mut PluginInstance<SounderHost>) -> Vec<Plu
         .collect()
 }
 
+/// Give the step names of a short list, for the menus of the device panel. Empty for a long
+/// list, or if the plugin has no name for a step.
+fn step_names(
+    params: &PluginParams,
+    handle: &PluginMainThreadHandle<'_>,
+    info: &ParamInfo<'_>,
+) -> Vec<String> {
+    if info.min_value != 0.0 || info.max_value > MAX_STEP_NAMES {
+        return Vec::new();
+    }
+    let mut text = [0_u8; 64];
+    (0..=info.max_value as u32)
+        .map(|step| {
+            let name = params.value_to_text(handle, info.id, f64::from(step), &mut text);
+            name.ok().map(|bytes| c_text(bytes))
+        })
+        .collect::<Option<Vec<String>>>()
+        .unwrap_or_default()
+}
+
 /// Give the text of a C string buffer without the zero bytes at the end.
 fn c_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
@@ -111,8 +114,16 @@ pub(crate) fn unit_of(text: &str) -> String {
     text[end..].trim().to_owned()
 }
 
-pub(super) fn param_value(instance: &mut PluginInstance<SounderHost>, id: u32) -> Option<f32> {
-    exact_value(instance, id).map(|v| v as f32)
+/// Give the parameter list of a plugin and the value of each parameter.
+pub(super) fn params_and_values(
+    instance: &mut PluginInstance<SounderHost>,
+) -> (Vec<PluginParam>, Vec<f32>) {
+    let params = read_params(instance);
+    let values = params
+        .iter()
+        .map(|p| exact_value(instance, p.id).map_or(p.default, |v| v as f32))
+        .collect();
+    (params, values)
 }
 
 pub(super) fn exact_value(instance: &mut PluginInstance<SounderHost>, id: u32) -> Option<f64> {
@@ -226,33 +237,6 @@ pub(super) fn service_clap(
     let mut news = window.poll(instance);
     news.closed |= closed;
     news
-}
-
-/// Tell if a plugin asked for a restart and needs it. `age` is the time since
-/// its activation, and `latency` the latency of its processor.
-///
-/// Many plugins set their latency in the activation and report it as a change a
-/// moment later, on the main thread. The graph has this latency already. A
-/// restart makes a new instance that asks again: the plugin would start
-/// again without an end, and its window would never stay open.
-pub(super) fn takes_restart(
-    instance: &mut PluginInstance<SounderHost>,
-    age: Duration,
-    latency: u32,
-) -> bool {
-    let (any, main) = instance.access_shared_handler(|s| {
-        (
-            s.restart.swap(false, Ordering::AcqRel),
-            s.restart_main.swap(false, Ordering::AcqRel),
-        )
-    });
-    any || main && is_new_latency(age, clap_latency(instance), latency)
-}
-
-/// Tell if a report of the plugin latency `now` needs a new graph, for a plugin
-/// that runs since `age` in a processor with the latency `latency`.
-pub(super) fn is_new_latency(age: Duration, now: u32, latency: u32) -> bool {
-    age > START_TIME || now + BLOCK_FRAMES as u32 != latency
 }
 
 /// Give the latency of an active CLAP plugin in frames.

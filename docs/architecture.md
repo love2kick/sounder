@@ -1785,7 +1785,7 @@ Plugin windows (`clap_gui.rs`, `vst3/view.rs`, `run_loop.rs`, `window/`):
   Sounder away from it. `Command::NoteDeviceParam` and `Command::NoteInstrumentParam`
   tell the engine the new base value without sending it back to the plugin.
 - `PluginHost::poll` ignores a restart request that comes from the main thread in the
-  first 2 s if the latency is the same as at the start (`takes_restart`). The JUCE
+  first 2 s if the latency is the same as at the start (`Age::is_new_latency`). The JUCE
   plugins send it after each activation: before, they started again without an end.
 - On macOS, `bundle::Bundle` finds the binary of a CLAP or VST3 bundle with `CFBundle`
   (`CFBundleExecutable` in `Info.plist`). `macho` reads the header of the binary: a plugin
@@ -1847,6 +1847,11 @@ process (`sounder_plugin::isolation`):
 The test plugin `org.sounder.test.fault` stops its process or hangs on
 request. The tests in `crates/sounder-plugin/tests/isolation.rs` use it with
 the test program `sounder-plugin-host`.
+
+The UI thread works with a running plugin through the trait `RunningPlugin` (private, in
+`host/running.rs`): a CLAP plugin, a VST3 plugin and a plugin process are its three forms. The
+audio thread does not use it: it has the processor. The tests in
+`crates/sounder-plugin/tests/life.rs` check the order and the thread of the calls that a plugin gets.
 
 ## Audio clips
 
@@ -2735,7 +2740,9 @@ job `engine-release` runs the other engine tests in a release build
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `crates/`             | Library crates of the workspace               |
 | `crates/sounder-test-dir/` | Folders for the tests that remove themselves (`TestDir`). `tests/code_rules.rs` checks the size of the files and the direction of the dependencies |
-| `crates/sounder-test-plugins/` | CLAP and VST3 test plugins (gain effects, sine instruments, a fault effect) |
+| `crates/sounder-plugin/src/host.rs`, `host/` | The plugin host. `running.rs`: the trait `RunningPlugin` with its forms `clap_plugin.rs`, `vst3_plugin.rs` and `remote_plugin.rs`. `record.rs`: one instance. `start.rs`: start of instances and stand-ins. `state.rs`: states and presets. `windows.rs`: plugin windows. `clap_calls.rs`, `clap_handlers.rs`: the calls to a CLAP plugin and from it |
+| `crates/sounder-plugin/src/isolation.rs`, `isolation/` | The plugin process. `remote.rs`: the side of the UI thread. `inbox.rs`: the lines from the process. `processor.rs`: the side of the audio thread. `child.rs`: the process itself. `protocol.rs`: requests and replies. `shared_block.rs`: the shared memory |
+| `crates/sounder-test-plugins/` | CLAP and VST3 test plugins (gain effects, sine instruments, a fault effect). `src/calls.rs` writes the calls that they get, for `crates/sounder-plugin/tests/life.rs` |
 | `.github/workflows/`  | CI (`ci.yml`) and release packages (`release.yml`) |
 | `rustfmt.toml`        | Format rules                                  |
 | `clippy.toml`         | Clippy configuration                          |

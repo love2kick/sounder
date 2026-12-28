@@ -1,14 +1,9 @@
 //! The windows of the plugins: open, close, their places on the screen and their regular work.
 
-use std::sync::atomic::Ordering;
-
 use sounder_model::PluginFormat;
 
-use super::clap_calls::service_clap;
-use super::record::{Backend, Record};
 use super::{Owner, PluginHost};
 use crate::PluginError;
-use crate::clap_gui;
 use crate::window::{Desktop, WindowRequest};
 
 /// The result of [`PluginHost::pump_windows`].
@@ -61,20 +56,11 @@ impl PluginHost {
                 continue;
             }
             let known = self.vst3_windows.get(&record.plugin_id).copied();
-            record.has_window = match (known, &mut record.backend) {
-                (Some(known), _) => known,
-                (None, Backend::Vst3 { instance, .. }) => {
-                    let found = instance.has_window();
-                    self.vst3_windows.insert(record.plugin_id.clone(), found);
-                    found
-                }
-                (None, Backend::Remote(remote)) => {
-                    // The answer comes with the messages of the process.
-                    remote.find_window(desktop);
-                    false
-                }
-                (None, Backend::Local { .. }) => false,
-            };
+            let found = known.or_else(|| record.plugin.find_window(desktop));
+            if let Some(found) = found {
+                self.vst3_windows.insert(record.plugin_id.clone(), found);
+                record.has_window = found;
+            }
         }
     }
 
@@ -103,39 +89,15 @@ impl PluginHost {
     pub fn pump_windows(&mut self) -> PumpResult {
         let mut result = PumpResult::default();
         for (owner, record) in &mut self.records {
-            if !record.window_open() {
+            if !record.plugin.window_open() {
                 continue;
             }
             result.open = true;
-            match &mut record.backend {
-                Backend::Local {
-                    instance, window, ..
-                } => {
-                    let news = service_clap(instance, window);
-                    result.space |= news.space;
-                    if news.closed {
-                        result.news = true;
-                        if let Some(place) = record.close_window() {
-                            self.places.insert(*owner, place);
-                        }
-                    }
-                    if let Backend::Local { changes, .. } = &record.backend {
-                        result.news |= !changes.is_empty();
-                    }
-                }
-                Backend::Vst3 {
-                    instance, changes, ..
-                } => {
-                    let news = instance.service();
-                    result.space |= news.space;
-                    if news.closed
-                        && let Some(place) = instance.close_window()
-                    {
-                        self.places.insert(*owner, place);
-                    }
-                    result.news |= news.closed || instance.has_changes() || !changes.is_empty();
-                }
-                Backend::Remote(remote) => result.news |= remote.has_news(),
+            let turn = record.plugin.pump_window();
+            result.space |= turn.space;
+            result.news |= turn.news;
+            if let Some(place) = turn.place {
+                self.places.insert(*owner, place);
             }
         }
         result.space |= self.take_space();
@@ -144,13 +106,15 @@ impl PluginHost {
 
     /// Tell if the window of the plugin of `owner` is open.
     pub fn window_open(&self, owner: Owner) -> bool {
-        self.records.get(&owner).is_some_and(Record::window_open)
+        self.records
+            .get(&owner)
+            .is_some_and(|r| r.plugin.window_open())
     }
 
     /// Close the window of the plugin of `owner`. Its next window opens at the same place.
     pub fn close_window(&mut self, owner: Owner) {
         if let Some(record) = self.records.get_mut(&owner)
-            && let Some(place) = record.close_window()
+            && let Some(place) = record.plugin.close_window()
         {
             self.places.insert(owner, place);
         }
@@ -161,7 +125,7 @@ impl PluginHost {
     /// before another project opens.
     pub fn forget_windows(&mut self) {
         for record in self.records.values_mut() {
-            record.close_window();
+            record.plugin.close_window();
         }
         self.reopen.clear();
         self.places.clear();
@@ -170,7 +134,7 @@ impl PluginHost {
 
     /// Tell if a plugin window is open, or opens with the next instance.
     pub fn has_open_windows(&self) -> bool {
-        !self.reopen.is_empty() || self.records.values().any(Record::window_open)
+        !self.reopen.is_empty() || self.records.values().any(|r| r.plugin.window_open())
     }
 
     /// Close the windows of the owners that are not in `in_use`. The instances
@@ -179,7 +143,7 @@ impl PluginHost {
     pub fn close_unused_windows(&mut self, in_use: &[Owner]) {
         for (owner, record) in &mut self.records {
             if !in_use.contains(owner) {
-                record.close_window();
+                record.plugin.close_window();
             }
         }
         self.reopen.retain(|owner, _| in_use.contains(owner));
@@ -209,23 +173,7 @@ impl PluginHost {
             desktop,
             place: self.places.get(&owner).copied(),
         };
-        match &mut record.backend {
-            Backend::Local {
-                instance, window, ..
-            } => match window {
-                Some(window) => window.activate(instance),
-                None => {
-                    // An old wish of the plugin is not for the new window.
-                    instance.access_shared_handler(|s| {
-                        s.gui_closed.store(false, Ordering::Release);
-                        s.gui_size.store(0, Ordering::Release);
-                    });
-                    *window = Some(Box::new(clap_gui::open(instance, &request)?));
-                }
-            },
-            Backend::Vst3 { instance, .. } => instance.open_window(&request)?,
-            Backend::Remote(remote) => remote.open_window(&request)?,
-        }
+        record.plugin.open_window(&request)?;
         self.titles.insert(owner, title.to_owned());
         Ok(())
     }

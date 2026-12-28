@@ -5,7 +5,7 @@ use std::time::Duration;
 use sounder_core::midi::ControlKind;
 
 use super::child::{CHILD_IDLE_POLL, CHILD_POLL, CHILD_SHORT_SLEEPS, CHILD_SPINS, child_pause};
-use super::remote::wait_reply;
+use super::inbox::wait_reply;
 use super::shared_block::{IDLE, SharedBlock, control_code, control_kind};
 use super::{Reply, Request, SLOTS, lag_blocks};
 

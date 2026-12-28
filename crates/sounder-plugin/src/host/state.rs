@@ -3,19 +3,33 @@
 use std::io::Cursor;
 use std::path::Path;
 
+use clack_host::prelude::*;
 use sounder_model::{PluginFormat, PluginParam, PluginRef};
 use sounder_synths::params::{STATE_HEADER, with_values};
 
-use super::clap_calls::{
-    extensions, flush_values, load_state, param_value, read_params, save_state,
-};
-use super::record::{Backend, BaseState, Record};
-use super::{BASE_STATE_TIMEOUT, Owner, PluginHost, STATE_TIMEOUT};
+use super::clap_calls::{extensions, flush_values, load_state, params_and_values, save_state};
+use super::clap_handlers::SounderHost;
+use super::record::BaseState;
+use super::{Owner, PluginHost};
 use crate::PluginError;
-use crate::isolation::{Reply, Request};
 use crate::processor::Role;
-use crate::vst3;
 use crate::vst3::preset::VstPreset;
+use crate::vst3::{self, Vst3Instance};
+
+/// What a plugin tells about itself.
+struct Description {
+    params: Vec<PluginParam>,
+    values: Vec<f32>,
+    state: Option<Vec<u8>>,
+}
+
+/// The temporary second instance of a running plugin (see [`PluginHost::state_with`]).
+struct SecondInstance {
+    plugin_id: String,
+    sample_rate: u32,
+    role: Role,
+    params: Vec<PluginParam>,
+}
 
 impl PluginHost {
     /// Load a plugin of the catalog for a short time and describe it: name,
@@ -48,34 +62,15 @@ impl PluginHost {
         plugin_id: &str,
         preset: Option<&[u8]>,
     ) -> Result<(PluginRef, Vec<f32>), PluginError> {
-        let info = self
-            .catalog
-            .find(plugin_id)
-            .cloned()
-            .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
-        let (params, values, state) = if info.format == PluginFormat::Vst3 {
-            let instance = self.instantiate_vst3(&info)?;
-            if let Some(state) = preset {
-                instance.load_state(state)?;
-            }
-            let params = instance.params();
-            let values = instance.values(&params);
-            (params, values, instance.save_state())
+        let info = self.known_plugin(plugin_id)?;
+        let Description {
+            params,
+            values,
+            state,
+        } = if info.format == PluginFormat::Vst3 {
+            describe_vst3(&self.instantiate_vst3(&info)?, preset)?
         } else {
-            let mut instance = self.instantiate(&info)?;
-            if let Some(state) = preset {
-                if extensions(&instance).and_then(|e| e.state).is_none() {
-                    return Err(PluginError::Load("the plugin cannot load a state".into()));
-                }
-                load_state(&mut instance, state);
-            }
-            let params = read_params(&mut instance);
-            let values = params
-                .iter()
-                .map(|p| param_value(&mut instance, p.id).unwrap_or(p.default))
-                .collect();
-            let state = save_state(&mut instance);
-            (params, values, state)
+            describe_clap(&mut self.instantiate(&info)?, preset)?
         };
         let plugin = PluginRef {
             id: info.id.clone(),
@@ -97,7 +92,7 @@ impl PluginHost {
     /// Use it only to give the state back to the plugin. The project and the
     /// presets get [`Self::base_state`].
     pub fn live_state(&mut self, owner: Owner) -> Option<Vec<u8>> {
-        self.records.get_mut(&owner)?.live_state()
+        self.records.get_mut(&owner)?.plugin.live_state()
     }
 
     /// Give the state of the running plugin of `owner` with the parameter
@@ -111,23 +106,12 @@ impl PluginHost {
     /// keeps the values that play now, because the other data must not get lost.
     pub fn base_state(&mut self, owner: Owner, base: &[f32]) -> Option<Vec<u8>> {
         let record = self.records.get_mut(&owner)?;
-        let live = match &mut record.backend {
-            Backend::Remote(remote) => remote.state(Some(base), BASE_STATE_TIMEOUT),
-            Backend::Local { .. } | Backend::Vst3 { .. } => record.live_state(),
-        }?;
+        let live = record.plugin.state_for(base)?;
         if live.starts_with(STATE_HEADER.as_bytes()) {
-            let values: Vec<(u32, f64)> = record
-                .params
-                .iter()
-                .zip(base)
-                .map(|(param, value)| (param.id, f64::from(*value)))
-                .collect();
-            let text = std::str::from_utf8(&live)
-                .ok()
-                .and_then(|text| with_values(text, &values));
-            return Some(text.map_or(live, String::into_bytes));
+            let text = sounder_state(&live, &record.params, base);
+            return Some(text.unwrap_or(live));
         }
-        let moved = record.moved(base);
+        let moved = record.plugin.moved(base);
         if moved.is_empty() {
             return Some(live);
         }
@@ -137,13 +121,16 @@ impl PluginHost {
         {
             return Some(last.state.clone());
         }
-        let (plugin_id, sample_rate) = (record.plugin_id.clone(), record.sample_rate);
-        let params = record.params.clone();
-        let role = match owner {
-            Owner::Device(_) => Role::Effect,
-            Owner::Instrument(_) | Owner::Chain(_) => Role::Instrument,
+        let second = SecondInstance {
+            plugin_id: record.plugin_id.clone(),
+            sample_rate: record.sample_rate,
+            role: match owner {
+                Owner::Device(_) => Role::Effect,
+                Owner::Instrument(_) | Owner::Chain(_) => Role::Instrument,
+            },
+            params: record.params.clone(),
         };
-        match self.state_with(&plugin_id, sample_rate, role, &params, &live, &moved) {
+        match self.state_with(&second, &live, &moved) {
             Ok(state) => {
                 if let Some(record) = self.records.get_mut(&owner) {
                     record.base = Some(BaseState {
@@ -155,34 +142,27 @@ impl PluginHost {
                 Some(state)
             }
             Err(error) => {
+                let plugin_id = second.plugin_id;
                 tracing::warn!(%error, plugin_id, "The state keeps the automation values");
                 Some(live)
             }
         }
     }
 
-    /// Give `state` of the plugin `plugin_id` with the parameters `values`
-    /// (index in `params` and value). A temporary instance does the change:
+    /// Give `state` of the plugin `second` with the parameters `values`
+    /// (index and value). A temporary instance does the change:
     /// the running instance and its sound stay as they are.
     fn state_with(
         &mut self,
-        plugin_id: &str,
-        sample_rate: u32,
-        role: Role,
-        params: &[PluginParam],
+        second: &SecondInstance,
         state: &[u8],
         values: &[(usize, f32)],
     ) -> Result<Vec<u8>, PluginError> {
-        let info = self
-            .catalog
-            .find(plugin_id)
-            .cloned()
-            .ok_or_else(|| PluginError::NotFound(plugin_id.to_owned()))?;
-        let no_state = || PluginError::Load("the plugin gave no state".into());
+        let info = self.known_plugin(&second.plugin_id)?;
         if info.format == PluginFormat::Vst3 {
             let mut instance = self.instantiate_vst3(&info)?;
             instance.load_state(state)?;
-            instance.apply_values(role, sample_rate, params, values)?;
+            instance.apply_values(second.role, second.sample_rate, &second.params, values)?;
             return instance.save_state().ok_or_else(no_state);
         }
         let mut instance = self.instantiate(&info)?;
@@ -191,7 +171,7 @@ impl PluginHost {
         state_ext
             .load(&instance.plugin_handle(), &mut Cursor::new(state))
             .map_err(|e| PluginError::Load(e.to_string()))?;
-        flush_values(&mut instance, params_ext, params, values)?;
+        flush_values(&mut instance, params_ext, &second.params, values)?;
         save_state(&mut instance).ok_or_else(no_state)
     }
 
@@ -210,32 +190,7 @@ impl PluginHost {
             .records
             .get_mut(&owner)
             .ok_or_else(|| PluginError::Load("the plugin does not run".into()))?;
-        let instance = match &mut record.backend {
-            Backend::Local { instance, .. } => instance,
-            Backend::Vst3 { instance, .. } => {
-                instance.load_state(state)?;
-                return Ok(instance.values(&record.params));
-            }
-            Backend::Remote(remote) => {
-                return match remote.request(&Request::LoadState(state.to_vec()), STATE_TIMEOUT)? {
-                    Reply::Values(values) => {
-                        remote.last_state = Some(state.to_vec());
-                        Ok(values)
-                    }
-                    Reply::Failed(reason) => Err(PluginError::Load(reason)),
-                    other => Err(PluginError::Load(format!("plugin process: {other:?}"))),
-                };
-            }
-        };
-        if extensions(instance).and_then(|e| e.state).is_none() {
-            return Err(PluginError::Load("the plugin cannot load a state".into()));
-        }
-        load_state(instance, state);
-        let params = read_params(instance);
-        Ok(params
-            .iter()
-            .map(|p| param_value(instance, p.id).unwrap_or(p.default))
-            .collect())
+        record.plugin.load_state(state, &record.params)
     }
 
     /// Write the state of the VST3 plugin of `owner` with the parameter values
@@ -252,7 +207,6 @@ impl PluginHost {
         path: &Path,
     ) -> Result<(), PluginError> {
         let class_id = self.vst3_class_id(owner)?;
-        let no_state = || PluginError::Load("the plugin gave no state".into());
         let state = self.base_state(owner, base).ok_or_else(no_state)?;
         let (component, controller) = vst3::instance::unpack_state(&state).ok_or_else(no_state)?;
         VstPreset {
@@ -278,15 +232,6 @@ impl PluginHost {
         if !preset.class_id.eq_ignore_ascii_case(&class_id) {
             return Err(PluginError::Load("the preset is for another plugin".into()));
         }
-        if let Some(Record {
-            backend: Backend::Vst3 { instance, .. },
-            params,
-            ..
-        }) = self.records.get(&owner)
-        {
-            instance.load_parts(&preset.component, &preset.controller)?;
-            return Ok(instance.values(params));
-        }
         let state = vst3::instance::pack_state(&preset.component, &preset.controller);
         self.load_preset_state(owner, &state)
     }
@@ -305,4 +250,55 @@ impl PluginHost {
         }
         Ok(record.plugin_id.clone())
     }
+}
+
+fn no_state() -> PluginError {
+    PluginError::Load("the plugin gave no state".into())
+}
+
+/// Describe a new CLAP instance, after it loads the state `preset`.
+fn describe_clap(
+    instance: &mut PluginInstance<SounderHost>,
+    preset: Option<&[u8]>,
+) -> Result<Description, PluginError> {
+    if let Some(state) = preset {
+        if extensions(instance).and_then(|e| e.state).is_none() {
+            return Err(PluginError::Load("the plugin cannot load a state".into()));
+        }
+        load_state(instance, state);
+    }
+    let (params, values) = params_and_values(instance);
+    Ok(Description {
+        params,
+        values,
+        state: save_state(instance),
+    })
+}
+
+/// Describe a new VST3 instance, after it loads the state `preset`.
+fn describe_vst3(
+    instance: &Vst3Instance,
+    preset: Option<&[u8]>,
+) -> Result<Description, PluginError> {
+    if let Some(state) = preset {
+        instance.load_state(state)?;
+    }
+    let params = instance.params();
+    Ok(Description {
+        values: instance.values(&params),
+        params,
+        state: instance.save_state(),
+    })
+}
+
+/// Give the state `live` of a Sounder synth with the values `base` of its parameters `params`.
+/// The state is text.
+fn sounder_state(live: &[u8], params: &[PluginParam], base: &[f32]) -> Option<Vec<u8>> {
+    let values: Vec<(u32, f64)> = params
+        .iter()
+        .zip(base)
+        .map(|(param, value)| (param.id, f64::from(*value)))
+        .collect();
+    let text = with_values(std::str::from_utf8(live).ok()?, &values)?;
+    Some(text.into_bytes())
 }
