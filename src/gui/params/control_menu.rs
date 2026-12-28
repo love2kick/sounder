@@ -9,7 +9,7 @@ use super::learn::learned_cc;
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::{Action, MidiAction, ModulationAction, RackAction};
 use crate::gui::info::Hint;
-use crate::gui::{automation_chooser, mod_card, mod_colors, mod_steps};
+use crate::gui::{automation_chooser, knob_routes, mod_card, mod_colors, mod_steps};
 
 /// The control whose menu shows.
 pub(super) struct Subject<'a> {
@@ -21,7 +21,7 @@ pub(super) struct Subject<'a> {
 }
 
 /// Show the menu item that opens the card of a control with `routes`.
-pub(super) fn card_item(ui: &mut Ui, id: Id, info: &ParamInfo, routes: &[mod_card::CardRoute]) {
+pub(super) fn card_item(ui: &mut Ui, id: Id, info: &ParamInfo, routes: &[knob_routes::CardRoute]) {
     if let Some(newest) = routes.last()
         && ui
             .button("Modulation…")
@@ -67,7 +67,7 @@ fn modulation_items(ui: &mut Ui, subject: &Subject<'_>, actions: &mut Vec<Action
                         let amount = controller.start_amount(channel, target);
                         actions.push(ModulationAction::Amount(device, target, Some(amount)).into());
                     }
-                    let route = mod_card::RouteId::Chain(device, target);
+                    let route = knob_routes::RouteId::Chain(device, target);
                     mod_card::open(ui.ctx(), subject.id, route, true);
                     ui.close();
                 }
@@ -88,7 +88,7 @@ fn modulation_items(ui: &mut Ui, subject: &Subject<'_>, actions: &mut Vec<Action
             // The action of this frame makes the device with this ID.
             let device = controller.project().next_device_id();
             actions.push(ModulationAction::AddLfoOn(learn).into());
-            let route = mod_card::RouteId::Chain(device, target);
+            let route = knob_routes::RouteId::Chain(device, target);
             mod_card::open(ui.ctx(), subject.id, route, true);
             ui.close();
         }

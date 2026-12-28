@@ -6,7 +6,7 @@ use sounder_dsp::ParamInfo;
 use super::Knobs;
 use crate::controller::LearnTarget;
 use crate::gui::actions::{Action, MidiAction, ModulationAction};
-use crate::gui::{knob_link, mod_card, mod_colors};
+use crate::gui::{knob_link, knob_routes, mod_card, mod_colors};
 
 impl<L, A> Knobs<'_, L, A>
 where
@@ -38,13 +38,13 @@ where
         if response.contains_pointer() {
             let source = self.controller.device_label(modulator);
             let text = format!("{source} → {}", info.name);
-            mod_card::target_tag(ui.ctx(), response.rect, text, color);
+            knob_link::target_tag(ui.ctx(), response.rect, text, color);
         }
         if response.clicked() {
             // The click maps: no text field after it.
             ui.data_mut(|d| d.remove::<f64>(place.with("pending click")));
             actions.push(ModulationAction::MapControl(learn).into());
-            let route = mod_card::RouteId::Chain(modulator, target);
+            let route = knob_routes::RouteId::Chain(modulator, target);
             mod_card::open(ui.ctx(), place, route, true);
         }
         true

@@ -10,7 +10,7 @@
 # enough). SOUNDER_PICTURES_DIR=<folder> writes into another folder.
 #
 # scripts/docs-pictures.sh --rest FOLDER [NAMES] makes the pictures of the device
-# panels at rest in FOLDER. Two runs of the same code give the same files: use
+# panels and the synth pages at rest in FOLDER. Two runs of the same code give the same files: use
 # them to compare two versions (diff -rq FOLDER1 FOLDER2).
 set -euo pipefail
 

@@ -10,6 +10,8 @@
 use super::*;
 use crate::controller::NewTrack;
 
+mod synths;
+
 /// The size of the windows in points: the widest panel fits.
 const SIZE: Vec2 = Vec2::new(1200.0, 760.0);
 
@@ -59,16 +61,22 @@ fn rest_pictures() {
     for kind in kinds.chain(racks) {
         device_pictures(&album, kind);
     }
+    synths::synth_pictures(&album);
 }
 
 /// Open an empty project without an engine. The devices of the shown channel fill the window.
 fn window() -> Window {
+    window_of(SIZE)
+}
+
+/// Open an empty project like [`window`] with the size `size`.
+fn window_of(size: Vec2) -> Window {
     let mut controller = offline_controller();
     controller.stop_autosave();
     let mut saved = Settings::default();
     whats_new_title().clone_into(&mut saved.whats_new_seen);
     saved.show_browser = false;
-    let builder = Harness::builder().with_size(SIZE).with_step_dt(1.0 / 30.0);
+    let builder = Harness::builder().with_size(size).with_step_dt(1.0 / 30.0);
     let harness = build_window(builder, controller, saved, View::Session);
     harness.ctx.add_font_provider(system_fonts());
     harness

@@ -26,7 +26,7 @@ use sounder_modkit::{Source, Target};
 use super::actions::Action;
 use super::info::Hint;
 use super::mod_colors;
-use super::mod_kit::{Editor, KitSource, KitView, editor_id, route_controls};
+use super::mod_kit::{Editor, KitSource, KitView, editor_id, env_level, route_controls};
 use crate::controller::mods::ModOwner;
 
 /// The width of the open rail in points.
@@ -135,6 +135,14 @@ pub fn arm(ctx: &egui::Context, owner: ModOwner, source: Source) {
 /// Disarm the armed source.
 pub fn disarm(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(armed_id(), None::<(ModOwner, Source)>));
+}
+
+/// Give the name and the color of the source that the user drags or that waits for a
+/// click on a knob, or `None`.
+pub(super) fn held_source(ui: &Ui, view: &KitView<'_>) -> Option<(&'static str, egui::Color32)> {
+    let dragged = egui::DragAndDrop::payload::<KitSource>(ui.ctx()).map(|source| source.0);
+    let source = dragged.or_else(|| armed(ui.ctx(), view.owner))?;
+    Some((view.name(source), mod_colors::kit(ui.visuals(), source)))
 }
 
 /// Give the ID of the fold state of the rail of `owner`.
@@ -458,7 +466,7 @@ fn short_name(view: &KitView<'_>, source: Source) -> &'static str {
 /// for a bipolar source. `None` for a source that the window cannot know:
 /// the envelopes of the synth itself, the controllers and the others. The
 /// LFOs, the kit envelopes and the key come from the note times that the
-/// engine reports (see [`super::synth_ui::Voices`]).
+/// engine reports (see [`super::synth_voices::Voices`]).
 pub(super) fn live_value(view: &KitView<'_>, source: Source) -> Option<f32> {
     let voices = view.voices.as_ref()?;
     let kit = view.place.kit;
@@ -472,8 +480,8 @@ pub(super) fn live_value(view: &KitView<'_>, source: Source) -> Option<f32> {
                 .get(usize::from(n).checked_sub(kit.first_envelope)?)?;
             let note = note?;
             let level = match note.off {
-                None => super::mod_kit::env_level(env, note.on, f32::MAX),
-                Some(off) => super::mod_kit::env_level(env, note.on, (note.on - off).max(0.0)),
+                None => env_level(env, note.on, f32::MAX),
+                Some(off) => env_level(env, note.on, (note.on - off).max(0.0)),
             };
             Some(level)
         }

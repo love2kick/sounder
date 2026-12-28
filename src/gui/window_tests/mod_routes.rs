@@ -423,7 +423,7 @@ fn a_kit_route_has_a_live_value_while_a_note_sounds() {
             let place = c
                 .mods(crate::controller::mods::ModOwner::Track(track))
                 .unwrap();
-            let voices = synth_ui::Voices::of(ui, c, track);
+            let voices = synth_voices::Voices::of(ui, c, track);
             let values = instrument_values(harness, track);
             let layout = synth_layouts::plugin_layout(sounder_supernova::ID).unwrap();
             let view = mod_kit::KitView {
@@ -433,7 +433,7 @@ fn a_kit_route_has_a_live_value_while_a_note_sounds() {
                 voices: Some(voices),
             };
             let index = sounder_supernova::index::CUTOFF;
-            value = mod_card::routes(ui, c, Some(&view), index, None)[0].now;
+            value = knob_routes::routes(ui, c, Some(&view), index, None)[0].now;
         });
         value
     };

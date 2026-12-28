@@ -17,8 +17,8 @@ use super::{Knobs, Look};
 use crate::controller::LearnTarget;
 use crate::gui::actions::{Action, PluginAction};
 use crate::gui::info::Hint;
-use crate::gui::mod_card::CardRoute;
-use crate::gui::{knob_link, mod_card, mod_kit, mod_steps};
+use crate::gui::knob_routes::CardRoute;
+use crate::gui::{knob_link, knob_routes, mod_card, mod_connect, mod_steps};
 
 /// The opacity of a control that has no effect now but still works.
 const DIM: f32 = 0.45;
@@ -105,7 +105,7 @@ where
             mark: self.mark(index, learn),
             size,
             look: self.look,
-            routes: mod_card::routes(ui, self.controller, self.kit, index, learn),
+            routes: knob_routes::routes(ui, self.controller, self.kit, index, learn),
         };
         let response = self.widget(ui, &control, actions);
         let response = self.modulations(ui, &control, response, cell.bottom(), actions);
@@ -245,7 +245,7 @@ where
         let ring = mod_card::knob(ui, &spot, routes, self.kit, actions);
         if !control.is_list() {
             let connected = self.kit.is_some_and(|kit| {
-                mod_kit::take_source(ui, kit, &response, (id, control.index), actions)
+                mod_connect::take_source(ui, kit, &response, (id, control.index), actions)
             });
             if ring || connected {
                 // The click opened the card: no text field after it.
@@ -315,7 +315,7 @@ where
         let learn = (self.target.learn)(index);
         let action = |value| (self.target.action)(index, value);
         let value = self.values[index];
-        let routes = mod_card::routes(ui, self.controller, None, index, learn);
+        let routes = knob_routes::routes(ui, self.controller, None, index, learn);
         let is_covered = mod_card::takes_drag(ui, id, &routes) || self.is_mapped(learn);
         let covered = is_covered.then(|| mod_steps::cover(ui, response.clone(), id));
         let response = covered.as_ref().unwrap_or(response);

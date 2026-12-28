@@ -322,7 +322,7 @@ fn body(
         .as_ref()
         .and_then(|plugin| super::synth_layouts::plugin_layout(&plugin.id));
     let kit = controller.mods(ModOwner::Track(id)).ok().map(|place| {
-        let voices = super::synth_ui::Voices::of(ui, controller, id);
+        let voices = super::synth_voices::Voices::of(ui, controller, id);
         let own_lfos = layout.map_or_else(Vec::new, |layout| {
             super::synth_ui::own_lfos(layout, place.infos, &instrument.params, &voices)
         });
@@ -395,7 +395,7 @@ fn body(
         };
         params::show_device(ui, &view, &page, actions);
         if let Some(kit) = &kit {
-            super::mod_kit::section(ui, kit, actions);
+            super::mod_page::section(ui, kit, actions);
         }
     };
     match &instrument.rack {

@@ -15,7 +15,8 @@ use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot, MAX_HZ, MIN_HZ};
 use super::actions::{Action, InstrumentAction};
 use super::info::Hint;
 use super::picture::{self, FilterSpot, Spot};
-use super::synth_ui::{Voices, moved_curve};
+use super::synth_displays::moved_curve;
+use super::synth_voices::Voices;
 use crate::controller::Controller;
 
 /// The levels in dB at the top and at the bottom.

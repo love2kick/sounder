@@ -4,7 +4,7 @@ use sounder_dsp::ParamInfo;
 use sounder_model::AutomationTarget;
 
 use super::*;
-use crate::gui::mod_card::RouteId;
+use crate::gui::knob_routes::RouteId;
 
 static TYPE: ParamInfo = ParamInfo::stepped("Type", &["Low", "High", "Band", "Notch", "Peak"], 0);
 

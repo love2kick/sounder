@@ -11,7 +11,7 @@ use super::cell::cell;
 use super::control::Control;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
-use crate::gui::mod_card;
+use crate::gui::{knob_routes, mod_card};
 
 /// The time in seconds after a click before the text field opens. A second
 /// click in this time is a double click (reset) instead.
@@ -51,7 +51,7 @@ pub(super) fn continuous(
          Double-click: default value. Right-click: more.",
             info.name,
             info.format(*value),
-            mod_card::tooltip(&control.routes, position, &|at| info
+            knob_routes::tooltip(&control.routes, position, &|at| info
                 .format(info.from_normalized(at))),
             wheel_hint(ui.ctx())
         )

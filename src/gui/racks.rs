@@ -384,7 +384,7 @@ fn chain_instrument(
             };
             params::show_device(ui, &view, &page, actions);
             if let Some(kit) = &kit {
-                super::mod_kit::section(ui, kit, actions);
+                super::mod_page::section(ui, kit, actions);
             }
         });
     });

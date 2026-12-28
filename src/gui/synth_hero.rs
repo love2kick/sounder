@@ -20,7 +20,7 @@ use sounder_engine::TrackId;
 use sounder_plugin::Owner;
 
 use super::actions::{Action, InstrumentAction};
-use super::synth_ui::named_wave;
+use super::synth_displays::named_wave;
 use crate::controller::Controller;
 use crate::gui::info::Hint;
 

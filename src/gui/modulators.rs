@@ -19,7 +19,8 @@ use sounder_model::{AutomationTarget, ChannelTarget, DeviceModel, ModulationTarg
 use sounder_ui::format::{SIGNED_PERCENT_CHARS, signed_percent};
 
 use super::actions::{Action, ModulationAction};
-use super::mod_card::{self, CardRoute};
+use super::knob_routes::CardRoute;
+use super::mod_card;
 use super::theme::Palette;
 use super::{knob_link, menus, mod_colors};
 use crate::controller::{Controller, is_bipolar};

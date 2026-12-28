@@ -7,7 +7,9 @@
 //! each layout names each parameter of its synth one time, so a new
 //! parameter is never lost.
 
-use super::synth_ui::{Block, Display, Page, SynthLayout};
+mod layout;
+
+pub use self::layout::{Block, Display, Page, SynthLayout, block_params_of};
 
 /// The attack, decay, sustain and release names of the amp envelope.
 const AMP: [&str; 4] = ["Amp attack", "Amp decay", "Amp sustain", "Amp release"];
@@ -769,8 +771,8 @@ pub fn plugin_layout(plugin_id: &str) -> Option<&'static SynthLayout> {
 mod tests {
     use sounder_synths::params::ParamSpec;
 
+    use super::layout::matches;
     use super::*;
-    use crate::gui::synth_ui::matches;
 
     /// Check that `layout` names each parameter of `params` one time and
     /// that each name matches a parameter (see [`matches`]).

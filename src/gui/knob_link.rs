@@ -12,7 +12,9 @@
 
 use std::time::Duration;
 
-use eframe::egui::{Color32, Context, Id, Rect, Stroke, StrokeKind, Ui};
+use eframe::egui::{
+    Color32, Context, FontId, Id, LayerId, Order, Rect, Stroke, StrokeKind, Ui, pos2, vec2,
+};
 use sounder_engine::TrackId;
 use sounder_model::rack::find_device;
 use sounder_model::{AutomationTarget, ChannelTarget, CollapsedBox, LearnTarget};
@@ -227,6 +229,24 @@ pub fn halo(ui: &Ui, rect: Rect, color: Color32, strong: bool) {
         Stroke::new(width, color),
         StrokeKind::Outside,
     );
+}
+
+/// Paint `text` on a tag in `color` above `rect`, over all other parts of the
+/// window: what a click or a drop on the knob in `rect` makes.
+pub fn target_tag(ctx: &Context, rect: Rect, text: String, color: Color32) {
+    let layer = LayerId::new(Order::Tooltip, Id::unique("modulation target tag"));
+    let painter = ctx.layer_painter(layer);
+    let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), Color32::BLACK);
+    let size = galley.size() + vec2(10.0, 4.0);
+    let center = rect.center_top() - vec2(0.0, size.y / 2.0 + 3.0);
+    let screen = ctx.content_rect();
+    let x = center.x.clamp(
+        screen.left() + size.x / 2.0,
+        (screen.right() - size.x / 2.0).max(screen.left() + size.x / 2.0),
+    );
+    let tag = Rect::from_center_size(pos2(x, center.y), size);
+    painter.rect_filled(tag, 4.0, color);
+    painter.galley(tag.min + vec2(5.0, 2.0), galley, Color32::BLACK);
 }
 
 /// Tell if the control with the MIDI learn target `learn` shows a halo.

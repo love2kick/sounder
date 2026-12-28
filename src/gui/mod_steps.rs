@@ -12,8 +12,9 @@
 use eframe::egui::{self, Id, Rect, Response, Sense, Ui, pos2, vec2};
 use sounder_dsp::ParamInfo;
 
-use super::mod_card::{self, CardRoute};
+use super::knob_routes::{self, CardRoute};
 use super::mod_kit::KitView;
+use super::{knob_link, source_rail};
 use crate::gui::info::Hint;
 
 /// The distance of two bars, and of the first one from the list, in points.
@@ -95,7 +96,7 @@ impl Bars {
         ui: &Ui,
         routes: &[CardRoute],
         position: f32,
-        turned: Option<mod_card::RouteId>,
+        turned: Option<knob_routes::RouteId>,
     ) {
         let painter = ui.painter();
         let now = playing(routes, position);
@@ -107,7 +108,7 @@ impl Bars {
                 *rect
             };
             if self.steps == 0 {
-                for (start, length) in mod_card::ring_parts((0.0, 1.0), route.mark) {
+                for (start, length) in knob_routes::ring_parts((0.0, 1.0), route.mark) {
                     let part = part_of(rect, start, start + length);
                     painter.rect_filled(part, 0.0, color);
                 }
@@ -123,7 +124,7 @@ impl Bars {
                     painter.rect_filled(cell, 0.0, route.color.gamma_multiply(0.2));
                     continue;
                 }
-                for (start, length) in mod_card::ring_parts((0.0, 1.0), route.mark) {
+                for (start, length) in knob_routes::ring_parts((0.0, 1.0), route.mark) {
                     let part = part_of(cell, start, start + length);
                     painter.rect_filled(part, 0.0, color);
                 }
@@ -172,7 +173,7 @@ fn playing(routes: &[CardRoute], position: f32) -> Option<f32> {
 pub fn hint(info: &ParamInfo, value: f32, routes: &[CardRoute]) -> String {
     let position = info.to_normalized(value);
     let text_at = |position: f32| info.format(info.from_normalized(position));
-    let mut text = mod_card::route_lines(routes, position, &text_at);
+    let mut text = knob_routes::route_lines(routes, position, &text_at);
     if let Some(now) = playing(routes, position) {
         text.push_str(&format!("Plays now: {}\n", text_at(now)));
     }
@@ -198,12 +199,12 @@ pub fn cover(ui: &Ui, response: Response, id: Id) -> Response {
 /// Tell the user why a source of the Mod kit does not go onto a list: the voices of a
 /// synth move only continuous values.
 pub fn refuse_source(ui: &Ui, kit: &KitView<'_>, response: &Response) {
-    let Some((source, color)) = super::mod_kit::held_source(ui, kit) else {
+    let Some((source, color)) = source_rail::held_source(ui, kit) else {
         return;
     };
     if response.contains_pointer() {
         let text = format!("{source} moves knobs only. For a list: right-click → New LFO");
-        mod_card::target_tag(ui.ctx(), response.rect, text, color);
+        knob_link::target_tag(ui.ctx(), response.rect, text, color);
     }
 }
 

@@ -82,6 +82,7 @@ mod mixer_input;
 mod mixer_strips;
 mod mixer_width;
 mod mod_menus;
+mod mod_page_input;
 mod mod_routes;
 mod modulator_control;
 mod modulator_panel;
