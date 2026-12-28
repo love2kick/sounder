@@ -12,7 +12,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use sounder_engine::{Command, EngineHandle};
+use sounder_engine::{Command, EngineHandle, TrackId};
 
 use super::{Controller, NoticeKind};
 
@@ -239,6 +239,35 @@ impl Controller {
         if self.audio.is_some() {
             self.restart_audio();
         }
+    }
+
+    /// Compile the project and send the new render graph to the engine.
+    ///
+    /// Use this for structural changes: tracks, return tracks and latency.
+    pub(super) fn rebuild_graph(&mut self) {
+        self.rebuild_graph_with_edits(&[]);
+    }
+
+    /// Compile the project and send the new render graph to the engine. The
+    /// MIDI clips of the slots in `edited` changed: they continue to play.
+    ///
+    /// An edit that changes the graph can put a warped clip at another tempo
+    /// (a move, a paste, a duplicate): the renders that it needs start here.
+    pub(super) fn rebuild_graph_with_edits(&mut self, edited: &[(TrackId, usize)]) {
+        #[cfg(test)]
+        self.rebuilds.push((self.sent.len(), edited.to_vec()));
+        if let Some(rate) = self.sample_rate() {
+            let mut graph = self.compile_graph(rate);
+            for &(track, slot) in edited {
+                graph.set_edited_slot(track, slot);
+            }
+            self.send(Command::SwapGraph(graph));
+        }
+        self.close_unused_plugin_windows();
+        // An undo or a removed track can change the keys track.
+        self.sync_keys();
+        self.refresh_warp();
+        self.load_impulses();
     }
 }
 

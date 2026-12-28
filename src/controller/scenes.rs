@@ -808,6 +808,43 @@ impl Controller {
     pub(super) fn limit_scene_selection(&mut self) {
         self.select_scene(self.scenes.selected);
     }
+
+    /// Add a scene at the bottom. An empty name gives a default name. Give the scene index.
+    pub fn add_scene(&mut self, name: &str) -> usize {
+        let name = if name.is_empty() {
+            format!("Scene {}", self.project.scenes().len() + 1)
+        } else {
+            name.to_owned()
+        };
+        self.checkpoint("Add scene", None);
+        let scene = self.project.add_scene(name);
+        self.rebuild_graph();
+        scene
+    }
+
+    /// Remove a scene and its clips.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the scene does not exist.
+    pub fn remove_scene(&mut self, scene: usize) -> Result<(), String> {
+        if scene >= self.project.scenes().len() {
+            return Err(format!(
+                "Scene {} is gone. Select another scene.",
+                scene + 1
+            ));
+        }
+        let map = scene_map(self.project.scenes().len(), |order| {
+            order.remove(scene);
+        });
+        self.checkpoint("Remove scene", None);
+        self.project
+            .remove_scene(scene)
+            .ok_or_else(|| format!("Scene {} is gone. Select another scene.", scene + 1))?;
+        self.limit_scene_selection();
+        self.rebuild_after_scene_change(map);
+        Ok(())
+    }
 }
 
 /// Give the new index of each of `count` scenes after `change` on the scene order.

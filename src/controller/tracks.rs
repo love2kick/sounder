@@ -328,6 +328,32 @@ impl Controller {
             .count();
         format!("{base} {}", count + 1)
     }
+
+    /// Remove a track.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the track does not exist.
+    pub fn remove_track(&mut self, id: TrackId) -> Result<(), String> {
+        self.project
+            .track(id)
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
+        // Undo gives back the plugins of the track with their current state.
+        self.store_plugin_states();
+        self.checkpoint("Remove track", None);
+        let removed = self
+            .project
+            .remove_track(id)
+            .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
+        self.learn
+            .map
+            .retain(|(_, target)| !target.belongs_to(&removed));
+        self.learn
+            .keys
+            .retain(|(_, target)| !target.belongs_to(&removed));
+        self.rebuild_graph();
+        Ok(())
+    }
 }
 
 #[cfg(test)]
