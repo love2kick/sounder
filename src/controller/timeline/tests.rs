@@ -1,4 +1,18 @@
-use super::*;
+use std::collections::VecDeque;
+use std::sync::{Arc, mpsc};
+
+use sounder_core::buffer::AudioBuffer;
+use sounder_engine::{BlockStatus, LaneStatus, TrackId};
+use sounder_model::{
+    AudioTimelineClip, ClipId, ClipSource, SlotClip, TimelineClip, TimelineContent,
+};
+
+use super::capture::Capture;
+use super::takes::{Take, take_name, take_placements, tick_at};
+use crate::controller::warp_queue::{PLAYING, SLOT, TIMELINE, WarpQueue, WarpTarget};
+use crate::controller::{ClipRef, Controller};
+use crate::importer::ImportKind;
+
 use sounder_model::ClipModel;
 use std::thread;
 use std::time::{Duration, Instant};

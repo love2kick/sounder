@@ -1,8 +1,17 @@
-use std::time::{Duration, Instant};
-
 use sounder_io::export::{FileType, WavFormat};
 
-use super::*;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use sounder_io::import::ImportOptions;
+use sounder_model::{ProjectFile, TimelineContent};
+
+use super::exports::{export_name, export_text};
+use super::{read_project, transport_file};
+use crate::controller::{Controller, NoticeKind};
+use crate::project_io::{self, ExportRequest};
 
 #[test]
 fn the_default_export_file_is_the_project_name_in_its_folder() {
@@ -111,7 +120,7 @@ fn an_edit_is_unsaved_at_once_and_its_undo_is_not() {
 /// Make a controller with a MIDI track, a timeline MIDI clip, an audio
 /// track with an EQ and a second audio track, saved state. Give the clip,
 /// the EQ and the two audio tracks.
-fn saved_edit_project() -> (Controller, ClipId, DeviceId, TrackId, TrackId) {
+pub(super) fn saved_edit_project() -> (Controller, ClipId, DeviceId, TrackId, TrackId) {
     let mut c = offline_controller();
     c.new_project();
     let midi = c.add_track(NewTrack::Midi(None), None).unwrap();

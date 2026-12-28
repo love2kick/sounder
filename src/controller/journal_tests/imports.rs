@@ -10,7 +10,7 @@ use sounder_plugin::Owner;
 use super::Journal;
 use super::test_song::{BAR, Parts};
 use crate::browser::BrowserItem;
-use crate::controller::mixing::tests::wait_render;
+use crate::controller::renders::tests::wait_render;
 use crate::controller::{
     ClipRef, Controller, DeviceChoice, InstrumentChoice, Place, RangeBounce, RenderMode,
     TryRequest, TrySound, TryView,

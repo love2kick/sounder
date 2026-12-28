@@ -13,7 +13,7 @@ use sounder_model::{
     MidiArrangementClip, TimelineClip, TimelineContent, WarpMarker, WarpMode, frames_per_tick,
 };
 
-use super::mixing::{chrono_stamp, sanitize};
+use super::renders::{chrono_stamp, sanitize};
 use super::undo::Step;
 use super::{Controller, InstrumentChoice, NewTrack, NoticeKind};
 use crate::audio_edit::{self, SliceMode};

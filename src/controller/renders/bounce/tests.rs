@@ -2,7 +2,12 @@ use sounder_dsp::effects::{clipper, limiter};
 use sounder_model::{InstrumentKind, Note, SendModel};
 
 use super::super::tests::{mix_frames, wait_render};
-use super::*;
+
+use sounder_engine::{ChannelTarget, DeviceKind, TrackId};
+use sounder_model::TrackModel;
+
+use super::{Controller, RangeBounce};
+
 use crate::controller::{ClipRef, DeviceChoice, InstrumentChoice, NewTrack, offline_controller};
 
 const BAR: f64 = 3_840.0;

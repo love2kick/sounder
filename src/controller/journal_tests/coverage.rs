@@ -77,6 +77,7 @@ fn methods() -> BTreeMap<String, Method> {
             let mut starts: Vec<usize> = block.match_indices("fn ").map(|(at, _)| at).collect();
             starts.retain(|&at| {
                 let line = block[..at].rsplit('\n').next().unwrap();
+                let line = line.trim_end_matches("pub(in crate::controller) ");
                 ["    ", "    pub ", "    pub(super) ", "    pub(crate) "].contains(&line)
             });
             starts.push(block.len());

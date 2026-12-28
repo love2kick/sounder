@@ -35,12 +35,7 @@ const TO_SPLIT: &str = "not split yet";
 const TABLE: &str = "one table of presets, no logic";
 
 /// The files over [`FILE_LIMIT`]: path, lines of code, reason. A number only gets smaller.
-const LARGE_FILES: &[(&str, usize, &str)] = &[
-    ("src/controller/mixing.rs", 1464, TO_SPLIT),
-    ("src/controller/project.rs", 1066, TO_SPLIT),
-    ("src/controller/timeline.rs", 1408, TO_SPLIT),
-    ("src/project_io.rs", 1474, TO_SPLIT),
-];
+const LARGE_FILES: &[(&str, usize, &str)] = &[];
 
 /// The files whose tests are over [`TEST_LIMIT`]: path, lines of code of the tests, reason.
 /// A number only gets smaller.

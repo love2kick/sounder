@@ -49,6 +49,7 @@ mod edits;
 mod engine_link;
 pub mod eq;
 mod feedback;
+mod groups;
 mod hardware;
 mod imports;
 mod impulse_jobs;
@@ -83,6 +84,8 @@ mod presets;
 mod preview;
 mod project;
 mod racks;
+mod render_project;
+mod renders;
 mod route;
 mod routing;
 mod sampler_warp;
@@ -127,14 +130,12 @@ pub use clips::MAX_CLIP_BARS;
 pub use drop_plan::DropPlan;
 pub use drums::PadUse;
 pub use feedback::VoiceTime;
+pub use groups::TrackDrop;
 pub use levels::Meters;
 pub use load::{CpuLoad, LoadLevel, percent, whole};
 pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_record::RecordLength;
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
-pub use mixing::{
-    RangeBounce, RenderMode, Stem, TrackDrop, live_project, live_tracks, rest_project, stem_project,
-};
 
 pub use modulation::{ModulationView, is_bipolar};
 pub use monitor::{LoadedReference, REFERENCE_STEP};
@@ -153,6 +154,8 @@ pub use project::{
 };
 
 pub use racks::ChainChange;
+pub use render_project::{Stem, live_project, live_tracks, rest_project, stem_project};
+pub use renders::{RangeBounce, RenderMode};
 pub use route::RoutePreset;
 pub use routing::KEYBOARD_PORT_NAME;
 pub use shapes::{AutomationShape, ScaleFrom, ShapeEdit};
@@ -263,7 +266,7 @@ pub struct Controller {
     /// The sound that a person tries, and its phrase.
     tries: try_sound::TryState,
     /// The renders and the frozen tracks.
-    mix: mixing::MixState,
+    mix: renders::MixState,
     edits: edits::EditState,
     /// The track with the note repeat on and the step length in ticks.
     note_repeat: Option<(TrackId, f64)>,
@@ -331,7 +334,7 @@ impl Controller {
             monitor: monitor::MonitorControl::default(),
             candidates: Candidates::default(),
             tries: try_sound::TryState::default(),
-            mix: mixing::MixState::default(),
+            mix: renders::MixState::default(),
             edits: edits::EditState::default(),
             notes: notes::ProjectNotes::default(),
             note_repeat: None,

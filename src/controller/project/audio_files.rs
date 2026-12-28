@@ -1,0 +1,173 @@
+//! The audio files of the project: their load after an open, missing files, relink and collect.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use sounder_core::file_name;
+use sounder_model::{ClipModel, SlotClip, TimelineContent};
+
+use crate::controller::{Controller, ImportKind, NoticeKind};
+use crate::project_io;
+
+impl Controller {
+    /// The audio files that the last load did not find.
+    pub fn missing_files(&self) -> &[PathBuf] {
+        &self.file.missing
+    }
+
+    /// Copy all audio files of the project into the `audio` folder next to
+    /// `path`, then save the project to `path`. The source files do not change.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the save fails. A file that cannot be copied gives a notice.
+    pub fn collect_and_save(&mut self, path: PathBuf) -> Result<PathBuf, String> {
+        self.stop_try();
+        let path = project_io::with_project_extension(path);
+        file_name::check_path(&path)?;
+        let folder = path.parent().unwrap_or(Path::new(".")).join("audio");
+        let files = project_io::used_files(&self.project);
+        let (copied, errors) = project_io::copy_files(&files, &folder);
+        for error in errors {
+            self.notice(NoticeKind::Error, error);
+        }
+        let count = copied.len();
+        self.apply_everywhere(|project| project_io::replace_files(project, &copied));
+        let saved = self.save_project(Some(path))?;
+        self.notice(
+            NoticeKind::Info,
+            format!("Copied {count} file(s) into {}.", folder.display()),
+        );
+        Ok(saved)
+    }
+
+    /// Use the file `new` for all clips and samples of the file `old`, and load it.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the audio output does not run.
+    pub fn relink(&mut self, old: &Path, new: PathBuf) -> Result<(), String> {
+        let paths = HashMap::from([(old.to_owned(), new.clone())]);
+        self.apply_everywhere(|project| project_io::replace_files(project, &paths));
+        self.file.missing.retain(|f| f != old);
+        let samples: Vec<_> = self
+            .project
+            .tracks()
+            .iter()
+            .filter_map(|t| t.instrument.as_ref().map(|i| (t.id, i)))
+            .flat_map(|(track, instrument)| {
+                instrument
+                    .samples
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, s)| s.as_ref().is_some_and(|s| s.file.as_ref() == Some(&new)))
+                    .map(move |(index, _)| (track, index))
+            })
+            .collect();
+        self.start_project_import(new.clone(), ImportKind::Open)?;
+        for (track, index) in samples {
+            self.start_project_import(new.clone(), ImportKind::ReloadSample(track, index))?;
+        }
+        Ok(())
+    }
+
+    /// Forget the list of missing files. Their clips stay silent and keep their paths.
+    pub fn skip_missing(&mut self) {
+        self.file.missing.clear();
+    }
+
+    /// Start an import for a project load, or keep it for the next audio start.
+    pub(in crate::controller) fn start_project_import(
+        &mut self,
+        file: PathBuf,
+        kind: ImportKind,
+    ) -> Result<(), String> {
+        match self.sample_rate() {
+            Some(rate) => {
+                self.importer.start(file, kind, rate);
+                Ok(())
+            }
+            None => {
+                self.file.waiting.push((file, kind));
+                Err("The audio output does not run. The file loads when it starts.".into())
+            }
+        }
+    }
+
+    /// Start the imports that wait for the audio output. `start_audio` calls this.
+    pub(crate) fn start_waiting_imports(&mut self, rate: u32) {
+        for (file, kind) in std::mem::take(&mut self.file.waiting) {
+            self.importer.start(file, kind, rate);
+        }
+    }
+
+    /// Put the audio of a project load into all clips and slots of the file.
+    ///
+    /// The frame values change by the rate ratio. Gives `true` if a clip changed.
+    pub(in crate::controller) fn fill_opened_audio(
+        &mut self,
+        path: &Path,
+        clip: &ClipModel,
+        frames: u64,
+    ) -> bool {
+        let mut changed = false;
+        let mut warped = false;
+        let rescaled = |old: &ClipModel| {
+            let ratio = f64::from(clip.sample_rate) / f64::from(old.sample_rate);
+            ClipModel {
+                params: old.params.rescaled(ratio, frames),
+                ..clip.clone()
+            }
+        };
+        self.apply_everywhere(|project| {
+            for timeline_clip in project.clips_mut() {
+                if timeline_clip.file.as_deref() != Some(path) {
+                    continue;
+                }
+                if let TimelineContent::Audio(audio) = &mut timeline_clip.content {
+                    audio.clip = rescaled(&audio.clip);
+                    audio.stretched = None;
+                    warped |= audio.warp.is_some();
+                    changed = true;
+                }
+            }
+            let ids: Vec<_> = project.tracks().iter().map(|t| t.id).collect();
+            for id in ids {
+                let Some(track) = project.track_mut(id) else {
+                    continue;
+                };
+                for slot in track.slots.iter_mut().flatten() {
+                    if slot.file.as_deref() == Some(path)
+                        && let SlotClip::Audio(old) = &mut slot.clip
+                    {
+                        old.clip = rescaled(&old.clip);
+                        old.stretched = None;
+                        warped |= old.warp.is_some();
+                        changed = true;
+                    }
+                }
+            }
+        });
+        if warped
+            && matches!(clip.source, sounder_model::ClipSource::Stream(_))
+            && !self.file.stream_warp_told
+        {
+            self.file.stream_warp_told = true;
+            self.notice(
+                NoticeKind::Info,
+                "A warped clip streams from disk: it follows the tempo with a real-time \
+                 stretch of less quality. For the best sound, set a higher \
+                 \"Stream from disk above\" length in Settings and open the project again."
+                    .into(),
+            );
+        }
+        changed
+    }
+
+    /// Remember a file of a project load that did not load.
+    pub(in crate::controller) fn add_missing(&mut self, path: PathBuf) {
+        if !self.file.missing.contains(&path) {
+            self.file.missing.push(path);
+        }
+    }
+}

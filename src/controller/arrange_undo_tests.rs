@@ -284,7 +284,7 @@ fn new_clips_after_an_undo_have_their_own_ids() {
 fn a_frozen_track_stops_the_replace_and_nothing_changes() {
     let (mut c, [bass, lead, _]) = rich();
     c.freeze_all_midi().unwrap();
-    super::mixing::tests::wait_render(&mut c);
+    super::renders::tests::wait_render(&mut c);
     assert!(c.is_frozen(bass));
     let dir = sounder_test_dir::TestDir::new("frozen");
     c.set_replace_copies_dir(dir.to_path_buf());
