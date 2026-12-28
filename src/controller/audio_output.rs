@@ -8,6 +8,8 @@ use sounder_engine::{Command, Engine, EngineHandle, EngineSettings, WorkerPool};
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_model::{AudioTimelineClip, ClipModel, TimelineContent};
 
+#[cfg(test)]
+mod bare;
 mod realtime;
 
 use realtime::Realtime;
@@ -53,6 +55,9 @@ struct RunningAudio {
 pub(super) struct Output {
     request: OutputRequest,
     running: Option<RunningAudio>,
+    /// The engine that a measuring test drives in place of a device.
+    #[cfg(test)]
+    bare: Option<bare::BareEngine>,
     /// The time of the next try to open the output. `None` if the output runs.
     restart_at: Option<Instant>,
     next_default_check: Instant,
@@ -71,6 +76,8 @@ impl Output {
         Self {
             request,
             running: None,
+            #[cfg(test)]
+            bare: None,
             restart_at: None,
             next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             xruns: 0,
@@ -82,11 +89,19 @@ impl Output {
 
     /// Tell if the output runs.
     pub(super) fn is_running(&self) -> bool {
+        #[cfg(test)]
+        if self.bare.is_some() {
+            return true;
+        }
         self.running.is_some()
     }
 
     /// The engine of the output, or `None` if the output does not run.
     pub(super) fn engine(&mut self) -> Option<&mut EngineHandle> {
+        #[cfg(test)]
+        if let Some(bare) = &mut self.bare {
+            return Some(&mut bare.engine);
+        }
         self.running.as_mut().map(|audio| &mut audio.engine)
     }
 
@@ -306,6 +321,10 @@ impl Controller {
 
     /// The sample rate of the running output, or `None`.
     pub fn sample_rate(&self) -> Option<u32> {
+        #[cfg(test)]
+        if let Some(bare) = &self.output.bare {
+            return Some(bare.sample_rate);
+        }
         self.output
             .running
             .as_ref()

@@ -97,6 +97,12 @@ impl ProjectState {
 }
 
 impl Controller {
+    /// Make the project file texts on worker threads as in the program, for a measuring test.
+    #[cfg(test)]
+    pub(crate) fn use_text_workers(&mut self) {
+        self.file.inline_texts = false;
+    }
+
     /// The project file, or `None` for a project without a file.
     pub fn project_path(&self) -> Option<&Path> {
         self.file.path.as_deref()

@@ -129,6 +129,8 @@ mod settings_tabs;
 mod shaper_panel;
 mod shapers;
 mod space;
+#[cfg(target_os = "linux")]
+mod spikes;
 mod start_files;
 mod step_input;
 mod support;

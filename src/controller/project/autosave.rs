@@ -188,6 +188,12 @@ impl Controller {
         self.file.autosave.next = Instant::now() + Duration::from_secs(365 * 24 * 3600);
     }
 
+    /// Let the next tick write an autosave, for a measuring test.
+    #[cfg(test)]
+    pub(crate) fn autosave_soon(&mut self) {
+        self.file.autosave.set_due();
+    }
+
     /// Start an autosave on a worker thread when the project changed, and
     /// take the result of the last one. `tick` calls this.
     pub(in crate::controller) fn autosave_tick(&mut self) {

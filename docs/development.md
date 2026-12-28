@@ -324,6 +324,34 @@ in the search. `3:pad:try` also lets you hear the first result.
 palette at the start. With `SOUNDER_SCREENSHOT`, the "What's new" window opens
 only if `SOUNDER_WINDOWS` names it.
 
+### CPU spikes
+
+The test `spikes_of_each_action` (`src/gui/window_tests/spikes.rs`) measures what a person
+does while a song plays: drags of values, changes of devices, undo, launches, edits, files
+and changes of the view. It runs the real window, controller and engine without an audio
+device, on Linux only. A thread calls the engine in the rhythm of a device, and the worker
+threads run as in the program. The songs are copies of `demo/jcore` and `demo/tbm`, and a
+made song with each kind of device that has work in the background. The first line of the
+result has the names of the columns, then each action has one line.
+
+```sh
+cargo test --release --bin sounder -- --ignored spikes_of_each_action --nocapture
+```
+
+| Variable | Use |
+|----------|-----|
+| `SOUNDER_SPIKES_SONG` | `jcore`, `tbm` or `made`, with commas between them. Default: all. |
+| `SOUNDER_SPIKES_ACTION` | Parts of the names of the actions, for example `play,reverb`. Default: all. |
+| `SOUNDER_SPIKES_BLOCK` | The block sizes in frames. Default: `128,256`. |
+| `SOUNDER_SPIKES_REPEATS` | The number of runs of each action. Default: 3. |
+
+The block times are percent of the block length at 48 kHz: 100 is an underrun. Compare each
+action with the lines `play` and `play-again` of the same song. To compare two builds, run
+them one after the other on a quiet computer, save each result in a file and compare the
+lines. Use more runs when the range of the highest block (`low-top`) is wide: other programs
+also make high blocks. The column `cpu` has only the time of the audio thread itself. In a
+virtual machine it can also have time that the host computer takes.
+
 ### Fingerprints
 
 The fingerprints show that a change of the audio code keeps each sample. Each line has a
