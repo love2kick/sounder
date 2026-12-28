@@ -1054,7 +1054,8 @@ and panics. `assets/macos/Info.plist` declares the file type.
   - `PadSound::render` (`sounder-engine/src/pad_sound.rs`) plays one hit with the velocity 100 through
     a `Rack` with the real `DrumMachine` and the chain of the pad, without plugins, for at most 8 s.
     `PadPicture` (`src/pad_picture.rs`) makes the waveform and the spectrogram from it.
-  - One worker thread does this work (`JobQueue`). A new request replaces the request that waits. The window
+  - One worker thread does this work (`JobQueue`). A new request replaces the request that waits. After each picture
+    the worker rests four times as long as the work took, 250 ms at most (`JobQueue::with_rests`). The window
     shows the last picture until the new one is ready, then the worker asks for a frame.
   - The key of a picture is a hash of the content: the parameters of the pad that change its sound, the
     sample, the chain, and the tempo if there is a chain. A cache keeps 64 pictures. The project
@@ -1082,6 +1083,13 @@ and panics. `assets/macos/Info.plist` declares the file type.
     plugin state changes. One worker thread reads each sample one time and keeps 256 pairs of
     the lowest and the highest value. The key of a waveform is a hash of the embedded frames, or of the
     path, the size and the change time of the file. `src/gui/zone_waves.rs` paints it.
+- The edits of the lines in the state of a Sounder synth (`Controller::plugin_state_with`): the running plugin loads the
+  state with the new line, the project gets the same text with its own parameter values.
+  - The wavetable line can have some hundred kB. `sounder_synths::waves` keeps the newest line of the process with its
+    patch, so an edit writes the new line one time and reads no line. A plugin saves the line that it loaded.
+  - A Workstation reads the samples of all zones at each load. A drag of a zone value (`Controller::drag_zones`,
+    `src/controller/zone_loads.rs`) changes the project at each step. The plugin gets the zones after a pause of 100 to
+    250 ms, and before each read or other edit of its state. An undo loads the zones of the project.
 - The spectrum display: `Command::SetScope(device)` gives one fixed queue
   (`rtrb`, 8192 stereo frames) to one effect device, also in a rack. The device pushes
   its output, a tuner its input (its output can be muted). The engine takes the queue back before an old graph goes to
@@ -1269,12 +1277,14 @@ and panics. `assets/macos/Info.plist` declares the file type.
     A device with a file that is not loaded yet is silent.
     - A `Kernel` has the spectra of an impulse. It never changes, and devices share it (`Arc`).
       `convolution::prepare` cuts, stretches and fades the impulse (`Shape`), then makes the kernel and the
-      picture from the same samples. With the default values the impulse goes through with no change.
+      picture from the same samples. The stretch (`convolution/resample.rs`) filters four frames of both sides together
+      and keeps the bits of the formula for one frame. With the default values the impulse goes through with no change.
       `sounder_engine::prepare_impulse` keeps weak references to the kernels by content (`ImpulseKey`): a new
       graph with the same impulse makes no FFT.
     - A change of an impulse value (`convolution::changes_impulse`) goes to the worker thread of
       `Controller::change_impulse`. A new job of a device replaces its job that waits. When the newest impulse is ready,
-      `impulse_tick` makes a new graph. An undo, a load or an export makes a missing kernel on its own thread.
+      `impulse_tick` makes a new graph. The worker rests after each job (`JobQueue::with_rests`), so a drag needs a
+      fifth of a core at most. An undo, a load or an export makes a missing kernel on its own thread.
     - After the graph swap the running device stays and takes the kernel of the new one (`take_from`). It keeps the spectra
       of its input, so the new impulse has its full tail at once. The head fades to it over one part, then the
       tail over one of its parts (`Exchange`). A newer impulse waits for the end of the exchange. The old kernels go back with the
@@ -2674,6 +2684,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
 | `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
 | `src/controller/analyzers.rs`, `analyzers/{tuner,loudness_history}.rs` | What the window shows of the spectrum analyzer, the tuner and the loudness meters |
+| `src/controller/zone_loads.rs` | The loads of the zones into a running Workstation: only some steps of a drag, always the last one |
 | `src/controller/zone_pictures.rs`, `src/gui/zone_waves.rs` | The zones of Workstation for the window: decoded zones, worker and waveforms |
 
 ### Console and MCP server
@@ -2948,7 +2959,7 @@ The device panel and the panels of the devices.
 | `crates/sounder-dsp/src/modulator.rs`, `modulator/{lfo,follower,steps,random,notes}.rs` | The modulators, and the notes that start them again. `old.rs` has the code before phase 180 for a test |
 | `crates/sounder-dsp/src/effects/reverb.rs`, `reverb/{classic,shape,tank,response}.rs` | Reverb: the device, the old algorithm, the tables of the types, the tank, and the numbers of the pictures |
 | `crates/sounder-dsp/src/effects/echo.rs`, `echo/{full,shape,movement,blur,windows,response}.rs` | Delay: the device with the plain path, the full path, the formulas, the modulation, the diffusion, the reverse windows, and the numbers of the pictures |
-| `crates/sounder-dsp/src/effects/convolution.rs`, `convolution/{kernel,segment,exchange,device,shape,wet,picture}.rs`, `crates/sounder-engine/src/impulse.rs` | Convolution reverb: the parameters, the spectra, the two segments, the exchange of the impulse, the device, the shape, the tone, the picture, and the store of the impulses |
+| `crates/sounder-dsp/src/effects/convolution.rs`, `convolution/{kernel,segment,exchange,device,shape,resample,wet,picture}.rs`, `crates/sounder-engine/src/impulse.rs` | Convolution reverb: the parameters, the spectra, the two segments, the exchange of the impulse, the device, the shape, the tone, the picture, and the store of the impulses |
 | `crates/sounder-dsp/src/effects/cut.rs` | The cuts of the wet sound of the two reverbs and the cuts of the redux |
 | `crates/sounder-dsp/src/effects/line.rs`, `ducker.rs` | Common parts of the reverb and the delay: read positions with a cross-fade, allpass filters, ducking |
 | `crates/sounder-dsp/src/effects/redux.rs` | Redux: bit depth and sample rate reduction with two cuts and dither, and the numbers of its picture |

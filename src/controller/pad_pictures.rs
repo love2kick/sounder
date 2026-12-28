@@ -2,7 +2,8 @@
 //!
 //! One worker thread makes the pictures. A new request replaces the request
 //! that waits, so a knob drag has at most one render at a time and the newest
-//! state wins. A cache by content keeps the last pictures.
+//! state wins. Between the renders the worker rests. A cache by content keeps
+//! the last pictures.
 
 use std::collections::{HashMap, VecDeque};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -84,7 +85,8 @@ impl PadPictures {
             // Without a receiver the program closes.
             let _ = tx.send(made);
             wake.wake();
-        });
+        })
+        .with_rests();
         Self {
             queue,
             done,

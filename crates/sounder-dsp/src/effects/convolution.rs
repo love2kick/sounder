@@ -41,6 +41,7 @@ mod device;
 mod exchange;
 mod kernel;
 mod picture;
+mod resample;
 mod segment;
 mod shape;
 mod wet;

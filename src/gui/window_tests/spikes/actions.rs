@@ -402,7 +402,7 @@ fn add_synths(list: &mut List, parts: Parts) {
         list.each_frame("sample-loop", move |c, n| {
             let mut map = c.zones(owner).unwrap();
             map.zones[0].looped = Some((100 * n as u32, 20_000));
-            c.set_zones(owner, map).unwrap();
+            c.drag_zones(owner, map, "loop start").unwrap();
         });
     }
 }

@@ -42,7 +42,7 @@ use crate::kit::{KitMailbox, decode_kit, encode_kit};
 use crate::live_step::{LiveStep, LiveStepSource, PluginLiveStep};
 use crate::mailbox::Mailbox;
 use crate::params::{Params, decode_extra, encode_extra};
-use crate::waves::{WaveBanks, decode_waves, encode_waves};
+use crate::waves::{WaveBanks, decode_waves, encode_waves, encoded_line};
 
 /// The number of MIDI keys.
 const KEYS: usize = 128;
@@ -65,6 +65,14 @@ impl<D: SynthDef> Plugin for SynthPlugin<D> {
     }
 }
 
+/// The wavetables of the last state load.
+#[derive(Default)]
+struct SavedWaves {
+    patch: WavePatch,
+    /// The state line of `patch`, if the load had it: a save then does not write it again.
+    line: Option<String>,
+}
+
 /// The data that all threads of one instance share: the parameter values and the extra state.
 pub struct SynthShared {
     params: Params,
@@ -85,7 +93,7 @@ pub struct SynthShared {
     has_waves: bool,
     /// The wavetables of the last state load, for the next save. Only the
     /// main thread locks it.
-    wave_patch: Mutex<WavePatch>,
+    saved_waves: Mutex<SavedWaves>,
     /// The new wavetable banks for the audio thread.
     waves: Mailbox<WaveBanks>,
     /// The data line of the synth ([`SynthDef::DATA`]).
@@ -110,7 +118,7 @@ impl SynthShared {
             kit_patch: Mutex::new(ModPatch::default()),
             kit: KitMailbox::default(),
             has_waves: D::WAVES,
-            wave_patch: Mutex::new(WavePatch::default()),
+            saved_waves: Mutex::new(SavedWaves::default()),
             waves: Mailbox::default(),
             data_def: D::DATA,
             data_line: Mutex::new(String::new()),
@@ -168,22 +176,28 @@ impl SynthShared {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = patch;
     }
 
-    /// Give the wavetables of the last state load.
-    fn wave_patch(&self) -> WavePatch {
+    /// Lock the wavetables of the last state load.
+    fn saved_waves(&self) -> std::sync::MutexGuard<'_, SavedWaves> {
         // A panic of another main thread call cannot leave a half patch: use it.
-        self.wave_patch
+        self.saved_waves
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 
-    /// Keep `waves` for the saves and give their banks to the audio thread.
-    fn set_wave_patch(&self, waves: WavePatch) {
-        self.waves.post(Box::new(WaveBanks::new(&waves)));
-        *self
-            .wave_patch
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = waves;
+    /// Give the state line of the wavetables of the last state load.
+    fn waves_line(&self) -> String {
+        let saved = self.saved_waves();
+        let Some(line) = &saved.line else {
+            return encode_waves(&saved.patch);
+        };
+        debug_assert!(*line == encode_waves(&saved.patch));
+        line.clone()
+    }
+
+    /// Give the banks of the wavetables of the last state load to the audio thread.
+    fn post_waves(&self) {
+        let banks = WaveBanks::new(&self.saved_waves().patch);
+        self.waves.post(Box::new(banks));
     }
 
     fn extra_values(&self) -> Vec<f32> {
@@ -273,7 +287,7 @@ impl PluginStateImpl for SynthMainThread<'_> {
             text += &encode_kit(&self.shared.kit_patch());
         }
         if self.shared.has_waves {
-            text += &encode_waves(&self.shared.wave_patch());
+            text += &self.shared.waves_line();
         }
         text += &self.shared.data_line();
         output
@@ -302,7 +316,11 @@ impl PluginStateImpl for SynthMainThread<'_> {
             self.shared.set_kit_patch(decode_kit(&text));
         }
         if self.shared.has_waves {
-            self.shared.set_wave_patch(decode_waves(&text));
+            *self.shared.saved_waves() = SavedWaves {
+                line: encoded_line(&text),
+                patch: decode_waves(&text),
+            };
+            self.shared.post_waves();
         }
         self.shared.set_data_line(&text, false);
         Ok(())
@@ -525,7 +543,7 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
         }
         if shared.has_waves {
             // The new engine has no tables: the first block gets the tables of the state.
-            shared.set_wave_patch(shared.wave_patch());
+            shared.post_waves();
         }
         // The new engine has no data: the first block gets the data of the state.
         shared.set_data_line(&shared.data_line(), true);

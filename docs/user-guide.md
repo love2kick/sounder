@@ -6817,7 +6817,7 @@ gain (dB), a loop (start and end frame, or none) and a round robin group.
   bottom up. Each zone is a box in the color of its group, with a dot at its
   root key. Click a zone to select it: its fields show under the map. Drag
   an edge of the selected zone to change its keys or velocities, or drag the
-  zone to move it with its root. Each change is one undo step.
+  zone to move it with its root. Each change, also a whole drag of a value, is one undo step.
 - A box shows the waveform of its sample, from the start at the left to the
   end at the right. Of zones with the same keys and velocities, only the
   selected zone or the last zone shows its waveform. A file that Sounder

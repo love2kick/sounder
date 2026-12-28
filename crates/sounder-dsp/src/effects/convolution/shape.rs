@@ -2,17 +2,12 @@
 //! stretch and the fades. This work is not for the audio thread.
 
 use std::borrow::Cow;
-use std::f32::consts::{FRAC_PI_2, PI};
+use std::f32::consts::FRAC_PI_2;
 use std::ops::Range;
 
 use super::kernel::longest;
+use super::resample::resample;
 use super::{FADE_IN, FADE_OUT, LENGTH, PARAMS, START, STRETCH};
-
-/// The zero crossings on each side of the interpolation filter.
-const CROSSINGS: usize = 16;
-
-/// The points of the filter table between two zero crossings.
-const STEPS: usize = 256;
 
 /// The values that change the impulse. The default changes nothing.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -75,18 +70,20 @@ impl Shape {
             return sides.map(Cow::Borrowed);
         }
         let range = self.range(sides[0].len().max(sides[1].len()));
-        let table = (self.stretch != 1.0).then(filter_table);
         let frames = (range.len() as f64 * f64::from(self.stretch)).round() as usize;
         let frames = frames.clamp(1, longest(sample_rate));
-        sides.map(|side| {
-            let mut out = match &table {
-                Some(table) => resample(side, range.start, frames, self.stretch, table),
-                None => (range.clone().take(frames))
+        let changed = if self.stretch == 1.0 {
+            sides.map(|side| {
+                (range.clone().take(frames))
                     .map(|n| side.get(n).copied().unwrap_or(0.0))
-                    .collect(),
-            };
-            self.fade(&mut out);
-            Cow::Owned(out)
+                    .collect()
+            })
+        } else {
+            resample(sides, range.start, frames, self.stretch)
+        };
+        changed.map(|mut side: Vec<f32>| {
+            self.fade(&mut side);
+            Cow::Owned(side)
         })
     }
 
@@ -103,54 +100,4 @@ impl Shape {
             *x *= gain(n, fade_out);
         }
     }
-}
-
-/// Make one half of a windowed sinc filter: [`STEPS`] points for each zero crossing.
-fn filter_table() -> Vec<f32> {
-    // One more point, so a read between two points stays in the table.
-    (0..=CROSSINGS * STEPS + 1)
-        .map(|n| {
-            let x = n as f32 / STEPS as f32;
-            let place = (x / CROSSINGS as f32).min(1.0);
-            let window = 0.42 + 0.5 * (PI * place).cos() + 0.08 * (2.0 * PI * place).cos();
-            if n == 0 {
-                1.0
-            } else {
-                (PI * x).sin() / (PI * x) * window
-            }
-        })
-        .collect()
-}
-
-/// Read `frames` frames from the frame `start` of a side at the speed 1 / `stretch`.
-///
-/// The gain at each frequency stays: the response at `hz` is the one of the
-/// source at `hz * stretch`. A shorter impulse loses what is over the highest frequency.
-fn resample(side: &[f32], start: usize, frames: usize, stretch: f32, table: &[f32]) -> Vec<f32> {
-    let cutoff = stretch.min(1.0);
-    let reach = CROSSINGS as f32 / cutoff;
-    let gain = cutoff / stretch;
-    (0..frames)
-        .map(|n| {
-            let place = start as f64 + n as f64 / f64::from(stretch);
-            let whole = place as usize;
-            let rest = (place - whole as f64) as f32;
-            let from = (whole + 1).saturating_sub(reach as usize);
-            let to = (whole + reach as usize + 1).min(side.len());
-            let Some(part) = side.get(from..to) else {
-                return 0.0;
-            };
-            let first = from as f32 - whole as f32 - rest;
-            let sum: f32 = (part.iter().enumerate())
-                .map(|(i, x)| {
-                    let at = (first + i as f32).abs() * cutoff * STEPS as f32;
-                    let point = (at as usize).min(CROSSINGS * STEPS);
-                    let value =
-                        table[point] + (table[point + 1] - table[point]) * (at - point as f32);
-                    x * value
-                })
-                .sum();
-            sum * gain
-        })
-        .collect()
 }

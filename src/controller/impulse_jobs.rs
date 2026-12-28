@@ -3,7 +3,8 @@
 //!
 //! A change of an impulse value does not make the parts on this thread. A new
 //! job of a device replaces its job that waits, so a drag has at most one job
-//! at a time and the newest state wins. The new graph then finds the parts
+//! at a time and the newest state wins. Between the jobs the worker rests, so a
+//! drag needs a small part of a CPU core. The new graph then finds the parts
 //! ([`sounder_engine::prepare_impulse`]).
 
 use std::collections::{HashMap, HashSet};
@@ -58,7 +59,8 @@ impl ImpulseJobs {
             // Without a receiver the program closes.
             let _ = tx.send(Done { id, key, made });
             wake.wake();
-        });
+        })
+        .with_rests();
         Self {
             queue,
             done,

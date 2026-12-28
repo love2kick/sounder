@@ -2220,6 +2220,12 @@ set_zones = Ok(())
   undo ok: graph
   redo ok: graph
 
+drag_zones = Ok(())
+  step "Sample zones", project 40a760e3
+  engine: SetInstrumentParam [15390b2e]
+  undo ok: graph
+  redo ok: graph
+
 set_sample_warp = Ok(())
   step "Sampler warp", project a8842c03
   engine: graph

@@ -742,6 +742,7 @@ impl Controller {
     /// Give the state of the running plugin of `owner` with the parameter
     /// values of the project (see [`sounder_plugin::PluginHost::base_state`]).
     pub(super) fn base_plugin_state(&mut self, owner: Owner) -> Option<Vec<u8>> {
+        self.load_waiting_zones(owner);
         let base = self.plugin_params(owner)?.to_vec();
         self.plugins.base_state(owner, &base)
     }
@@ -827,7 +828,7 @@ impl Controller {
     }
 
     /// The owners of all plugins in the project.
-    fn plugin_owners(&self) -> Vec<Owner> {
+    pub(super) fn plugin_owners(&self) -> Vec<Owner> {
         let mut owners: Vec<Owner> = self
             .project
             .plugin_device_ids()

@@ -120,6 +120,7 @@ mod undo_step_tests;
 mod usual_params;
 mod warp_queue;
 mod waves;
+mod zone_loads;
 pub mod zone_pictures;
 mod zones;
 
@@ -215,6 +216,8 @@ pub struct Controller {
     reported_step: Option<(TrackId, Option<usize>)>,
     /// The impulses that a worker thread makes (see [`Controller::impulse_picture`]).
     impulse_jobs: std::cell::RefCell<impulse_jobs::ImpulseJobs>,
+    /// The sample zones that wait for their load into a plugin.
+    zone_loads: zone_loads::ZoneLoads,
     /// The last tempo map at 48 kHz and its key (see [`Controller::tempo_timeline_48k`]).
     tempo_cache: std::sync::Mutex<Option<(TempoKey, Arc<sounder_core::time::TempoTimeline>)>>,
     notices: Vec<Notice>,
@@ -313,6 +316,7 @@ impl Controller {
             #[cfg(test)]
             reported_step: None,
             impulse_jobs: impulse_jobs::ImpulseJobs::new(wake.clone()).into(),
+            zone_loads: zone_loads::ZoneLoads::default(),
             wake: wake.clone(),
             tempo_cache: std::sync::Mutex::new(None),
             notices: Vec::new(),
@@ -383,6 +387,7 @@ impl Controller {
         }
         self.handle_warp_results();
         self.impulse_tick();
+        self.zones_tick(Instant::now());
         self.preview_tick();
         self.monitor_tick();
         self.phrase_tick();
@@ -408,7 +413,8 @@ impl Controller {
 
     /// The time of the next job of [`Controller::tick`] that must not wait
     /// for the next idle frame of the window: a restart of the output, the
-    /// commands that wait for the engine, the "Wait" of the Play button, the notes of a try,
+    /// commands that wait for the engine, the "Wait" of the Play button, the notes of a try, the
+    /// sample zones of a drag,
     /// or a MIDI value for a slow parameter.
     pub fn next_due(&self) -> Option<Instant> {
         let slow = self.learn.slow.due();
@@ -416,6 +422,7 @@ impl Controller {
             self.output.restart_at(),
             self.link_due(),
             self.tries.due(),
+            self.zone_loads.due(),
             slow,
         ]
         .into_iter()

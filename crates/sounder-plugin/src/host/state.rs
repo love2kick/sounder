@@ -149,6 +149,13 @@ impl PluginHost {
         }
     }
 
+    /// Give `state`, a state of the Sounder synth of `owner`, with the parameter values `base`:
+    /// the state that [`Self::base_state`] gives after a load of `state`. `None` for another
+    /// plugin.
+    pub fn with_base(&self, owner: Owner, state: &[u8], base: &[f32]) -> Option<Vec<u8>> {
+        sounder_state(state, &self.records.get(&owner)?.params, base)
+    }
+
     /// Give `state` of the plugin `second` with the parameters `values`
     /// (index and value). A temporary instance does the change:
     /// the running instance and its sound stay as they are.

@@ -150,6 +150,7 @@ mod vocoder_panel;
 mod warp_quality;
 mod wave_pages;
 mod workflow;
+mod zone_drag;
 
 use support::*;
 use synth_support::*;

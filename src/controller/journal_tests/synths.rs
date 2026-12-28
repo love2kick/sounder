@@ -210,6 +210,16 @@ fn samples(j: &mut Journal, p: &Parts) {
         map.zones.push(Default::default());
         c.set_zones(owner, map)
     });
+    j.edit("drag_zones", |c| {
+        // The steps of one drag: one undo step.
+        for tune in [10.0, 20.0, 30.0] {
+            let mut map = c.zones(owner).unwrap();
+            map.zones.resize_with(1, Default::default);
+            map.zones[0].tune = tune;
+            c.drag_zones(owner, map, "0 tune")?;
+        }
+        Ok::<_, String>(())
+    });
     j.edit("set_sample_warp", |c| {
         let warp = SampleWarp {
             tempo: 100.0,

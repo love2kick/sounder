@@ -404,3 +404,38 @@ fn undo_and_redo_load_the_kit_and_the_tables_into_the_running_supernova() {
     }
     drop(engine);
 }
+
+/// The saved state of a synth plugin after a change of its tables is the state that the project
+/// had, with its own values and the new line: the text is the same as with a new write of all.
+#[test]
+fn a_drawn_wave_gives_the_state_with_the_values_of_the_project() {
+    crate::controller::register_builtin_synths();
+    let mut c = offline_controller();
+    c.set_plugin_catalog(sounder_plugin::catalog::scan(
+        &[],
+        &sounder_plugin::catalog::Scanner::InProcess,
+        None,
+        false,
+    ));
+    let choice = InstrumentChoice::Plugin(sounder_supernova::ID.into());
+    let track = c.add_track(NewTrack::Midi(Some(choice)), None).unwrap();
+    drop(c.compile_graph(48_000));
+    let (owner, plugin) = (ModOwner::Track(track), Owner::Instrument(track));
+    for step in 1..=4 {
+        // The project has a value that the plugin does not have, as with a modulated knob.
+        let instrument = c.project.track_mut(track).unwrap().instrument.as_mut();
+        instrument.unwrap().params[1] = 0.1 * step as f32;
+        let before = c.base_plugin_state(plugin).unwrap();
+        let samples = (0..FRAME_SIZE).map(|n| (n as f32 * 0.01 * step as f32).sin());
+        let edit = WaveEdit::SetFrame {
+            frame: 0,
+            samples: samples.collect(),
+        };
+        c.edit_wavetable(owner, 0, &edit).unwrap();
+        let saved = c.plugin_ref(plugin).unwrap().state.clone().unwrap();
+        let waves = decode_waves(&String::from_utf8_lossy(&saved));
+        assert!(!waves.is_empty());
+        let expected = replace_waves(&String::from_utf8_lossy(&before), &waves);
+        assert_eq!(String::from_utf8_lossy(&saved), expected);
+    }
+}

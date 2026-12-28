@@ -661,14 +661,18 @@ impl Controller {
         plugin: Owner,
         edit: impl Fn(&str) -> String,
     ) -> Result<Vec<u8>, String> {
+        self.load_waiting_zones(plugin);
         let edit = |state: &[u8]| edit(&String::from_utf8_lossy(state)).into_bytes();
         let running = self.plugins.status(plugin).is_some();
         if running && let Some(live) = self.plugins.live_state(plugin) {
-            let base = self.base_plugin_state(plugin);
+            let state = edit(&live);
             self.plugins
-                .load_preset_state(plugin, &edit(&live))
+                .load_preset_state(plugin, &state)
                 .map_err(|e| e.to_string())?;
-            return Ok(edit(&base.unwrap_or(live)));
+            // The lines can have large tables: change them one time, then only the values.
+            let base = self.plugin_params(plugin);
+            let saved = base.and_then(|base| self.plugins.with_base(plugin, &state, base));
+            return Ok(saved.unwrap_or(state));
         }
         let state = self
             .plugin_ref(plugin)

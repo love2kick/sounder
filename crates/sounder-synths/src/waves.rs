@@ -9,7 +9,7 @@
 //!   thread through a [`crate::mailbox::Mailbox`]: the audio thread never
 //!   makes or frees a table.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use sounder_core::wave::OSCILLATORS;
 pub use sounder_core::wave::WavePatch;
@@ -49,26 +49,87 @@ pub fn encode_waves(waves: &WavePatch) -> String {
     } else {
         WAVES_SAMPLES_VERSION
     };
-    format!("{WAVES_WORD} {version} {text}\n")
+    let line = format!("{WAVES_WORD} {version} {text}\n");
+    // A decode puts the curves in order: only then it gives the patch of this line.
+    if waves.clone().normalized().remaps == waves.remaps {
+        debug_assert!(ron::from_str::<WavePatch>(&text).is_ok_and(|read| read == *waves));
+        *newest_line() = Some(NewestLine {
+            line: line.clone(),
+            patch: waves.clone(),
+            is_encoded: true,
+        });
+    }
+    line
+}
+
+/// The newest wavetable line of this process. An edit of a table reads and writes the line of
+/// some hundred kB in the project and in the plugin: with it, one write is enough.
+struct NewestLine {
+    /// The line with its line end.
+    line: String,
+    /// The patch that a read of the line gives.
+    patch: WavePatch,
+    /// Tells if [`encode_waves`] wrote the line.
+    is_encoded: bool,
+}
+
+impl NewestLine {
+    /// Tell if `line` (with or without its line end) is this line.
+    fn is(&self, line: &str) -> bool {
+        self.line.trim_end_matches('\n') == line.trim_end_matches('\n')
+    }
+}
+
+/// See [`NewestLine`].
+static NEWEST: Mutex<Option<NewestLine>> = Mutex::new(None);
+
+fn newest_line() -> MutexGuard<'static, Option<NewestLine>> {
+    // The value changes in one step: it is correct also after a panic.
+    NEWEST.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Give the patch text of a wavetable line, or `None` for another line or another version.
+fn patch_text(line: &str) -> Option<&str> {
+    let rest = line.strip_prefix(WAVES_WORD)?.strip_prefix(' ')?;
+    let (version, text) = rest.split_once(' ')?;
+    matches!(
+        version.parse(),
+        Ok(WAVES_SAMPLES_VERSION | WAVES_VERSION | WAVES_RECIPE_VERSION)
+    )
+    .then_some(text)
+}
+
+/// Give the wavetable line of a state text with its line end, if [`encode_waves`] of this process
+/// wrote it a short time ago: it is the line that a new encode of its patch gives.
+pub(crate) fn encoded_line(state: &str) -> Option<String> {
+    let line = (state.lines()).find(|line| patch_text(line).is_some())?;
+    let newest = newest_line();
+    let newest = newest.as_ref()?;
+    (newest.is_encoded && newest.is(line)).then(|| newest.line.clone())
 }
 
 /// Read the wavetable line of a state text. A state without a line, with a
 /// line of another version or with a bad line gives an empty patch.
 pub fn decode_waves(state: &str) -> WavePatch {
-    state
-        .lines()
-        .find_map(|line| {
-            let rest = line.strip_prefix(WAVES_WORD)?.strip_prefix(' ')?;
-            let (version, text) = rest.split_once(' ')?;
-            matches!(
-                version.parse(),
-                Ok(WAVES_SAMPLES_VERSION | WAVES_VERSION | WAVES_RECIPE_VERSION)
-            )
-            .then_some(text)
-        })
-        .and_then(|text| ron::from_str::<WavePatch>(text).ok())
+    let known = |line| Some((line, patch_text(line)?));
+    let Some((line, text)) = state.lines().find_map(known) else {
+        return WavePatch::default();
+    };
+    if let Some(newest) = &*newest_line()
+        && newest.is(line)
+    {
+        return newest.patch.clone();
+    }
+    let patch = ron::from_str::<WavePatch>(text)
+        .ok()
         .map(WavePatch::normalized)
-        .unwrap_or_default()
+        .unwrap_or_default();
+    *newest_line() = Some(NewestLine {
+        line: format!("{line}\n"),
+        patch: patch.clone(),
+        is_encoded: false,
+    });
+    patch
 }
 
 /// Give `state` with the wavetable line of `waves` in place of its old line.
@@ -186,5 +247,33 @@ mod tests {
         assert!(line.starts_with("waves 3 ("), "{line}");
         assert!(line.len() < 300, "{}", line.len());
         assert_eq!(decode_waves(&line), waves);
+    }
+
+    /// The kept line changes no answer: a line of the encode gives itself again, any other line
+    /// is not taken for one.
+    #[test]
+    fn a_kept_line_gives_the_same_patch_and_the_same_text() {
+        let samples = |step: f32| (0..4_096).map(|n| (n as f32 * step).sin()).collect();
+        let table = |step| sounder_core::wave::TableData::new("Drawn", samples(step));
+        let mut waves = WavePatch::default();
+        waves.remaps[1] = vec![[0.0, -0.0], [0.4, 0.9], [1.0, 1.0]];
+        for step in [0.01, 0.02, 0.01] {
+            waves.tables[0] = table(step).map(Arc::new);
+            let line = encode_waves(&waves);
+            let state = format!("sounder-synth 1\n1 2\n{line}");
+            for forgets in [false, true] {
+                if forgets {
+                    *newest_line() = None;
+                }
+                let read = decode_waves(&state);
+                assert_eq!(read, waves);
+                assert_eq!(encode_waves(&read), line);
+            }
+        }
+        // Curves out of order: the text of the read patch is another one.
+        waves.remaps[1].reverse();
+        let line = encode_waves(&waves);
+        assert_ne!(encode_waves(&decode_waves(&line)), line);
+        assert_eq!(encoded_line(&line), None);
     }
 }

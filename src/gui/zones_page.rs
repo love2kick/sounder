@@ -516,6 +516,8 @@ fn zone_fields(
     let mut zone = map.zones[index].clone();
     let before = zone.clone();
     let mut remove = false;
+    // The value that a drag or a typed number changes.
+    let mut value_name = None;
     ui.horizontal_wrapped(|ui| {
         let source = match (&zone.file, &zone.data) {
             (Some(file), _) => file.clone(),
@@ -531,59 +533,73 @@ fn zone_fields(
                 .strong(),
         )
         .hint(source);
-        let field = |ui: &mut Ui,
-                     label: &str,
-                     value: &mut u8,
-                     range: std::ops::RangeInclusive<u8>,
-                     hint: &str| {
+        let mut note = |name: &'static str, response: Response| {
+            if response.changed() {
+                value_name = Some(name);
+            }
+        };
+        let mut field = |ui: &mut Ui,
+                         (label, name): (&str, &'static str),
+                         value: &mut u8,
+                         range: std::ops::RangeInclusive<u8>,
+                         hint: &str| {
             ui.label(RichText::new(label).small());
-            ui.add(egui::DragValue::new(value).range(range)).hint(hint);
+            let field = ui.add(egui::DragValue::new(value).range(range));
+            note(name, field.hint(hint));
         };
         field(
             ui,
-            "Root",
+            ("Root", "root"),
             &mut zone.root,
             0..=127,
             "The key at which the sample plays at its own pitch",
         );
-        field(ui, "Keys", &mut zone.keys.0, 0..=127, "The lowest key");
-        field(ui, "–", &mut zone.keys.1, 0..=127, "The highest key");
         field(
             ui,
-            "Velocity",
+            ("Keys", "low key"),
+            &mut zone.keys.0,
+            0..=127,
+            "The lowest key",
+        );
+        field(
+            ui,
+            ("–", "high key"),
+            &mut zone.keys.1,
+            0..=127,
+            "The highest key",
+        );
+        field(
+            ui,
+            ("Velocity", "low velocity"),
             &mut zone.velocities.0,
             1..=127,
             "The lowest velocity: velocity layers have ranges side by side",
         );
         field(
             ui,
-            "–",
+            ("–", "high velocity"),
             &mut zone.velocities.1,
             1..=127,
             "The highest velocity",
         );
         field(
             ui,
-            "Group",
+            ("Group", "group"),
             &mut zone.group,
             0..=MAX_GROUPS - 1,
             "The round robin group: the notes play the groups one after the other",
         );
         ui.label(RichText::new("Tune").small());
-        ui.add(
-            egui::DragValue::new(&mut zone.tune)
-                .range(-1_200.0..=1_200.0)
-                .suffix(" ct"),
-        )
-        .hint("The tune in cents");
+        let tune = egui::DragValue::new(&mut zone.tune)
+            .range(-1_200.0..=1_200.0)
+            .suffix(" ct");
+        note("tune", ui.add(tune).hint("The tune in cents"));
         ui.label(RichText::new("Gain").small());
-        ui.add(
-            egui::DragValue::new(&mut zone.gain)
-                .range(-48.0..=12.0)
-                .speed(0.1)
-                .suffix(" dB"),
-        )
-        .hint("The gain of the zone");
+        let gain = egui::DragValue::new(&mut zone.gain)
+            .range(-48.0..=12.0)
+            .speed(0.1)
+            .suffix(" dB");
+        note("gain", ui.add(gain).hint("The gain of the zone"));
         let mut looped = zone.looped.is_some();
         if ui
             .checkbox(&mut looped, "Loop")
@@ -594,10 +610,10 @@ fn zone_fields(
             zone.looped = looped.then_some((0, frames));
         }
         if let Some((start, end)) = &mut zone.looped {
-            ui.add(egui::DragValue::new(start).speed(100.0))
-                .hint("The loop start in frames");
-            ui.add(egui::DragValue::new(end).speed(100.0))
-                .hint("The loop end in frames");
+            let start = ui.add(egui::DragValue::new(start).speed(100.0));
+            note("loop start", start.hint("The loop start in frames"));
+            let end = ui.add(egui::DragValue::new(end).speed(100.0));
+            note("loop end", end.hint("The loop end in frames"));
         }
         remove = ui.small_button("✕").hint("Remove the zone").clicked();
     });
@@ -608,6 +624,10 @@ fn zone_fields(
     } else if zone != before {
         let mut new = map.clone();
         new.zones[index] = zone;
-        actions.push(SynthAction::SetZones(track, new).into());
+        let action = match value_name {
+            Some(name) => SynthAction::DragZones(track, new, format!("{index} {name}")),
+            None => SynthAction::SetZones(track, new),
+        };
+        actions.push(action.into());
     }
 }

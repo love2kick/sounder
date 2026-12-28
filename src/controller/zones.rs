@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use sounder_core::zones::{
     EmbeddedSample, MAX_EMBED_SECONDS, MAX_ZONES, ZoneDef, ZoneMap, decode_zones, key_from_name,
-    replace_zones,
 };
 use sounder_model::{ClipId, RackOwner, TimelineContent};
 use sounder_plugin::Owner;
@@ -85,10 +84,43 @@ impl Controller {
             return Ok(());
         }
         let plugin = self.workstation(owner)?;
-        let state = self
-            .plugin_state_with(plugin, |state| replace_zones(state, &map))
-            .map_err(|e| format!("The plugin cannot load the zones: {e}."))?;
-        self.checkpoint(LABEL, None);
+        let state = self.load_zones(plugin, &map)?;
+        self.keep_zones(owner, plugin, state, &map, None)
+    }
+
+    /// Replace the sample zones of the Workstation of `owner` for a step of a drag of the value
+    /// `value` (any name). All steps of the drag are one undo step.
+    ///
+    /// The project gets the zones at once. The plugin reads its samples again for new zones, so
+    /// it gets only some steps of a fast drag, and the last one always (see [`super::zone_loads`]).
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the instrument is not a Workstation or the plugin cannot load the state.
+    pub fn drag_zones(&mut self, owner: ModOwner, map: ZoneMap, value: &str) -> Result<(), String> {
+        let map = map.normalized();
+        if self.zones(owner)? == map {
+            return Ok(());
+        }
+        let plugin = self.workstation(owner)?;
+        let state = match self.state_before_load(plugin, &map) {
+            Some(state) => state,
+            None => self.load_zones(plugin, &map)?,
+        };
+        let merge = format!("zones {owner} {value}");
+        self.keep_zones(owner, plugin, state, &map, Some(&merge))
+    }
+
+    /// Keep `state`, the state of `plugin` with the zones `map`, in the project.
+    fn keep_zones(
+        &mut self,
+        owner: ModOwner,
+        plugin: Owner,
+        state: Vec<u8>,
+        map: &ZoneMap,
+        merge: Option<&str>,
+    ) -> Result<(), String> {
+        self.checkpoint(LABEL, merge);
         if let Some(plugin_ref) = self.plugin_ref_mut(plugin) {
             plugin_ref.state = Some(state);
         }

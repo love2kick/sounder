@@ -8,13 +8,21 @@
 //!   priority number.
 //! - [`JobQueue::wait_until`] holds the next job, for example during a drag of
 //!   the tempo.
+//! - With [`JobQueue::with_rests`] the worker rests after each job, so a drag
+//!   with a job for each step does not keep a CPU core busy.
 //! - The worker threads start with the first job and stop when the queue is
 //!   dropped.
 
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// The rest after a job as a factor of its time: the jobs take a fifth of one CPU core at most.
+const REST: u32 = 4;
+
+/// The longest rest after a job: the job for the end of a drag must come soon.
+const LONGEST_REST: Duration = Duration::from_millis(250);
 
 /// The jobs and the wait time. The worker and the owner share it.
 struct State<J> {
@@ -24,6 +32,8 @@ struct State<J> {
     not_before: Instant,
     /// The number of jobs that the workers run now.
     running: usize,
+    /// Tells if no job starts for some time after each job.
+    rests: bool,
     stop: bool,
 }
 
@@ -68,12 +78,20 @@ impl<J: Send + 'static> JobQueue<J> {
                     jobs: Vec::new(),
                     not_before: Instant::now(),
                     running: 0,
+                    rests: false,
                     stop: false,
                 }),
                 wake: Condvar::new(),
             }),
             worker: Some((name.to_owned(), workers.max(1), Arc::new(run))),
         }
+    }
+
+    /// Let no job start for some time after each job: [`REST`] times as long as the job took,
+    /// at most [`LONGEST_REST`]. A job after a longer pause starts at once.
+    pub fn with_rests(self) -> Self {
+        self.shared.lock().rests = true;
+        self
     }
 
     /// Let no job start before `time`.
@@ -166,12 +184,18 @@ impl<J: Send + 'static> JobQueue<J> {
                 // The jobs render audio: subnormal numbers make them slow.
                 sounder_core::denormal::flush_denormals();
                 while let Some(job) = next_job(&shared) {
+                    let start = Instant::now();
                     // A panic ends this job only: the next jobs still run.
                     let result = panic::catch_unwind(AssertUnwindSafe(|| run(job)));
                     if result.is_err() {
                         tracing::error!(name = thread_name, "A job of the worker thread panicked");
                     }
-                    shared.lock().running -= 1;
+                    let mut state = shared.lock();
+                    state.running -= 1;
+                    if state.rests {
+                        let end = Instant::now();
+                        state.not_before = end + ((end - start) * REST).min(LONGEST_REST);
+                    }
                 }
             });
             if let Err(error) = spawned {
@@ -308,5 +332,40 @@ mod tests {
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), 2);
         std::thread::sleep(Duration::from_millis(50));
         assert!(queue.is_empty());
+    }
+
+    /// The jobs of a long drag leave most of the time free, and the last one still runs.
+    #[test]
+    fn a_queue_with_rests_leaves_the_core_free_between_the_jobs() {
+        const JOB: Duration = Duration::from_millis(10);
+        let (tx, rx) = mpsc::channel();
+        let mut queue = JobQueue::new("test-queue", move |job: u32| {
+            let start = Instant::now();
+            thread::sleep(JOB);
+            tx.send((job, start, Instant::now())).unwrap();
+        })
+        .with_rests();
+        let end = Instant::now() + Duration::from_millis(400);
+        let mut last = 0;
+        while Instant::now() < end {
+            last += 1;
+            queue.push(last, |_| true);
+            thread::sleep(Duration::from_millis(1));
+        }
+        let mut runs: Vec<(u32, Instant, Instant)> = Vec::new();
+        while runs.last().is_none_or(|(job, ..)| *job != last) {
+            runs.push(rx.recv_timeout(Duration::from_secs(10)).unwrap());
+        }
+        assert!(runs.len() > 1);
+        for pair in runs.windows(2) {
+            let ((.., before), (_, next, _)) = (pair[0], pair[1]);
+            assert!(next - before >= JOB * REST, "{:?}", next - before);
+        }
+        // After a pause a job starts at once.
+        thread::sleep(LONGEST_REST);
+        let start = Instant::now();
+        queue.push(0, |_| true);
+        let (_, begin, _) = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(begin - start < LONGEST_REST / 2, "{:?}", begin - start);
     }
 }

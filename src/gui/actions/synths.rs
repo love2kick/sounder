@@ -66,6 +66,8 @@ pub enum SynthAction {
     AddZoneClip(TrackId, ClipId, u8),
     /// Replace the sample zones of a Workstation.
     SetZones(TrackId, sounder_core::zones::ZoneMap),
+    /// Replace the sample zones of a Workstation in a drag of the value with this name.
+    DragZones(TrackId, sounder_core::zones::ZoneMap, String),
 }
 
 impl SynthAction {
@@ -117,6 +119,9 @@ impl SynthAction {
                 controller.add_zone_clip(ModOwner::Track(track), clip, key)?;
             }
             Self::SetZones(track, zones) => controller.set_zones(ModOwner::Track(track), zones)?,
+            Self::DragZones(track, zones, value) => {
+                controller.drag_zones(ModOwner::Track(track), zones, &value)?;
+            }
             Self::EditWavetable(track, osc, edit) => {
                 controller.edit_wavetable(ModOwner::Track(track), osc, &edit)?;
             }
