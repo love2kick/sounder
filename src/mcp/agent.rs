@@ -10,7 +10,7 @@ mod files;
 mod log;
 mod worker;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -163,6 +163,9 @@ impl Agent {
         let tool = tools::find(&call.tool);
         match tool.map(|t| &t.body.run) {
             Some(Run::Window) => {
+                if let Err(message) = self.check_window_call(&call.tool) {
+                    return self.refuse(call, &message, &message);
+                }
                 self.calls.add(&call.tool, Ok(()), None);
                 Handled {
                     window_call: Some(call),
@@ -172,6 +175,33 @@ impl Agent {
             Some(Run::TaskNext) => self.task_next(controller, call),
             _ => self.run(controller, tool, call),
         }
+    }
+
+    /// Check a window tool before the window runs it. A call that waits for its turn in the
+    /// window needs the check again: the person can stop or pause the agent meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message for a tool that acts like the mouse or the keys, when the pause, the
+    /// task or a proposal does not allow it.
+    pub fn check_window_call(&self, tool: &str) -> Result<(), String> {
+        if tools::effect_of(tool) != Effect::WindowInput {
+            return Ok(());
+        }
+        if self.paused {
+            return Err(PAUSED.to_owned());
+        }
+        self.companion.check_window_input(tool)
+    }
+
+    /// Check that an agent can use the file `path`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message for a path outside the allowed folders.
+    pub fn check_file(&self, c: &Controller, path: &Path) -> Result<(), String> {
+        let path = path.to_string_lossy();
+        self.files.path(c, &path.as_ref().into()).map(|_| ())
     }
 
     /// Send the error `answer` for a call that does not run. The log gets the text `log`.

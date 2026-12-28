@@ -51,17 +51,35 @@ fn a_note_is_a_text_or_a_key() {
 
 #[test]
 fn a_command_that_takes_the_line_needs_one_space_after_its_name() {
-    // The commands with a path in a list of words are strict, the others take a tab too.
-    for name in ["sample", "addclip", "loadslot", "mod", "route", "patch"] {
-        let unknown = format!("Unknown command `{name}`. Type `help` to see the commands.");
-        assert_eq!(error(name), unknown);
-        assert_eq!(error(&format!("{name}\t1 1 a.wav")), unknown);
+    // Without arguments, the answer tells how to type the command (D201).
+    let names = [
+        "sample",
+        "addclip",
+        "loadslot",
+        "mod",
+        "wavetable",
+        "route",
+        "synthfx",
+        "patch",
+    ];
+    for name in names {
+        let usage = error(name);
+        assert!(usage.starts_with(&format!("Type `{name} <")), "{usage}");
+        assert_eq!(error(&format!("{name} ")), usage);
+    }
+    for (tab, space) in [
+        ("sample\t1 a  b.wav", "sample 1 a  b.wav"),
+        ("addclip\t1 1 a.wav", "addclip 1 1 a.wav"),
+        ("patch\t1 kinds", "patch 1 kinds"),
+    ] {
+        assert!(matches!(parse(tab), Ok(Some(_))), "{tab}");
+        assert_eq!(parse(tab), parse(space));
     }
     assert_eq!(parse("load\ta.wav"), parse("load a.wav"));
     assert_eq!(parse("  save\t\"a b\" "), parse("save a b"));
-    // `cand add` keeps the spaces of a key, and `cand` has no text for wrong arguments.
+    // `cand add` keeps the spaces of a key.
     assert!(parse("cand add sample:/a  b.wav").is_ok());
-    assert!(error("cand  add 1").starts_with("Unknown command `cand`"));
+    assert!(error("cand  add 1").starts_with("Incorrect arguments for `cand`"));
     assert!(error("cand add").starts_with("Type `cand add <N>`"));
 }
 

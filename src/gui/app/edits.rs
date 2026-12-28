@@ -230,9 +230,9 @@ impl SounderApp {
             action => action,
         };
         let result = match (&repeat, action) {
-            (again::Repeat::Console(line), _) => {
-                crate::console_app::run_window_line(controller, line).map(|_| ())
-            }
+            (again::Repeat::Console(line), _) => self
+                .run_console_line(controller, line, self.agent_input)
+                .map(|_| ()),
             (_, Some(Action::Clip(action @ (ClipAction::Paste(..) | ClipAction::CopyBy(..))))) => {
                 self.put_copies(controller, &action)
             }

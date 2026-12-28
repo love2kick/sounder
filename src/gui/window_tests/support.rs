@@ -320,13 +320,29 @@ pub(super) fn controller<'h>(harness: &'h Harness<'static, SounderApp>) -> &'h C
         .expect("the window runs")
 }
 
-/// Run a window tool call of an agent and give its answer.
+/// Run a tool call of an agent, with all its checks, and give its answer.
 pub(super) fn agent_call(
     harness: &mut Harness<'static, SounderApp>,
     tool: &str,
     args: serde_json::Value,
 ) -> Answer {
-    let (reply, mut answer) = tokio::sync::oneshot::channel();
+    let mut answer = send_agent_call(harness, tool, args);
+    for _ in 0..WAIT_FRAMES {
+        frames(harness, 1);
+        if let Ok(answer) = answer.try_recv() {
+            return answer;
+        }
+    }
+    panic!("no answer for {tool}");
+}
+
+/// Send a tool call of an agent. Give the receiver of its answer.
+pub(super) fn send_agent_call(
+    harness: &mut Harness<'static, SounderApp>,
+    tool: &str,
+    args: serde_json::Value,
+) -> tokio::sync::oneshot::Receiver<Answer> {
+    let (reply, answer) = tokio::sync::oneshot::channel();
     let serde_json::Value::Object(args) = args else {
         panic!("the input is an object");
     };
@@ -338,14 +354,10 @@ pub(super) fn agent_call(
         progress: Default::default(),
     };
     let ctx = harness.ctx.clone();
-    ui_driver::start(&ctx, call);
-    for _ in 0..WAIT_FRAMES {
-        frames(harness, 1);
-        if let Ok(answer) = answer.try_recv() {
-            return answer;
-        }
-    }
-    panic!("no answer for {tool}");
+    let app = harness.state_mut();
+    let controller = app.controller.as_mut().expect("the window runs");
+    app.agents.run_call(&ctx, controller, call);
+    answer
 }
 
 /// Open the clip of the editor as a tab with the "Open as a tab" button of

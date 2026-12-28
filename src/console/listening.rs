@@ -91,8 +91,7 @@ impl Subject for ListeningCommand {
 
     fn access(&mut self) -> Access<'_> {
         match self {
-            // This path has no check yet.
-            Self::ReferenceFile(_) => Access::Free,
+            Self::ReferenceFile(path) => Access::Paths(vec![path]),
             Self::Dim(_)
             | Self::DimLevel(_)
             | Self::Mono(_)

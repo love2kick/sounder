@@ -301,7 +301,21 @@ fn parse_plugin_owner(text: &str) -> Result<PluginOwner, String> {
 }
 
 /// Open the window of a plugin on the desktop. Only this command opens a window.
-fn open_window(controller: &mut Controller, owner: sounder_plugin::Owner) -> Result<(), String> {
+fn open_window(controller: &mut Controller, owner: PluginOwner) -> Result<(), String> {
+    let project = controller.project();
+    match owner {
+        PluginOwner::Device(id) | PluginOwner::Chain(id) if project.device(id).is_none() => {
+            return Err(format!("There is no device {id}."));
+        }
+        PluginOwner::Instrument(id) => match project.track(id) {
+            None => return Err(format!("There is no track {id}.")),
+            Some(track) if track.instrument.is_none() => {
+                return Err(format!("Track {id} has no instrument."));
+            }
+            Some(_) => {}
+        },
+        _ => {}
+    }
     controller.set_plugin_desktop(Some(sounder_plugin::Desktop::default()));
     controller.open_plugin_window(owner)
 }

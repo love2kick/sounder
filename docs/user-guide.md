@@ -7462,7 +7462,7 @@ shortcuts.
 | `--mcp`                | Run an MCP server for AI agents on the standard input and output, without a window (see [Use Sounder with an AI agent](#17-use-sounder-with-an-ai-agent)). The project starts empty. |
 | `--no-audio`           | With `--mcp`: open no audio output. Renders work. Playback and audio file imports do not. |
 | `--allow-path <PATH>`  | With `--mcp`: agents can also use the files in this folder. Give the flag again for more folders. |
-| `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, the window opens what "At start" in the settings selects: the last project (the default), else the default template, else the demo project. `--mcp` and `--console` do not open the last project. |
+| `<FILE>...`            | Open a project file (`.sounder`) and load audio files into new tracks at the start. Without files, the window opens what "At start" in the settings selects: the last project (the default), else the default template, else the demo project. `--mcp` and `--console` do not open the last project. If a file does not exist, Sounder gives an error and stops with the exit code 1. |
 | `--export <PATH>`      | Render the project (or the demo) to this WAV, FLAC or MP3 file (from the extension) and stop. Sounder opens no audio device. |
 | `--format <FORMAT>`    | The sample format of the export: `16`, `24` (the default) or `32f` (32-bit float). |
 | `--range <RANGE>`      | The range of the export: `all` (the arrangement, the default), `loop`, or bars such as `5-8`. |
@@ -8204,11 +8204,27 @@ A measured loop to make a sound like a sample:
   access through Sounder.
 - With the window, an agent changes the project that you see. Each change is
   one undo step. Save your work before you let an agent work.
+- Each path in a `console` command gets the same check as the paths of the
+  tools. The browser commands (`browse`, `additem`, `previewitem`, `cand add`)
+  show an agent only the files that it can use. When you type a command
+  yourself, it has no such limit.
 - The window tools (`ui_click`, `ui_drag`, `ui_key`) act like your mouse and
-  keyboard: an agent can click each button that you can click, for example in
-  Settings. They do not make one undo step for each call, the actions of the
+  keyboard. They do not make one undo step for each call, the actions of the
   window make the undo steps. While an agent uses them, do not use the mouse:
   the events of both go to the same window.
+- The window tools have these limits:
+  - An agent cannot use the Settings window. It closes when an agent uses a
+    window tool.
+  - An agent cannot use the agent panel ("Pause agent", "Ask the agent",
+    "Stop") and the proposal bar. Only you can.
+  - An agent cannot start a plugin scan: not with "Rescan plugins", the command
+    palette or the Settings window.
+  - A console line that an agent types into the command palette gets the
+    checks of the tool `console`.
+  - An agent can open a recent project only from a folder that it can use.
+  - An agent can drag the items that your browser shows, also from your
+    browser folders.
+  - A task of the companion mode can stop them, see "Ask the agent".
 - A render sends a progress message about 4 times each second when the agent
   asks for progress. When the agent cancels a render, the render stops and
   removes its file that is not complete.
@@ -8257,6 +8273,13 @@ and calls no AI model itself.
    "Throw away" puts the project back. When the agent changed a synth, the bar
    shows "N synth changes". Hold the pointer on it to see each change, for
    example `Filter 1 cutoff 250 Hz → 1.20 kHz`.
+   The window tools of the agent that click, drag and press keys do not run in
+   these cases:
+   - The task is "Read only" or "Suggest".
+   - You clicked "Stop", and the agent did not ask for the next task yet.
+   - A proposal waits for your answer, or you listen to "A Original".
+
+   `ui_find` only reads the window: it always runs.
 6. At the end the agent gives a report: text, numbers before and after, and
    pictures (spectrograms, loudness curves). The report stays in the panel,
    and the finished tasks of a project go to `Agent/tasks.jsonl` in the

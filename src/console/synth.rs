@@ -30,16 +30,16 @@ impl Subject for SynthCommand {
     const WORDS: &'static [&'static str] = &["mod", "wavetable", "route", "synthfx", "patch"];
 
     fn parse(line: &Line) -> Result<Option<Self>, String> {
-        // The name stands before one space: `quoted_words` reads the rest of the line.
-        let command = match line.name {
-            "mod" => line.after("mod").map(parse_mod),
-            "wavetable" => line.after("wavetable").map(parse_wavetable),
-            "route" => line.after("route").map(parse_route),
-            "synthfx" => line.after("synthfx").map(parse_synthfx),
-            "patch" => line.after("patch").map(parse_patch),
+        let rest = line.rest();
+        match line.name {
+            "mod" => parse_mod(rest),
+            "wavetable" => parse_wavetable(rest),
+            "route" => parse_route(rest),
+            "synthfx" => parse_synthfx(rest),
+            "patch" => parse_patch(rest),
             _ => return Ok(None),
-        };
-        command.ok_or_else(|| line.unknown())?.map(Some)
+        }
+        .map(Some)
     }
 
     fn run(self, controller: &mut Controller) -> Result<(), String> {

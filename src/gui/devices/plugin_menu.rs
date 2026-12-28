@@ -5,7 +5,7 @@ use eframe::egui::{Button, RichText, Ui};
 use crate::controller::Controller;
 use crate::gui::actions::{Action, PluginAction};
 use crate::gui::info::Hint;
-use crate::gui::menus;
+use crate::gui::{menus, ui_driver};
 
 /// Show the plugins of the catalog (effects, or `instruments`) as menu buttons, and a rescan button.
 ///
@@ -48,7 +48,8 @@ pub fn plugin_menu(
         }
     }
     ui.separator();
-    rescan_button(ui, controller, actions);
+    // Agents cannot start a plugin scan, as in the console.
+    ui_driver::person_only(ui, |ui| rescan_button(ui, controller, actions));
 }
 
 /// Show the button that searches the plugin folders again, or the progress of the scan.

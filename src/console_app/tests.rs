@@ -1,5 +1,5 @@
 use super::*;
-use crate::controller::offline_controller;
+use crate::controller::{NewTrack, offline_controller};
 
 /// Acceptance test 6 of phase 194: the console commands of the text notes.
 #[test]
@@ -319,4 +319,16 @@ fn parameter_lines_take_percent_and_units() {
         "{answer}"
     );
     assert!(!answer.contains("Band 3 does not run"), "{answer}");
+}
+
+/// D201: the text named no device and no track.
+#[test]
+fn window_names_the_owner_that_does_not_exist() {
+    let mut controller = offline_controller();
+    let mut error = |line: &str| run_window_line(&mut controller, line).unwrap_err();
+    assert_eq!(error("window d99"), "There is no device d99.");
+    assert_eq!(error("window 99"), "There is no track 99.");
+    let track = controller.add_track(NewTrack::Audio, None).unwrap();
+    let error = run_window_line(&mut controller, &format!("window {track}")).unwrap_err();
+    assert_eq!(error, format!("Track {track} has no instrument."));
 }

@@ -20,7 +20,12 @@ pub enum Choice {
     /// Run a command of the list.
     Run(Run),
     /// Run a console line.
-    Console(String),
+    Console {
+        /// The line without the `>`.
+        line: String,
+        /// Tells if an agent typed a part of the line or pressed Enter.
+        by_agent: bool,
+    },
 }
 
 /// The state of the palette.
@@ -28,6 +33,8 @@ pub enum Choice {
 pub struct PaletteUi {
     open: bool,
     query: String,
+    /// Tells if an agent typed a part of the text.
+    by_agent: bool,
     /// The index of the selected row in the filtered list.
     row: usize,
     /// Tells if the text field gets the focus and the cursor goes to the end.
@@ -39,6 +46,7 @@ impl PaletteUi {
     pub fn toggle(&mut self) {
         self.open = !self.open;
         self.query.clear();
+        self.by_agent = false;
         self.row = 0;
         self.focus = self.open;
     }
@@ -59,8 +67,9 @@ impl PaletteUi {
         self.open
     }
 
-    /// Show the palette. Give the choice of the user, or `None`.
-    pub fn show(&mut self, ctx: &egui::Context, list: &[Command]) -> Option<Choice> {
+    /// Show the palette. Give the choice of the user, or `None`. `agent` tells that the input
+    /// of this frame can come from the window tools of an agent.
+    pub fn show(&mut self, ctx: &egui::Context, list: &[Command], agent: bool) -> Option<Choice> {
         if !self.open {
             return None;
         }
@@ -108,6 +117,7 @@ impl PaletteUi {
                 }
                 if edit.changed() {
                     self.row = 0;
+                    self.by_agent = !self.query.is_empty() && (self.by_agent || agent);
                 }
                 ui.separator();
                 if let Some(line) = &console_line {
@@ -134,11 +144,15 @@ impl PaletteUi {
         }
         let chosen = clicked.or_else(|| enter.then(|| found.get(self.row).copied()).flatten());
         let choice = match (console_line, chosen) {
-            (Some(line), _) if enter && !line.is_empty() => Some(Choice::Console(line)),
+            (Some(line), _) if enter && !line.is_empty() => Some(Choice::Console {
+                line,
+                by_agent: self.by_agent || agent,
+            }),
             (None, Some(index)) => match &list[index].run {
                 // A console command needs its arguments: the palette stays open.
                 Run::Console(name) => {
                     self.query = format!("> {name} ");
+                    self.by_agent |= agent;
                     self.focus = true;
                     None
                 }

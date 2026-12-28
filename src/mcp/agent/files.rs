@@ -30,6 +30,11 @@ impl Files {
         self.catalog = None;
     }
 
+    /// The folders that the user allows, next to the project folder and the data folder.
+    pub(super) fn allowed(&self) -> &[PathBuf] {
+        &self.roots.allowed
+    }
+
     /// Check a path of the input and give the full path.
     ///
     /// # Errors

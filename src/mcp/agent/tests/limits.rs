@@ -1,7 +1,7 @@
 //! The limits of the numbers and the paths, and the rights of the person.
 
 use super::*;
-use crate::console::Access;
+use crate::console::{Access, BrowserFolders};
 use crate::mcp::ears::request::check_render_length;
 use crate::mcp::paths::agent_dir;
 use crate::mcp::tools;
@@ -23,36 +23,109 @@ fn console_paths_are_the_checked_paths() {
     assert_eq!(paths, [&agent_dir().join("notes")]);
 }
 
+/// A console line for each command with a file or a folder. `PATH` is the place of the path.
+const PATH_LINES: [&str; 26] = [
+    "load PATH",
+    "addclip 1 1 PATH",
+    "loadslot 1 1 PATH",
+    "sample 1 PATH",
+    "chainsample 1 1 PATH",
+    "kit 1 PATH",
+    "savekit 1 PATH",
+    "exportmidi 1:1 PATH",
+    "exportsong PATH",
+    "importsyx 1 PATH",
+    "exportsyx 1 PATH",
+    "vstpreset 1 load PATH",
+    "vstpreset 1 save PATH",
+    "open PATH",
+    "save PATH",
+    "collect PATH",
+    "relink 1 PATH",
+    "export PATH",
+    "export stems 16 PATH",
+    "patch 1 load PATH",
+    "patch d1 load PATH",
+    "patch 1 save PATH",
+    "patch 1 sample 1 PATH",
+    "wavetable 1 1 import PATH",
+    "wavetable 1 1 import PATH frames=2048",
+    "ref PATH",
+];
+
 /// Each console command with a file or a folder: the path goes through the check.
 #[test]
 fn console_paths_outside_the_folders_are_refused() {
     let c = crate::controller::offline_controller();
     let agent = Agent::new(Roots::default());
-    for line in [
-        "load PATH",
-        "addclip 1 1 PATH",
-        "loadslot 1 1 PATH",
-        "sample 1 PATH",
-        "chainsample 1 1 PATH",
-        "kit 1 PATH",
-        "savekit 1 PATH",
-        "exportmidi 1:1 PATH",
-        "exportsong PATH",
-        "importsyx 1 PATH",
-        "exportsyx 1 PATH",
-        "vstpreset 1 load PATH",
-        "vstpreset 1 save PATH",
-        "open PATH",
-        "save PATH",
-        "collect PATH",
-        "relink 1 PATH",
-        "export PATH",
-        "export stems 16 PATH",
-    ] {
-        let line = line.replace("PATH", "/outside/a.file");
-        let answer = agent.console_command(&c, &line);
-        let error = answer.expect_err(&line);
-        assert!(error.contains("does not let agents use"), "{line}: {error}");
+    for line in PATH_LINES {
+        for (path, words) in [
+            ("/outside/a.file", "does not let agents use"),
+            ("../a.file", "has `..`"),
+            ("a/../../a.file", "has `..`"),
+        ] {
+            let line = line.replace("PATH", path);
+            let answer = agent.console_command(&c, &line);
+            let error = answer.expect_err(&line);
+            assert!(error.contains(words), "{line}: {error}");
+        }
+    }
+    // A factory patch is no file.
+    let factory = agent.console_command(&c, "patch 1 load factory:Dub delay");
+    assert!(factory.is_ok(), "{factory:?}");
+}
+
+/// A relative path is in the folder of the project, also with `~`. A link does not lead out.
+#[test]
+fn console_paths_stay_in_the_project_folder() {
+    let dir = sounder_test_dir::TestDir::new("console-paths");
+    let mut c = crate::controller::offline_controller();
+    c.stop_autosave();
+    c.save_project(Some(dir.join("song.sounder"))).unwrap();
+    let agent = Agent::new(Roots::default());
+    for line in PATH_LINES {
+        for path in ["a.file", "~/a.file"] {
+            let line = line.replace("PATH", path);
+            let mut command = agent.console_command(&c, &line).unwrap().unwrap();
+            let Access::Paths(paths) = command.access() else {
+                panic!("no path: {line}");
+            };
+            assert_eq!(paths, [&dir.join(path)], "{line}");
+        }
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("/usr", dir.join("link")).unwrap();
+        for line in PATH_LINES {
+            let line = line.replace("PATH", "link/a.file");
+            let answer = agent.console_command(&c, &line);
+            let error = answer.expect_err(&line);
+            assert!(error.contains("does not let agents use"), "{line}: {error}");
+        }
+    }
+}
+
+/// The browser commands show an agent only the files of its folders, not the browser folders
+/// of the person.
+#[test]
+fn browser_commands_use_the_folders_of_the_agent() {
+    let dir = sounder_test_dir::TestDir::new("agent-browse");
+    std::fs::write(dir.join("zz unique hat.wav"), "x").unwrap();
+    let mut c = crate::controller::offline_controller();
+    let allowed = Agent::new(Roots {
+        allowed: vec![dir.to_path_buf()],
+    });
+    let answer = allowed.run_window_line(&mut c, "browse zz unique").unwrap();
+    assert!(answer.contains("1 entries."), "{answer}");
+    let none = Agent::new(Roots::default());
+    for line in ["browse a", "additem 1 new", "previewitem 1", "cand add 1"] {
+        for (agent, folders) in [(&none, vec![]), (&allowed, vec![dir.to_path_buf()])] {
+            let mut command = agent.console_command(&c, line).unwrap().unwrap();
+            let Access::Browser(found) = command.access() else {
+                panic!("no folders: {line}");
+            };
+            assert_eq!(*found, BrowserFolders::Only(folders), "{line}");
+        }
     }
 }
 

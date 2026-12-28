@@ -113,6 +113,7 @@ fn run() -> anyhow::Result<()> {
         return console::print_devices();
     }
 
+    cli.check_files().map_err(anyhow::Error::msg)?;
     let (projects, audio_files): (Vec<PathBuf>, Vec<PathBuf>) = cli
         .files
         .iter()

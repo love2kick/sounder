@@ -24,6 +24,13 @@ impl SounderApp {
             FileRequest::New => self.ask_unsaved(ctx, controller, Pending::New),
             FileRequest::Open => self.ask_unsaved(ctx, controller, Pending::Open(None)),
             FileRequest::OpenPath(path) => {
+                // An agent can use the folder of the open project, so it needs the folder before.
+                if self.agent_input
+                    && let Err(text) = self.agents.agent().check_file(controller, &path)
+                {
+                    self.add_error(text);
+                    return;
+                }
                 self.ask_unsaved(ctx, controller, Pending::Open(Some(path)));
             }
             FileRequest::Save if controller.project_path().is_some() => {

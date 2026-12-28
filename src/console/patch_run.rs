@@ -68,7 +68,7 @@ pub(super) fn run_patch(
         PatchCommand::Voices(count) => set_voices(controller, owner, count)?,
         PatchCommand::Knob(index, name) => name_knob(controller, owner, index, name)?,
         PatchCommand::Load(source) => {
-            let name = controller.load_patch(owner, &source)?;
+            let name = controller.load_patch(owner, &source.text())?;
             say!("Patch \"{name}\" loaded.");
         }
         PatchCommand::Save(path) => return save(controller, owner, &path),

@@ -370,7 +370,12 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
    `set_project_file`), and an allowed folder that is empty or relative does
    not count: every path starts with the empty path. The console tool checks
    the paths of the command and runs it with the checked absolute paths
-   (`ConsoleCommand::access`), and refuses `rescan` and `quit`. Numbers
+   (`ConsoleCommand::access`), and refuses `rescan` and `quit`. The browser
+   commands get the allowed folders in place of the browser folders of the
+   settings (`Access::Browser`). The test
+   `each_command_with_a_file_states_its_paths` reads the source of the
+   commands: a command with a path must state it, and a command with a new text
+   must go into the list of the texts that are no path. Numbers
    of bars are at most `sounder_model::MAX_BARS` (10000) in `transport`,
    `render` (`ExportRange::parse`), `clip_create` and `set_loop_bars`. A
    render of the session clips counts the sum of the clip lengths
@@ -386,6 +391,25 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
 6. The tool schemas come from the input types (`schemars`). The test
    `tool_schemas_match_snapshot` compares them with `src/mcp/tools.snapshot.json`:
    a change of the agent interface must be on purpose.
+   The window tools that act (`Effect::WindowInput`) have their own checks:
+   - `Agent::check_window_call` refuses them during a pause, after a stop, while
+     a proposal is open, and in a task that is read only, that has the level
+     `Suggest`, or that is for a part of the project (`companion/window.rs`).
+     Thus they run only without a task, or in an `Apply` task for the whole
+     project. Nothing can check their edit after the call or put it into a
+     proposal. The calls that wait for their turn in the window get the check again
+     (`ui_driver::check_waiting`).
+   - `ui_driver::person_only` marks the controls that only the person can use:
+     the agent panel, the proposal bar and "Rescan plugins" of the device menus. A place in them is refused, also the
+     keys while one of them has the focus. They are off in each frame with
+     events of an agent. The Settings window closes for an agent
+     (`keep_agents_out_of_settings`). Put each new control of this kind into
+     `person_only`.
+   - `SounderApp::run_console_line` runs a line of the command palette. A line
+     that an agent typed or started goes through `Agent::run_window_line`, which
+     has the checks of the tool `console`.
+   - A recent project opens for an agent only from a folder that it can use,
+     because the folder of the open project is an allowed folder.
 7. Window side (`gui::agents`): each `mcp::Call` has the client name from the
    MCP handshake. `Agent` keeps for each log line the undo depth before the
    call, if the call made an undo step: "Undo to here" undoes to that depth.

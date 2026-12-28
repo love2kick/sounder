@@ -19,7 +19,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    self, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, accesskit,
+    self, Event, FullOutput, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Ui, accesskit,
 };
 use serde_json::{Value, json};
 
@@ -39,6 +39,10 @@ const DRAG_STEPS: usize = 8;
 
 /// The most frames that a call waits for the AccessKit tree.
 const TREE_FRAMES: u32 = 10;
+
+/// The answer when an agent wants to use a part of the window from [`person_only`].
+const PERSON_ONLY: &str = "This part of the window is only for the person: agents cannot use \
+    it. Ask the person.";
 
 /// One widget of the window with a label.
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +77,10 @@ pub struct UiDriver {
     jobs: VecDeque<Job>,
     /// The time of the last window tool, while the tree is on.
     last_use: Option<Instant>,
+    /// Tells if the input of this frame has events of an agent.
+    acts: bool,
+    /// The places of this frame that only the person can use (see [`person_only`]).
+    person_only: Vec<Rect>,
 }
 
 /// Start a window tool call. The answer goes to the agent after some frames.
@@ -97,15 +105,56 @@ pub fn busy(ctx: &egui::Context) -> bool {
         .unwrap_or(false)
 }
 
+/// Refuse the calls that wait for their turn and that `check` does not allow any more. A call
+/// that already acts goes on, so that it releases its button. A call without a receiver of
+/// its answer goes away.
+pub fn check_waiting(ctx: &egui::Context, check: impl Fn(&str) -> Result<(), String>) {
+    ctx.with_plugin(|driver: &mut UiDriver| {
+        for job in std::mem::take(&mut driver.jobs) {
+            if job.answer.is_some() {
+                driver.jobs.push_back(job);
+            } else if let Err(message) = check(&job.call.tool) {
+                // The agent is gone if the receiver is gone: no answer is needed.
+                let _ = job.call.reply.send(Answer::Error(message));
+            } else if !job.call.reply.is_closed() {
+                driver.jobs.push_back(job);
+            }
+        }
+    });
+}
+
+/// Show controls that only the person can use: they set what an agent can do, or start
+/// something that agents cannot start.
+///
+/// The window tools refuse a place in them, and keys while one of them has the focus. In a
+/// frame with events of an agent the controls are off, because the window can change between
+/// the check of a call and its events.
+pub fn person_only<R>(ui: &mut Ui, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let acts = ui.ctx().with_plugin(|driver: &mut UiDriver| driver.acts);
+    let shown = ui.scope(|ui| {
+        if acts == Some(true) {
+            ui.disable();
+        }
+        show(ui)
+    });
+    let rect = shown.response.rect.intersect(ui.clip_rect());
+    ui.ctx()
+        .with_plugin(|driver: &mut UiDriver| driver.person_only.push(rect));
+    shown.inner
+}
+
 impl egui::Plugin for UiDriver {
     fn debug_name(&self) -> &'static str {
         "Sounder UI driver"
     }
 
     fn input_hook(&mut self, ctx: &egui::Context, input: &mut RawInput) {
+        self.person_only.clear();
+        self.acts = false;
         if let Some(mut events) = self.jobs.front_mut().and_then(|job| job.frames.pop_front()) {
             // The Tab of an agent changes the view as the Tab of a person does.
             super::hold_tab_keys(ctx, &mut events);
+            self.acts = !events.is_empty();
             input.events.extend(events);
         }
     }
@@ -116,7 +165,11 @@ impl egui::Plugin for UiDriver {
                 match output.platform_output.accesskit_update.as_ref() {
                     Some(update) => {
                         let widgets = widgets(update);
-                        let (frames, answer) = plan(&job.call, &widgets);
+                        let limits = Limits {
+                            person_only: &self.person_only,
+                            focus: focus_rect(ctx, update),
+                        };
+                        let (frames, answer) = plan(&job.call, &widgets, &limits);
                         job.frames = frames;
                         job.answer = Some(answer);
                     }
@@ -183,6 +236,36 @@ fn widgets(update: &accesskit::TreeUpdate) -> Vec<Widget> {
     widgets
 }
 
+/// The places of the window that an agent cannot use.
+struct Limits<'a> {
+    /// The places that only the person can use.
+    person_only: &'a [Rect],
+    /// The place of the widget with the keyboard focus, or `None`.
+    focus: Option<Rect>,
+}
+
+impl Limits<'_> {
+    /// Check that an agent can use the point `at`.
+    fn check(&self, at: Pos2) -> Result<(), String> {
+        if self.person_only.iter().any(|rect| rect.contains(at)) {
+            return Err(PERSON_ONLY.into());
+        }
+        Ok(())
+    }
+}
+
+/// Give the place of the widget with the keyboard focus.
+fn focus_rect(ctx: &egui::Context, update: &accesskit::TreeUpdate) -> Option<Rect> {
+    // Without a focus the tree names its root.
+    ctx.memory(|memory| memory.focused())?;
+    let (_, node) = update.nodes.iter().find(|(id, _)| *id == update.focus)?;
+    let bounds = node.bounds()?;
+    Some(Rect::from_min_max(
+        Pos2::new(bounds.x0 as f32, bounds.y0 as f32),
+        Pos2::new(bounds.x1 as f32, bounds.y1 as f32),
+    ))
+}
+
 /// Read the input of a call.
 fn input<T: serde::de::DeserializeOwned>(call: &Call) -> Result<T, String> {
     serde_json::from_value(Value::Object(call.args.clone()))
@@ -190,12 +273,16 @@ fn input<T: serde::de::DeserializeOwned>(call: &Call) -> Result<T, String> {
 }
 
 /// Give the input frames and the answer of a call for the widgets of the window.
-fn plan(call: &Call, widgets: &[Widget]) -> (VecDeque<Vec<Event>>, Result<Value, String>) {
+fn plan(
+    call: &Call,
+    widgets: &[Widget],
+    limits: &Limits,
+) -> (VecDeque<Vec<Event>>, Result<Value, String>) {
     let result = match call.tool.as_str() {
         "ui_find" => input::<UiFindArgs>(call).map(|args| (VecDeque::new(), find(widgets, &args))),
-        "ui_click" => input::<UiClickArgs>(call).and_then(|args| click(widgets, &args)),
-        "ui_drag" => input::<UiDragArgs>(call).and_then(|args| drag(widgets, &args)),
-        "ui_key" => input::<UiKeyArgs>(call).and_then(|args| key(&args)),
+        "ui_click" => input::<UiClickArgs>(call).and_then(|args| click(widgets, &args, limits)),
+        "ui_drag" => input::<UiDragArgs>(call).and_then(|args| drag(widgets, &args, limits)),
+        "ui_key" => input::<UiKeyArgs>(call).and_then(|args| key(&args, limits)),
         other => Err(format!("`{other}` is not a window tool.")),
     };
     match result {
@@ -287,8 +374,13 @@ fn modifiers(names: &[String]) -> Result<Modifiers, String> {
 }
 
 /// Give the input frames of a click and the answer.
-fn click(widgets: &[Widget], args: &UiClickArgs) -> Result<(VecDeque<Vec<Event>>, Value), String> {
+fn click(
+    widgets: &[Widget],
+    args: &UiClickArgs,
+    limits: &Limits,
+) -> Result<(VecDeque<Vec<Event>>, Value), String> {
     let (pos, name) = point(widgets, &args.target)?;
+    limits.check(pos)?;
     let button = match args.button.as_deref().unwrap_or("left") {
         "left" => PointerButton::Primary,
         "right" => PointerButton::Secondary,
@@ -338,9 +430,15 @@ pub fn click_events(
 }
 
 /// Give the input frames of a drag and the answer.
-fn drag(widgets: &[Widget], args: &UiDragArgs) -> Result<(VecDeque<Vec<Event>>, Value), String> {
+fn drag(
+    widgets: &[Widget],
+    args: &UiDragArgs,
+    limits: &Limits,
+) -> Result<(VecDeque<Vec<Event>>, Value), String> {
     let (from, from_name) = point(widgets, &args.from)?;
     let (to, to_name) = point(widgets, &args.to)?;
+    limits.check(from)?;
+    limits.check(to)?;
     let modifiers = modifiers(&args.modifiers)?;
     Ok((
         drag_events(from, to, modifiers),
@@ -374,7 +472,10 @@ pub fn drag_events(from: Pos2, to: Pos2, modifiers: Modifiers) -> VecDeque<Vec<E
 }
 
 /// Give the input frames of a key press and a text, and the answer.
-fn key(args: &UiKeyArgs) -> Result<(VecDeque<Vec<Event>>, Value), String> {
+fn key(args: &UiKeyArgs, limits: &Limits) -> Result<(VecDeque<Vec<Event>>, Value), String> {
+    if let Some(focus) = limits.focus {
+        limits.check(focus.center())?;
+    }
     let mut frames = VecDeque::new();
     let mut done = Vec::new();
     if let Some(text) = &args.key {
@@ -499,5 +600,51 @@ mod tests {
             frames.back(),
             Some(&vec![Event::ModifiersChanged(Modifiers::NONE)])
         );
+    }
+
+    /// A double-click opens the panel with its first click: the second click does nothing there.
+    #[test]
+    fn a_control_of_the_person_that_comes_under_the_pointer_stays() {
+        #[derive(Default)]
+        struct State {
+            open: bool,
+            on: bool,
+        }
+        let mut harness = egui_kittest::Harness::new_ui_state(
+            |ui, state: &mut State| {
+                if state.open {
+                    person_only(ui, |ui| ui.checkbox(&mut state.on, "Open the limits"));
+                } else {
+                    state.open = ui.button("Open the limits").clicked();
+                }
+            },
+            State::default(),
+        );
+        let click = |harness: &mut egui_kittest::Harness<'_, State>, double: bool| {
+            let (reply, mut answer) = tokio::sync::oneshot::channel();
+            let args = json!({ "target": { "label": "Open the limits" }, "double": double });
+            let Value::Object(args) = args else {
+                unreachable!()
+            };
+            let call = Call {
+                tool: "ui_click".into(),
+                args,
+                client: None,
+                reply,
+                progress: Default::default(),
+            };
+            start(&harness.ctx, call);
+            for _ in 0..30 {
+                harness.step();
+            }
+            answer.try_recv().expect("an answer")
+        };
+        let answer = click(&mut harness, true);
+        assert!(matches!(answer, Answer::Json(_)), "{answer:?}");
+        assert!(harness.state().open);
+        assert!(!harness.state().on);
+        let answer = click(&mut harness, false);
+        assert_eq!(answer, Answer::Error(PERSON_ONLY.into()));
+        assert!(!harness.state().on);
     }
 }

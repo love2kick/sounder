@@ -33,6 +33,7 @@ use crate::settings::{DetailTab, LightMode, Theme, ViewTab};
 
 mod add_instrument;
 mod again;
+mod agent_limits;
 mod agent_tools;
 mod arrangement_clips;
 mod arrangement_input;

@@ -199,8 +199,7 @@ fn set_param(
 /// Read `sample <TRACK>[:<PAD>] <PATH>`. A path can have spaces: it is the rest of the line.
 fn parse_sample(line: &Line) -> Result<InstrumentCommand, String> {
     let message = "Type `sample <TRACK>[:<PAD>] <PATH>`.";
-    let rest = line.after("sample").ok_or_else(|| line.unknown())?;
-    let (target, path) = next_word(rest).ok_or(message)?;
+    let (target, path) = next_word(line.rest()).ok_or(message)?;
     let path = unquoted_path(path).ok_or(message)?;
     let (track, pad) = match target.split_once(':') {
         Some((track, pad)) => (track, parse_pad(pad)?),

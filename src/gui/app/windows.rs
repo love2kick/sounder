@@ -198,7 +198,7 @@ impl SounderApp {
         } else {
             Vec::new()
         };
-        match self.palette.show(ctx, &list) {
+        match self.palette.show(ctx, &list, self.agent_input) {
             Some(palette::Choice::Run(commands::Run::Shortcut(shortcut))) => {
                 self.shortcut(ctx, shortcut, controller, actions, file_request);
             }
@@ -207,10 +207,10 @@ impl SounderApp {
                 self.editor.run(command);
                 self.show_detail(DetailTab::Clip);
             }
-            Some(palette::Choice::Console(line)) => {
+            Some(palette::Choice::Console { line, by_agent }) => {
                 let edit = controller.last_edit();
-                let result = crate::console_app::run_window_line(controller, &line);
-                if result.is_ok() && controller.last_edit() != edit {
+                let result = self.run_console_line(controller, &line, by_agent);
+                if result.is_ok() && !by_agent && controller.last_edit() != edit {
                     let label = controller.undo_label().unwrap_or_default();
                     if let Some(repeat) = again::repeat_of_line(&line, label) {
                         self.again.keep(repeat);
@@ -228,6 +228,24 @@ impl SounderApp {
                 }
             }
             Some(palette::Choice::Run(commands::Run::Console(_))) | None => {}
+        }
+    }
+
+    /// Run a console line of the window. A line of an agent gets the checks of its tools.
+    ///
+    /// # Errors
+    ///
+    /// Gives the message of a refused line or of a command that failed.
+    pub(super) fn run_console_line(
+        &self,
+        controller: &mut Controller,
+        line: &str,
+        by_agent: bool,
+    ) -> Result<String, String> {
+        if by_agent {
+            self.agents.agent().run_window_line(controller, line)
+        } else {
+            crate::console_app::run_window_line(controller, line)
         }
     }
 

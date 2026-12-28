@@ -315,3 +315,9 @@ written here.
 - The window tools (`ui_click`, `ui_drag`, `ui_key`) act like the mouse and
   the keyboard. Use the MCP tools for edits. Use the window tools only for
   what has no tool.
+- These three tools run only without a task, or in an "Apply" task for the
+  whole project. They are refused in a "Read only" or "Suggest" task, in a task
+  for a part of the project, after "Stop" until the next `task_next`, and while
+  a proposal waits for the person. The Settings window, the agent panel, the
+  proposal bar and "Rescan plugins" are only for the person.
+  `ui_find` always works.

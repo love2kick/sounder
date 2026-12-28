@@ -261,8 +261,7 @@ fn change_launch(
 /// Read `loadslot <TRACK> <SCENE> <PATH>`. A path can have spaces: it is the rest of the line.
 fn parse_load_slot(line: &Line) -> Result<SlotCommand, String> {
     let message = "Type `loadslot <TRACK> <SCENE> <PATH>`.";
-    let rest = line.after("loadslot").ok_or_else(|| line.unknown())?;
-    let (track, rest) = next_word(rest).ok_or(message)?;
+    let (track, rest) = next_word(line.rest()).ok_or(message)?;
     let (scene, path) = next_word(rest).ok_or(message)?;
     let path = unquoted_path(path).ok_or(message)?;
     Ok(SlotCommand::LoadSlot(

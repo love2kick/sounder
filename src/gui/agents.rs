@@ -242,6 +242,7 @@ impl AgentsUi {
     /// Run the waiting tool calls.
     pub fn poll(&mut self, ctx: &egui::Context, controller: &mut Controller) -> Polled {
         let mut polled = Polled::default();
+        super::ui_driver::check_waiting(ctx, |tool| self.agent.check_window_call(tool));
         let Some(running) = &self.running else {
             return polled;
         };
@@ -252,17 +253,38 @@ impl AgentsUi {
         }
         let calls: Vec<Call> = running.calls.try_iter().collect();
         for call in calls {
-            let handled = self.agent.handle(controller, call);
-            polled.notices.extend(handled.notices);
-            if let Some(call) = handled.window_call {
-                if call.tool == "screenshot" {
-                    polled.view = screenshot(ctx, call).or(polled.view);
-                } else {
-                    super::ui_driver::start(ctx, call);
-                }
-            }
+            let done = self.run_call(ctx, controller, call);
+            polled.notices.extend(done.notices);
+            polled.view = done.view.or(polled.view);
         }
         polled
+    }
+
+    /// The checks of the agent, for what an agent does with the window tools.
+    pub(super) fn agent(&self) -> &Agent {
+        &self.agent
+    }
+
+    /// Run one tool call, or start it in the window.
+    pub(super) fn run_call(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &mut Controller,
+        call: Call,
+    ) -> Polled {
+        let handled = self.agent.handle(controller, call);
+        let mut view = None;
+        if let Some(call) = handled.window_call {
+            if call.tool == "screenshot" {
+                view = screenshot(ctx, call);
+            } else {
+                super::ui_driver::start(ctx, call);
+            }
+        }
+        Polled {
+            notices: handled.notices,
+            view,
+        }
     }
 
     /// Show the agent in the status bar while the server runs: "● Agent · 3
@@ -353,8 +375,12 @@ impl AgentsUi {
 
     /// Show the content of the agent panel: the connection, the pause switch,
     /// the tasks, the "Ask the agent" form and the log. The agent tab shows
-    /// it in the central area.
+    /// it in the central area. The window tools of an agent cannot use it.
     pub fn body(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
+        super::ui_driver::person_only(ui, |ui| self.content(ui, controller, actions));
+    }
+
+    fn content(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
         ui.label(self.connection_text());
         let mut paused = self.agent.paused();
         if ui
@@ -581,58 +607,60 @@ impl AgentsUi {
             .task(proposal.task)
             .is_some_and(|t| t.state == TaskState::Done);
         line_light::show_panel(egui::Panel::top("agent proposal"), ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.colored_label(MARK_COLOR, "●");
-                ui.strong(format!("Agent proposal (task {})", proposal.task));
-                ui.label(&text).hint(&text);
-                if !proposal.changes.is_empty() {
-                    ui.label(format!("{} synth changes", proposal.changes.len()))
-                        .hint(proposal.changes.join("\n"));
-                }
-                if !done {
-                    ui.weak("The agent still works.");
-                }
-                line_light::separator(ui);
-                for (side, label, hint) in [
-                    (
-                        Side::Original,
-                        "A Original",
-                        "Play the project before the proposal",
-                    ),
-                    (
-                        Side::Proposal,
-                        "B Proposal",
-                        "Play the proposal of the agent",
-                    ),
-                ] {
+            super::ui_driver::person_only(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.colored_label(MARK_COLOR, "●");
+                    ui.strong(format!("Agent proposal (task {})", proposal.task));
+                    ui.label(&text).hint(&text);
+                    if !proposal.changes.is_empty() {
+                        ui.label(format!("{} synth changes", proposal.changes.len()))
+                            .hint(proposal.changes.join("\n"));
+                    }
+                    if !done {
+                        ui.weak("The agent still works.");
+                    }
+                    line_light::separator(ui);
+                    for (side, label, hint) in [
+                        (
+                            Side::Original,
+                            "A Original",
+                            "Play the project before the proposal",
+                        ),
+                        (
+                            Side::Proposal,
+                            "B Proposal",
+                            "Play the proposal of the agent",
+                        ),
+                    ] {
+                        if ui
+                            .add_enabled(
+                                proposal.has_edits,
+                                egui::Button::selectable(proposal.side == side, label),
+                            )
+                            .why("A and B: the agent made no edit yet")
+                            .hint(format!("{hint}. It switches while the transport plays."))
+                            .clicked()
+                        {
+                            actions.push(Action::Window(WindowAction::Agent(AgentAction::Listen(
+                                side,
+                            ))));
+                        }
+                    }
                     if ui
-                        .add_enabled(
-                            proposal.has_edits,
-                            egui::Button::selectable(proposal.side == side, label),
-                        )
-                        .why("A and B: the agent made no edit yet")
-                        .hint(format!("{hint}. It switches while the transport plays."))
+                        .button("Keep")
+                        .hint("Keep the proposal. It is one undo step.")
                         .clicked()
                     {
-                        actions.push(Action::Window(WindowAction::Agent(AgentAction::Listen(
-                            side,
-                        ))));
+                        actions.push(Action::Window(WindowAction::Agent(AgentAction::Keep)));
                     }
-                }
-                if ui
-                    .button("Keep")
-                    .hint("Keep the proposal. It is one undo step.")
-                    .clicked()
-                {
-                    actions.push(Action::Window(WindowAction::Agent(AgentAction::Keep)));
-                }
-                if ui
-                    .button("Throw away")
-                    .hint("Remove the proposal: the project is as before it")
-                    .clicked()
-                {
-                    actions.push(Action::Window(WindowAction::Agent(AgentAction::ThrowAway)));
-                }
+                    if ui
+                        .button("Throw away")
+                        .hint("Remove the proposal: the project is as before it")
+                        .clicked()
+                    {
+                        actions.push(Action::Window(WindowAction::Agent(AgentAction::ThrowAway)));
+                    }
+                })
             });
         });
     }

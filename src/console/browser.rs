@@ -1,5 +1,7 @@
 //! The browser and the candidates.
 
+use std::path::PathBuf;
+
 use sounder_engine::{ChannelTarget, TrackId};
 
 use super::args::{parse_list_number, parse_track, path_after};
@@ -22,15 +24,25 @@ Browser (N is a number from `browse`):
   cand clear          Remove all candidates.
 ";
 
+/// The folders of files that the browser commands show, next to the folders of Sounder.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum BrowserFolders {
+    /// The browser folders of the settings: a person typed the command.
+    #[default]
+    Settings,
+    /// These folders: an agent sees only the folders that it can use.
+    Only(Vec<PathBuf>),
+}
+
 /// A command of the browser and the candidates.
 #[derive(Debug, Clone, PartialEq)]
 pub enum BrowserCommand {
     /// Show the browser entries that contain all words of the text (all for an empty text).
-    Browse(String),
+    Browse(String, BrowserFolders),
     /// Put browser entry N (from 1) on a track, or on a new track (`None`).
-    AddItem(usize, Option<TrackId>),
+    AddItem(usize, Option<TrackId>, BrowserFolders),
     /// Play browser entry N (from 1) once: a sample or a kit.
-    PreviewItem(usize),
+    PreviewItem(usize, BrowserFolders),
     /// Stop the preview.
     StopPreview,
     /// Play all previews at one loudness, or each file with its own level.
@@ -38,7 +50,7 @@ pub enum BrowserCommand {
     /// Show the candidates.
     Candidates,
     /// Add a browser entry to the candidates: its number (from 1) or its key.
-    AddCandidate(String),
+    AddCandidate(String, BrowserFolders),
     /// Remove candidate N (from 1).
     RemoveCandidate(usize),
     /// Remove all candidates.
@@ -62,44 +74,48 @@ impl Subject for BrowserCommand {
                     "Type `cand add <N>` with a number from `browse`, or `cand add <KEY>`.".into(),
                 );
             }
-            return Ok(Some(Self::AddCandidate(key)));
+            return Ok(Some(Self::AddCandidate(key, BrowserFolders::default())));
         }
+        let folders = BrowserFolders::default();
         Ok(Some(match (line.name, line.args.as_slice()) {
-            ("browse", words) => Self::Browse(words.join(" ")),
-            ("additem", [number, "new"]) => Self::AddItem(parse_list_number(number)?, None),
-            ("additem", [number, track]) => {
-                Self::AddItem(parse_list_number(number)?, Some(parse_track(track)?))
+            ("browse", words) => Self::Browse(words.join(" "), folders),
+            ("additem", [number, "new"]) => {
+                Self::AddItem(parse_list_number(number)?, None, folders)
             }
-            ("previewitem", [number]) => Self::PreviewItem(parse_list_number(number)?),
+            ("additem", [number, track]) => Self::AddItem(
+                parse_list_number(number)?,
+                Some(parse_track(track)?),
+                folders,
+            ),
+            ("previewitem", [number]) => Self::PreviewItem(parse_list_number(number)?, folders),
             ("stoppreview", []) => Self::StopPreview,
             ("preview", ["loudness", "on"]) => Self::PreviewLoudness(true),
             ("preview", ["loudness", "off"]) => Self::PreviewLoudness(false),
             ("cand", []) => Self::Candidates,
             ("cand", ["del", number]) => Self::RemoveCandidate(parse_list_number(number)?),
             ("cand", ["clear"]) => Self::ClearCandidates,
-            // `cand` has no text for wrong arguments.
-            ("cand", _) => return Err(line.unknown()),
             _ => return Ok(None),
         }))
     }
 
     fn run(self, controller: &mut Controller) -> Result<(), String> {
         match self {
-            Self::Browse(query) => browse(controller, &query),
-            Self::AddItem(number, track) => add_item(controller, number, track),
-            Self::PreviewItem(number) => {
-                browse_item(controller, number).and_then(|item| controller.preview(&item))
+            Self::Browse(query, folders) => browse(controller, &query, &folders),
+            Self::AddItem(number, track, folders) => add_item(controller, number, track, &folders),
+            Self::PreviewItem(number, folders) => {
+                browse_item(controller, number, &folders).and_then(|item| controller.preview(&item))
             }
             Self::StopPreview => {
                 controller.stop_preview();
                 Ok(())
             }
             Self::Candidates => show_candidates(controller),
-            Self::AddCandidate(entry) => candidate_key(controller, &entry).and_then(|key| {
-                controller.candidates_mut().add(vec![key.clone()])?;
-                say!("{} is a candidate.", browser::key_name(&key));
-                Ok(())
-            }),
+            Self::AddCandidate(entry, folders) => candidate_key(controller, &entry, &folders)
+                .and_then(|key| {
+                    controller.candidates_mut().add(vec![key.clone()])?;
+                    say!("{} is a candidate.", browser::key_name(&key));
+                    Ok(())
+                }),
             Self::RemoveCandidate(number) => remove_candidate(controller, number),
             Self::ClearCandidates => controller
                 .candidates_mut()
@@ -111,13 +127,13 @@ impl Subject for BrowserCommand {
 
     fn access(&mut self) -> Access<'_> {
         match self {
-            Self::Browse(_)
-            | Self::AddItem(..)
-            | Self::PreviewItem(_)
-            | Self::StopPreview
+            Self::Browse(_, folders)
+            | Self::AddItem(_, _, folders)
+            | Self::PreviewItem(_, folders)
+            | Self::AddCandidate(_, folders) => Access::Browser(folders),
+            Self::StopPreview
             | Self::PreviewLoudness(_)
             | Self::Candidates
-            | Self::AddCandidate(_)
             | Self::RemoveCandidate(_)
             | Self::ClearCandidates => Access::Free,
         }
@@ -125,8 +141,8 @@ impl Subject for BrowserCommand {
 }
 
 /// Show the browser entries that contain all words of `query`.
-fn browse(controller: &Controller, query: &str) -> Result<(), String> {
-    let catalog = browse_catalog(controller);
+fn browse(controller: &Controller, query: &str, folders: &BrowserFolders) -> Result<(), String> {
+    let catalog = browse_catalog(controller, folders);
     let mut found = 0;
     for (number, entry) in catalog.entries.iter().enumerate() {
         if entry.matches(query) {
@@ -153,8 +169,9 @@ fn add_item(
     controller: &mut Controller,
     number: usize,
     track: Option<TrackId>,
+    folders: &BrowserFolders,
 ) -> Result<(), String> {
-    browse_item(controller, number).and_then(|item| {
+    browse_item(controller, number, folders).and_then(|item| {
         // The chain of the track: an instrument replaces the old one.
         let place = track.map_or(Place::NewTrack, |id| {
             Place::Chain(ChannelTarget::Track(id), None)
@@ -198,18 +215,25 @@ fn set_preview_loudness(controller: &mut Controller, equal: bool) -> Result<(), 
     Ok(())
 }
 
-/// Make the browser catalog with the user folders of the settings file.
-fn browse_catalog(controller: &Controller) -> browser::Catalog {
-    let folders = crate::settings::settings_path()
-        .and_then(|path| crate::settings::Settings::load(&path).ok())
-        .map(|settings| settings.user_folders)
-        .unwrap_or_default();
+/// Make the browser catalog with the files of `folders`.
+fn browse_catalog(controller: &Controller, folders: &BrowserFolders) -> browser::Catalog {
+    let folders = match folders {
+        BrowserFolders::Settings => crate::settings::settings_path()
+            .and_then(|path| crate::settings::Settings::load(&path).ok())
+            .map(|settings| settings.user_folders)
+            .unwrap_or_default(),
+        BrowserFolders::Only(folders) => folders.clone(),
+    };
     browser::scan(&browser::ScanInput::new(controller, folders))
 }
 
 /// Give browser entry `number` (from 1) of the catalog.
-fn browse_item(controller: &Controller, number: usize) -> Result<browser::BrowserItem, String> {
-    let catalog = browse_catalog(controller);
+fn browse_item(
+    controller: &Controller,
+    number: usize,
+    folders: &BrowserFolders,
+) -> Result<browser::BrowserItem, String> {
+    let catalog = browse_catalog(controller, folders);
     catalog
         .entries
         .get(number - 1)
@@ -218,11 +242,15 @@ fn browse_item(controller: &Controller, number: usize) -> Result<browser::Browse
 }
 
 /// Give the key of a browser entry from its number (from 1) or its key.
-fn candidate_key(controller: &Controller, entry: &str) -> Result<String, String> {
+fn candidate_key(
+    controller: &Controller,
+    entry: &str,
+    folders: &BrowserFolders,
+) -> Result<String, String> {
     if let Ok(number @ 1..) = entry.parse() {
-        return browse_item(controller, number).map(|item| item.key());
+        return browse_item(controller, number, folders).map(|item| item.key());
     }
-    let catalog = browse_catalog(controller);
+    let catalog = browse_catalog(controller, folders);
     let found = catalog.find(entry).map(|e| e.item.key());
     found.ok_or_else(|| format!("The browser has no entry with the key `{entry}`."))
 }

@@ -22,7 +22,7 @@ use super::midi::MidiCommand;
 use super::midi::PortChoice;
 use super::mixer::MixerCommand;
 use super::notes::NotesCommand;
-use super::patch::PatchCommand;
+use super::patch::{PatchCommand, PatchSource};
 use super::plugins::PluginCommand;
 use super::program::ProgramCommand;
 use super::recording::RecordingCommand;
@@ -40,6 +40,7 @@ use super::*;
 use crate::controller::{ArrangePlace, ClipRef, Generator, GridPart, NoteTool, RecordLength};
 use crate::project_io::ExportRange;
 
+mod access;
 mod devices;
 mod notes;
 mod order;

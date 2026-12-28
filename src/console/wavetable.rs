@@ -256,8 +256,7 @@ impl WavetableCommand {
     /// Tell what the command needs from an agent.
     pub(super) fn access(&mut self) -> Access<'_> {
         match self {
-            // This path has no check yet.
-            Self::Import(..) => Access::Free,
+            Self::Import(_, path, _) => Access::Paths(vec![path]),
             Self::List
             | Self::Clip(..)
             | Self::Clear(_)

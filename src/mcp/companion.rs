@@ -20,6 +20,8 @@
 //! See the section "Companion mode" in the plan and "Ask the agent" in
 //! `docs/user-guide.md`.
 
+mod window;
+
 use super::tools::{self, Effect};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -38,6 +40,17 @@ const MAX_WAIT_SECONDS: f64 = 50.0;
 
 /// The file of the finished tasks in the agent folder of the project.
 pub const HISTORY_FILE: &str = "tasks.jsonl";
+
+/// The answer to an edit while the person listens to the original side of a proposal.
+const LISTENS_TO_ORIGINAL: &str =
+    "The person listens to the original (A) of your proposal now. Wait, then try again.";
+
+/// Give the answer to each call after the person stopped task `id`.
+fn stopped_text(id: u32) -> String {
+    format!(
+        "The person stopped task {id}, and its edits are undone. Call task_next for the next task."
+    )
+}
 
 /// What an agent can do in a task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -405,9 +418,7 @@ impl Companion {
             return Ok(guard);
         }
         if let Some(id) = self.stopped {
-            return Err(format!(
-                "The person stopped task {id}, and its edits are undone. Call task_next for the next task."
-            ));
+            return Err(stopped_text(id));
         }
         if let Some(id) = self.active
             && let Some(task) = self.task_mut(id)
@@ -422,7 +433,7 @@ impl Companion {
                 .as_ref()
                 .is_some_and(|p| p.side == Side::Original && self.active == Some(p.task))
         {
-            return Err("The person listens to the original (A) of your proposal now. Wait, then try again.".into());
+            return Err(LISTENS_TO_ORIGINAL.into());
         }
         Ok(guard)
     }
@@ -874,7 +885,8 @@ fn task_json(task: &Task, full: bool) -> Value {
     value
 }
 
-/// Give the pictures of a `task_done` call that are in the agent folder.
+/// Give the pictures of a `task_done` call that are in the agent folder, also after the links
+/// in their paths.
 fn pictures_of(c: &Controller, names: &[String]) -> Vec<PathBuf> {
     let folder = crate::mcp::ears::agent_folder(c);
     names
@@ -890,6 +902,10 @@ fn pictures_of(c: &Controller, names: &[String]) -> Vec<PathBuf> {
         // Only the pictures of the agent folder: no other file shows.
         .filter(|p| !p.components().any(|c| c == std::path::Component::ParentDir))
         .filter(|p| p.starts_with(&folder) && p.is_file())
+        .filter(|p| match (p.canonicalize(), folder.canonicalize()) {
+            (Ok(file), Ok(folder)) => file.starts_with(folder),
+            _ => false,
+        })
         .collect()
 }
 

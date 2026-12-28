@@ -142,6 +142,22 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// Check that each file of the command line exists.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message with the first file that does not exist.
+    pub fn check_files(&self) -> Result<(), String> {
+        match self.files.iter().find(|file| !file.exists()) {
+            Some(file) => Err(format!(
+                "There is no file {}. Give a project file (.sounder) or an audio file. \
+                 `sounder --help` shows the options.",
+                file.display()
+            )),
+            None => Ok(()),
+        }
+    }
+
     /// Tell if this start opens the window: no text mode, no export and no process for plugins.
     pub fn opens_window(&self) -> bool {
         !self.mcp
@@ -185,4 +201,24 @@ fn parse_seconds(value: &str) -> Result<f64, String> {
         return Err("the value must be 0 or more".into());
     }
     Ok(seconds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_does_not_exist_is_an_error() {
+        let dir = sounder_test_dir::TestDir::new("cli-files");
+        let song = dir.join("my song.sounder");
+        std::fs::write(&song, "").unwrap();
+        let read = |files: &[&std::path::Path]| {
+            let words = files.iter().map(|file| file.as_os_str());
+            Cli::parse_from(std::iter::once("sounder".as_ref()).chain(words)).check_files()
+        };
+        assert_eq!(read(&[]), Ok(()));
+        assert_eq!(read(&[&song]), Ok(()));
+        let error = read(&[&song, &dir.join("halp")]).unwrap_err();
+        assert!(error.contains("There is no file") && error.contains("halp"));
+    }
 }

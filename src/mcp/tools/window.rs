@@ -32,7 +32,7 @@ pub(super) fn tools() -> Vec<Tool> {
             answer: SUMMARY_ONLY,
             transport: Transport::Never,
             paths: NO_PATHS,
-            effect: Effect::Window,
+            effect: Effect::WindowInput,
             body: Body::window::<UiClickArgs>(),
         },
         Tool {
@@ -41,7 +41,7 @@ pub(super) fn tools() -> Vec<Tool> {
             answer: SUMMARY_ONLY,
             transport: Transport::Never,
             paths: NO_PATHS,
-            effect: Effect::Window,
+            effect: Effect::WindowInput,
             body: Body::window::<UiDragArgs>(),
         },
         Tool {
@@ -50,7 +50,7 @@ pub(super) fn tools() -> Vec<Tool> {
             answer: SUMMARY_ONLY,
             transport: Transport::Never,
             paths: NO_PATHS,
-            effect: Effect::Window,
+            effect: Effect::WindowInput,
             body: Body::window::<UiKeyArgs>(),
         },
     ]

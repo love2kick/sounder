@@ -51,6 +51,33 @@ pub(super) const HELP: &str =
 /// the top) and its ID in that graph.
 pub type ModulePath = (Vec<sounder_patch::ModuleId>, sounder_patch::ModuleId);
 
+/// Where `patch <OWNER> load` reads a patch.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PatchSource {
+    /// A factory patch by its name.
+    Factory(String),
+    /// A patch file.
+    File(PathBuf),
+}
+
+impl PatchSource {
+    /// Read the text after `load`: `factory:<NAME>` or a file.
+    fn read(text: &str) -> Self {
+        match text.strip_prefix("factory:") {
+            Some(name) => Self::Factory(name.to_owned()),
+            None => Self::File(PathBuf::from(text)),
+        }
+    }
+
+    /// Give the text for `Controller::load_patch`.
+    pub(super) fn text(&self) -> String {
+        match self {
+            Self::Factory(name) => format!("factory:{name}"),
+            Self::File(path) => path.to_string_lossy().into_owned(),
+        }
+    }
+}
+
 /// A change of the patch of a Sounder Patch (console `patch`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum PatchCommand {
@@ -82,8 +109,8 @@ pub enum PatchCommand {
     Voices(u8),
     /// Set the name of a panel knob (from 0).
     Knob(usize, String),
-    /// Load a patch file or a factory patch (`factory:<NAME>`).
-    Load(String),
+    /// Load a patch file or a factory patch.
+    Load(PatchSource),
     /// Save the patch into a file.
     Save(PathBuf),
     /// Put an empty patch.
@@ -112,8 +139,10 @@ impl PatchCommand {
     /// Tell what the command needs from an agent.
     pub(super) fn access(&mut self) -> Access<'_> {
         match self {
-            // These paths have no check yet.
-            Self::Load(_) | Self::Save(_) | Self::Sample(..) => Access::Free,
+            Self::Load(PatchSource::File(path)) | Self::Save(path) | Self::Sample(_, path) => {
+                Access::Paths(vec![path])
+            }
+            Self::Load(PatchSource::Factory(_)) => Access::Free,
             Self::Show
             | Self::Kinds
             | Self::Add(..)
@@ -227,7 +256,7 @@ pub(super) fn parse_patch(rest: &str) -> Result<SynthCommand, String> {
         }
         // A file or a factory name can have spaces: take the rest of the line (D112).
         [load, source @ ..] if load == "load" && !source.is_empty() => {
-            PatchCommand::Load(source.join(" "))
+            PatchCommand::Load(PatchSource::read(&source.join(" ")))
         }
         [save, path @ ..] if save == "save" && !path.is_empty() => {
             PatchCommand::Save(PathBuf::from(path.join(" ")))

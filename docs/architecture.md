@@ -2616,7 +2616,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/notes.rs` | The button, the field and the window of the text notes |
 | `src/gui/tools.rs` | Windows of the mappings and of the undo history |
 | `src/gui/agents.rs` | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
-| `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events |
+| `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events. `person_only`: the controls that an agent cannot use |
 | `src/gui/screenshot.rs` | Window screenshot for checks (`SOUNDER_SCREENSHOT`, `SOUNDER_CLIP`, `SOUNDER_PLAY`, `SOUNDER_SYNTH_PAGE`) |
 | `src/gui/frame_stats.rs` | Frame time log of the window (`SOUNDER_FRAME_STATS`) |
 | `src/gui/engine_load.rs` | The load warning at the top right, the "Fix…" popup, the CPU cell of a track header |

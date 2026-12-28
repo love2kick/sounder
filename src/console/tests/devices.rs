@@ -82,33 +82,39 @@ fn reads_plugin_commands() {
     assert_eq!(
         parse("browse round bass"),
         Ok(Some(ConsoleCommand::Browser(BrowserCommand::Browse(
-            "round bass".into()
+            "round bass".into(),
+            BrowserFolders::Settings
         ))))
     );
     assert_eq!(
         parse("browse"),
         Ok(Some(ConsoleCommand::Browser(BrowserCommand::Browse(
-            String::new()
+            String::new(),
+            BrowserFolders::Settings
         ))))
     );
     assert_eq!(
         parse("additem 4 2"),
         Ok(Some(ConsoleCommand::Browser(BrowserCommand::AddItem(
             4,
-            Some(TrackId(2))
+            Some(TrackId(2)),
+            BrowserFolders::Settings
         ))))
     );
     assert_eq!(
         parse("additem 4 new"),
         Ok(Some(ConsoleCommand::Browser(BrowserCommand::AddItem(
-            4, None
+            4,
+            None,
+            BrowserFolders::Settings
         ))))
     );
     assert!(parse("additem 0 new").is_err());
     assert_eq!(
         parse("previewitem 7"),
         Ok(Some(ConsoleCommand::Browser(BrowserCommand::PreviewItem(
-            7
+            7,
+            BrowserFolders::Settings
         ))))
     );
     assert_eq!(
@@ -131,7 +137,8 @@ fn reads_plugin_commands() {
     assert_eq!(
         parse("cand add sample:/my  kicks/a.wav"),
         Ok(Some(ConsoleCommand::Browser(BrowserCommand::AddCandidate(
-            "sample:/my  kicks/a.wav".into()
+            "sample:/my  kicks/a.wav".into(),
+            BrowserFolders::Settings
         ))))
     );
     assert_eq!(
@@ -281,12 +288,12 @@ fn patch_load_takes_a_factory_name_with_spaces() {
     ] {
         let Ok(Some(ConsoleCommand::Synth(SynthCommand::Patch(
             PatchOwner::Device(_),
-            PatchCommand::Load(name),
+            PatchCommand::Load(PatchSource::Factory(name)),
         )))) = parse(line)
         else {
             panic!("{line} must parse");
         };
-        assert_eq!(name, "factory:Spectral smear");
+        assert_eq!(name, "Spectral smear");
     }
     assert!(matches!(
         parse("patch 2 sample 1 /tmp/a word.wav"),

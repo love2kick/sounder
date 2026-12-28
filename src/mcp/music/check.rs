@@ -189,8 +189,7 @@ impl<'a> Score<'a> {
 
     /// Give the bass part: the pitched part with the lowest mean pitch under G3.
     fn bass(&self) -> Option<&'a Part> {
-        let lowest = self
-            .pitched
+        self.pitched
             .iter()
             .map(|p| {
                 let sum: f64 = p.notes.iter().map(|n| f64::from(n.pitch)).sum();
@@ -198,9 +197,7 @@ impl<'a> Score<'a> {
             })
             .filter(|(_, mean)| *mean < BASS_MEAN)
             .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(part, _)| part)?;
-        // The answer names a part by its name: the first part with the name counts.
-        self.pitched.iter().find(|p| p.name == lowest.name).copied()
+            .map(|(part, _)| part)
     }
 
     /// Give the chord of the bar at `tick`, or `None`.

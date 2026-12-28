@@ -47,6 +47,7 @@ use std::path::PathBuf;
 use crate::controller::Controller;
 
 pub(crate) use args::{parse_automation_value, parse_instrument, parse_owner, parse_signature};
+pub use browser::BrowserFolders;
 pub(crate) use export::DEFAULT_EXPORT_TAIL;
 pub use help::HELP;
 pub(crate) use note_tools::parse_scale;
@@ -74,6 +75,12 @@ impl<'a> Line<'a> {
             name,
             args: words.collect(),
         })
+    }
+
+    /// Give the text after the name, without the spaces before it.
+    fn rest(&self) -> &'a str {
+        let text = self.text.trim_start();
+        text[self.name.len()..].trim_start()
     }
 
     /// Give the text after the command `name` and one space, or `None` if the
@@ -110,6 +117,9 @@ pub enum Access<'a> {
     /// The files and folders that the command reads or writes: the MCP server
     /// checks each path and puts the full path in its place.
     Paths(Vec<&'a mut PathBuf>),
+    /// The files of the browser: the MCP server puts the folders that the agent can use
+    /// in the place of the browser folders of the person.
+    Browser(&'a mut BrowserFolders),
     /// Agents cannot use the command. The text tells why.
     Refused(&'static str),
 }

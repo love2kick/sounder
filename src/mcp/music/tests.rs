@@ -75,6 +75,24 @@ fn the_mono_sequencer_gives_the_notes_of_its_steps() {
     );
 }
 
+/// Two parts have one name: the lower one is the bass, also as the second.
+#[test]
+fn the_bass_is_the_lowest_part_and_not_the_first_of_its_name() {
+    let chord = |octave: u8| {
+        vec![
+            note(48 + octave, 0.0, 4.0),
+            note(52 + octave, 0.0, 4.0),
+            note(55 + octave, 0.0, 4.0),
+        ]
+    };
+    let mut low = part("Synth", vec![note(37, 0.0, 1.0)]);
+    low.track = TrackId(2);
+    let answer = check(&[part("Synth", chord(12)), low], None);
+    assert_eq!(answer["bass_part"], "Synth");
+    assert_eq!(answer["bass_outside_chord"]["count"], 1, "{answer}");
+    assert_eq!(answer["bass_outside_chord"]["examples"][0]["note"], "C#2");
+}
+
 #[test]
 fn a_c_major_triad_is_c_major_without_clashes() {
     let chords = part(

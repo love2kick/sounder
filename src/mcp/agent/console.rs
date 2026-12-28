@@ -6,7 +6,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 
 use super::{Agent, PERSON_PLAYS, Started};
-use crate::console::{self, Access, ConsoleCommand, ProjectCommand};
+use crate::console::{self, Access, BrowserFolders, ConsoleCommand, ProjectCommand};
 use crate::controller::Controller;
 use crate::mcp::args::input;
 use crate::mcp::ears;
@@ -35,6 +35,20 @@ impl Agent {
         }
     }
 
+    /// Run a console line that an agent typed in the window, with the same checks as the
+    /// tool `console`. Give the printed answer.
+    ///
+    /// # Errors
+    ///
+    /// Gives the message of a refused line or of a command that failed.
+    pub fn run_window_line(&self, c: &mut Controller, line: &str) -> Result<String, String> {
+        let Some(command) = self.console_command(c, line)? else {
+            return Ok(String::new());
+        };
+        let (result, printed) = crate::console_out::capture(|| command.run(c));
+        result.map(|()| printed)
+    }
+
     /// Read a console line for an agent. Give `None` for an empty line.
     ///
     /// # Errors
@@ -57,6 +71,9 @@ impl Agent {
                 }
             }
             Access::Refused(reason) => return Err(reason.into()),
+            Access::Browser(folders) => {
+                *folders = BrowserFolders::Only(self.files.allowed().to_vec());
+            }
             // The command runs with the checked paths: a relative path must not
             // resolve against the working folder of the process.
             Access::Paths(paths) => {

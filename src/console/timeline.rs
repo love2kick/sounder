@@ -180,8 +180,7 @@ fn paste(controller: &mut Controller, track: TrackId, position: BarPosition) -> 
 /// Read `addclip <TRACK> <POS> <PATH>`. A path can have spaces: it is the rest of the line.
 fn parse_add_clip(line: &Line) -> Result<TimelineCommand, String> {
     let message = "Type `addclip <TRACK> <POS> <PATH>`.";
-    let rest = line.after("addclip").ok_or_else(|| line.unknown())?;
-    let (track, rest) = next_word(rest).ok_or(message)?;
+    let (track, rest) = next_word(line.rest()).ok_or(message)?;
     let (position, path) = next_word(rest).ok_or(message)?;
     let path = unquoted_path(path).ok_or(message)?;
     Ok(TimelineCommand::AddClip(

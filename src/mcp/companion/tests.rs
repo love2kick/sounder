@@ -141,6 +141,29 @@ fn a_report_shows_only_pictures_of_the_agent_folder() {
     assert!(report.pictures.is_empty(), "{:?}", report.pictures);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_report_shows_no_picture_behind_a_link() {
+    let dir = sounder_test_dir::TestDir::new("report-link");
+    let outside = sounder_test_dir::TestDir::new("report-outside");
+    let mut c = two_tracks();
+    c.stop_autosave();
+    c.save_project(Some(dir.join("song.sounder"))).unwrap();
+    let folder = crate::mcp::ears::agent_folder(&c);
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(outside.join("a.png"), "x").unwrap();
+    std::fs::write(folder.join("own.png"), "x").unwrap();
+    std::os::unix::fs::symlink(outside.join("a.png"), folder.join("link.png")).unwrap();
+    std::os::unix::fs::symlink(&*outside, folder.join("linked")).unwrap();
+    let mut agent = Agent::new(Roots::default());
+    let id = take(&mut agent, &mut c, Level::ReadOnly);
+    let pictures = json!(["own.png", "link.png", "linked/a.png"]);
+    let args = json!({ "task": id, "report": "Done.", "pictures": pictures });
+    call(&mut agent, &mut c, "task_done", args);
+    let report = agent.companion().task(id).unwrap().report.as_ref();
+    assert_eq!(report.unwrap().pictures, [folder.join("own.png")]);
+}
+
 #[test]
 fn a_read_only_task_refuses_and_undoes_an_edit() {
     let mut c = two_tracks();

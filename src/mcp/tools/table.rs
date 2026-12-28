@@ -78,8 +78,11 @@ impl Transport {
 pub(in crate::mcp) enum Effect {
     /// A tool of the companion mode: always allowed, also after a stop of the person.
     Companion,
-    /// The window runs the call.
+    /// The window runs the call and shows something.
     Window,
+    /// The window runs the call as if the mouse or the keys did it: it can change all that the
+    /// person can change, and nothing checks the level or the scope after it.
+    WindowInput,
     /// Reads the project and makes no undo step: no check of the level or the scope.
     Reads,
     /// Like [`Effect::Reads`], but it changes a list next to the song (the candidates, the
