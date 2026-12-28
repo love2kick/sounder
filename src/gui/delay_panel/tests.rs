@@ -1,3 +1,5 @@
+use super::note::Note;
+use super::repeats::{brightness, hz_text};
 use super::*;
 
 #[test]

@@ -14,6 +14,7 @@ mod agent;
 mod features;
 mod guide;
 mod png_file;
+mod rest;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -378,6 +379,12 @@ fn shoot(harness: &mut Window, area: Rect) -> Pixels {
     for (text, _) in texts_in(harness, area) {
         assert!(!private_text(&text), "a private text: {text:?}");
     }
+    pixels(harness, area)
+}
+
+/// Paint the last frame and give the pixels of `area`.
+fn pixels(harness: &mut Window, area: Rect) -> Pixels {
+    let area = area.intersect(full(harness));
     let image = harness.render().expect("the renderer works");
     let scale = harness.ctx.pixels_per_point();
     let (width, height) = image.dimensions();

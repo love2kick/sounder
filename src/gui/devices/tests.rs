@@ -1,3 +1,4 @@
+use super::channels::{channel_name, channels};
 use super::*;
 
 #[test]

@@ -359,6 +359,18 @@ The usual test run does not make pictures and needs no graphics driver. The dev-
 `wgpu` of `egui_kittest` and `egui_system_font_provider` add no new crate to `Cargo.lock`: the
 window uses them too. The first build after this change builds the window crates again.
 
+To compare the device panels of two versions, make the pictures of the panels at rest:
+
+```sh
+scripts/docs-pictures.sh --rest /tmp/before               # before the change
+scripts/docs-pictures.sh --rest /tmp/after                # after the change
+diff -rq /tmp/before /tmp/after
+```
+
+The ignored test `rest_pictures` (`src/gui/window_tests/pictures/rest.rs`) makes them: each device
+folded, in the device panel and in the large window, with the default values and with one preset.
+Nothing plays, so two runs of the same code on the same computer give the same bytes.
+
 To add a picture:
 
 1. Add a `Picture` to a list `PICTURES`: in `src/gui/window_tests/pictures/features.rs`, or in

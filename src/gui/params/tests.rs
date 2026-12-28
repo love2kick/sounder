@@ -1,5 +1,9 @@
+use eframe::egui;
 use sounder_dsp::Unit;
 
+use super::effect::inactive;
+use super::sections::{envelopes, main_indices, sections, short_name};
+use super::step_text::{abbreviate_step, step_fits, step_font_size, step_font_sizes};
 use super::*;
 
 const SYNC: ParamInfo = ParamInfo::stepped("Sync", &["Off", "1/8", "1/4"], 0);
