@@ -2,6 +2,8 @@
 //! package, the update, the removal and the menu entry.
 //! They write only into a scratch folder.
 #![cfg(target_os = "linux")]
+// The helper functions of the tests are outside of the test functions.
+#![allow(clippy::unwrap_used)]
 
 use sounder_test_dir::TestDir;
 use std::fs;
