@@ -9,6 +9,7 @@ use sounder_dsp::analysis::{has_subnormal, magnitude};
 use sounder_modkit::{Kit, ModPatch};
 
 use crate::engine::{SynthDef, SynthEngine};
+use crate::params::ParamSpec;
 use crate::waves::WaveBanks;
 
 /// The block size of the offline render, the same as a typical host block.
@@ -48,6 +49,53 @@ pub fn assert_groups<D: SynthDef>() {
         );
         assert!(!name.is_empty(), "section at {start} has no name");
     }
+}
+
+/// Check the parameters of `D` against the text file `path`: the index, the ID, the name, the
+/// range, the default, the unit and the steps of each parameter.
+///
+/// Projects and presets save the IDs, and the routes of the Mod kit save the indexes. A changed
+/// line breaks them. New parameters go to the end: run the test with `SOUNDER_UPDATE_SNAPSHOT=1`
+/// to write the file again.
+///
+/// # Panics
+///
+/// Panics if a parameter is not the same as its line, or if the file cannot be written.
+pub fn assert_param_table<D: SynthDef>(path: &std::path::Path) {
+    use std::fmt::Write as _;
+
+    let mut table = String::new();
+    for (index, spec) in D::PARAMS.iter().enumerate() {
+        let ParamSpec {
+            id,
+            name,
+            min,
+            max,
+            default,
+            unit,
+            steps,
+        } = spec;
+        write!(
+            table,
+            "{index} | {id} | {name} | {min} to {max} | {default} | {unit}"
+        )
+        .expect("a text");
+        writeln!(table, " | {}", steps.join(", ")).expect("a text");
+    }
+    if std::env::var_os("SOUNDER_UPDATE_SNAPSHOT").is_some() {
+        std::fs::write(path, &table).expect("the parameter table");
+    }
+    // Git on Windows can change the line ends of the file.
+    let saved = std::fs::read_to_string(path).unwrap_or_default();
+    for (line, saved) in table.lines().zip(saved.lines()) {
+        assert_eq!(line, saved, "{}", path.display());
+    }
+    assert_eq!(
+        table.lines().count(),
+        saved.lines().count(),
+        "{}",
+        path.display()
+    );
 }
 
 /// Render `frames` frames in blocks of [`BLOCK`] with a stopped transport. Give left and right.

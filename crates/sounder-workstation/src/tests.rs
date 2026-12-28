@@ -1,15 +1,17 @@
 //! Tests of Workstation with the synth test harness and the samples of the source tree.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Instant;
 
 use sounder_dsp::analysis::{peak, zero_crossing_pitch};
 use sounder_model::{PRESET_EXTENSION, PluginPreset};
 use sounder_synths::testing::{engine_with, has_bad_samples, render, render_note};
+use sounder_synths::{Expression, SynthEngine};
 
 use super::*;
-use crate::programs::{COMBIS, PROGRAMS, factory_presets};
-use crate::samples::{Sample, SampleBank, sample_folder};
+use crate::programs::{COMBIS, PROGRAMS, TIMBRE_STEPS, factory_presets};
+use crate::samples::{Sample, SampleBank, SamplePlayer, sample_folder};
 use crate::zone_presets::{ZonePreset, zone_presets};
 
 const RATE: f32 = 48_000.0;
@@ -35,6 +37,12 @@ fn program(name: &str) -> &'static [(u32, f64)] {
         .find(|(n, _)| *n == name)
         .map(|(_, changes)| *changes)
         .expect("a factory preset")
+}
+
+#[test]
+fn the_parameters_are_the_saved_table() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/params.txt");
+    sounder_synths::testing::assert_param_table::<Workstation>(&path);
 }
 
 #[test]

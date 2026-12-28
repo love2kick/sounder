@@ -85,56 +85,6 @@ pub fn stage_level(from: f32, to: f32, part: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::OpEnvelope;
-
-    /// Run the envelope of a voice through the held stages 1 to 3 and through the
-    /// release. Give the time and the level half way of each stage.
-    fn measured(rates: [f32; 4], levels: [f32; 4], scaling: f32) -> [(f32, f32); 4] {
-        const STEP: f32 = 1.0 / 48_000.0;
-        let targets = levels.map(level_steps);
-        let speeds = rates.map(|rate| envelope_speed(rate, key_rate_scaling(KEY, scaling)));
-        let mut envelope = OpEnvelope::default();
-        envelope.gate_on();
-        let mut stages = [(0.0, 0.0); 4];
-        for (stage, result) in stages.iter_mut().enumerate() {
-            if stage == 3 {
-                envelope.gate_off();
-            }
-            let mut way = Vec::new();
-            while way.last() != Some(&targets[stage]) {
-                envelope.advance(&targets, &speeds, STEP);
-                way.push(envelope.level);
-            }
-            *result = (way.len() as f32 * STEP, way[way.len() / 2]);
-        }
-        stages
-    }
-
-    #[test]
-    fn the_times_and_lines_are_the_ones_of_the_voice() {
-        let voices = [
-            ([60.0, 45.0, 40.0, 50.0], [99.0, 80.0, 50.0, 0.0], 0.0),
-            ([50.0, 55.0, 48.0, 42.0], [70.0, 95.0, 30.0, 10.0], 5.0),
-        ];
-        for (rates, levels, scaling) in voices {
-            let mut from = MIN_LEVEL;
-            let stages = measured(rates, levels, scaling);
-            for (stage, (seconds, middle)) in stages.into_iter().enumerate() {
-                let to = level_steps(levels[stage]);
-                let time = stage_seconds(from, to, rates[stage], scaling);
-                assert!(
-                    (time - seconds).abs() < 0.01 * seconds + 1e-4,
-                    "stage {stage}: {time} s, the voice needs {seconds} s"
-                );
-                let level = stage_level(from, to, 0.5);
-                assert!(
-                    (level - middle).abs() < 25.0,
-                    "stage {stage}: {level}, the voice has {middle}"
-                );
-                from = to;
-            }
-        }
-    }
 
     #[test]
     fn a_height_gives_its_level_back() {

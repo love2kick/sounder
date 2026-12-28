@@ -1,0 +1,66 @@
+0 | 1 | Saw | 0 to 1 | 1 | % | 
+1 | 2 | Ultrasaw | 0 to 1 | 0 | % | 
+2 | 3 | Ultrasaw rate | 0.05 to 10 | 0.8 | Hz | 
+3 | 4 | Pulse | 0 to 1 | 0 | % | 
+4 | 5 | Pulse width | 0.05 to 0.95 | 0.5 | % | 
+5 | 6 | Triangle | 0 to 1 | 0 | % | 
+6 | 7 | Metalizer | 0 to 1 | 0 | % | 
+7 | 8 | Sub | 0 to 1 | 0 | % | 
+8 | 9 | Sub octave | 0 to 1 | 0 |  | -1 oct, -2 oct
+9 | 10 | Sub wave | 0 to 1 | 0 |  | Square, Sine
+10 | 11 | Noise | 0 to 1 | 0 | % | 
+11 | 12 | Filter mode | 0 to 3 | 0 |  | Low pass, Band pass, High pass, Notch
+12 | 13 | Cutoff | 20 to 20000 | 2000 | Hz | 
+13 | 14 | Resonance | 0 to 1 | 0.2 | % | 
+14 | 15 | Drive | 0 to 1 | 0 | % | 
+15 | 16 | Brute factor | 0 to 1 | 0 | % | 
+16 | 17 | Key track | 0 to 1 | 0.5 | % | 
+17 | 18 | Env amount | -6 to 6 | 2 | oct | 
+18 | 19 | Velocity to cutoff | 0 to 4 | 0.5 | oct | 
+19 | 20 | Filter attack | 0.001 to 5 | 0.005 | s | 
+20 | 21 | Filter decay | 0.001 to 5 | 0.4 | s | 
+21 | 22 | Filter sustain | 0 to 1 | 0.3 | % | 
+22 | 23 | Filter release | 0.001 to 5 | 0.3 | s | 
+23 | 24 | Amp attack | 0.001 to 5 | 0.003 | s | 
+24 | 25 | Amp decay | 0.001 to 5 | 0.3 | s | 
+25 | 26 | Amp sustain | 0 to 1 | 1 | % | 
+26 | 27 | Amp release | 0.001 to 5 | 0.2 | s | 
+27 | 28 | Velocity to amp | 0 to 1 | 0.5 | % | 
+28 | 29 | LFO 1 shape | 0 to 6 | 1 |  | Sine, Triangle, Saw up, Saw down, Square, S&H, Random
+29 | 30 | LFO 1 rate | 0.05 to 30 | 2 | Hz | 
+30 | 31 | LFO 1 sync | 0 to 9 | 0 |  | Free, 4 bars, 2 bars, 1 bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/32
+31 | 32 | LFO 1 to pitch | 0 to 12 | 0 | st | 
+32 | 33 | LFO 1 to width | 0 to 0.45 | 0 | % | 
+33 | 34 | LFO 1 to metal | 0 to 1 | 0 | % | 
+34 | 35 | LFO 1 to cutoff | 0 to 4 | 0 | oct | 
+35 | 36 | LFO 1 to amp | 0 to 1 | 0 | % | 
+36 | 37 | LFO 2 shape | 0 to 6 | 0 |  | Sine, Triangle, Saw up, Saw down, Square, S&H, Random
+37 | 38 | LFO 2 rate | 0.05 to 30 | 5.5 | Hz | 
+38 | 39 | LFO 2 sync | 0 to 9 | 0 |  | Free, 4 bars, 2 bars, 1 bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/32
+39 | 40 | Vibrato | 0 to 2 | 0 | st | 
+40 | 41 | Wheel to vibrato | 0 to 2 | 0.5 | st | 
+41 | 42 | Env to width | 0 to 0.45 | 0 | % | 
+42 | 43 | Env to metal | 0 to 1 | 0 | % | 
+43 | 44 | Note priority | 0 to 2 | 0 |  | Last, Low, High
+44 | 45 | Legato | 0 to 1 | 0 |  | Off, On
+45 | 46 | Glide | 0 to 2 | 0 | s | 
+46 | 47 | Bend range | 0 to 12 | 2 | st | 
+47 | 48 | Arp mode | 0 to 5 | 0 |  | Off, Up, Down, Up and down, Random, Order
+48 | 49 | Arp rate | 0 to 5 | 3 |  | 1/4, 1/8, 1/8 T, 1/16, 1/16 T, 1/32
+49 | 50 | Arp octaves | 0 to 3 | 0 |  | 1, 2, 3, 4
+50 | 51 | Arp swing | 50 to 75 | 50 | % | 
+51 | 52 | Arp gate | 0.1 to 1 | 0.5 | % | 
+52 | 53 | Pressure to cutoff | 0 to 4 | 0 | oct | 
+53 | 54 | Volume | -48 to 6 | -12 | dB | 
+54 | 55 | Sequencer | 0 to 1 | 0 |  | Off, On
+55 | 56 | Seq hold | 0 to 1 | 0 |  | Off, On
+56 | 57 | Seq accent | 0 to 1 | 0.5 | % | 
+57 | 58 | Seq slide | 0 to 1 | 0.06 | s | 
+58 | 59 | Filter 2 type | 0 to 17 | 0 |  | Off, Low 12, Low 24, High 12, High 24, Band 12, Band 24, Notch, Ladder, Formant, SVF morph, Diode, Sallen-Key, Comb +, Comb -, Phaser, Vowel, Drawn
+59 | 60 | Filter routing | 0 to 1 | 0 |  | Serial, Parallel
+60 | 61 | Filter 2 cutoff | 20 to 20000 | 1000 | Hz | 
+61 | 62 | Filter 2 resonance | 0 to 1 | 0.2 | % | 
+62 | 63 | Filter 2 morph | 0 to 1 | 0 | % | 
+63 | 64 | Filter 2 env | -6 to 6 | 0 | oct | 
+64 | 65 | Filter 2 key track | 0 to 1 | 0.5 | % | 
+65 | 66 | Filter balance | 0 to 1 | 0.5 | % | 

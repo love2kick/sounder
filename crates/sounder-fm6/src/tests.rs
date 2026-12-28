@@ -1,16 +1,18 @@
 //! Tests of FM6 with the synth test harness.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sounder_dsp::analysis::{magnitude, peak, zero_crossing_pitch};
 use sounder_model::{PRESET_EXTENSION, PluginPreset};
+use sounder_synths::params::encode_state;
 use sounder_synths::testing::{engine_with, has_bad_samples, render, render_note};
+use sounder_synths::{Expression, SynthEngine};
 
 use super::*;
-use crate::algorithms::{MODULATION_INDEX, NAMES, sine_table};
+use crate::algorithms::{ALGORITHMS, MODULATION_INDEX, NAMES, Operators, sine_table};
 use crate::designs::{design_presets, design_state};
-use crate::patches::{INIT, PATCHES};
-use crate::sysex::{BANK_VOICES, decode, encode_bank};
+use crate::patches::{INIT, PATCHES, Patch};
+use crate::sysex::{BANK_VOICES, Voice, decode, encode_bank};
 
 const RATE: f32 = 48_000.0;
 
@@ -27,6 +29,12 @@ fn values(changes: &[(usize, f64)]) -> Vec<f64> {
 fn pitch_of(engine: &mut Fm6Engine, key: u8) -> f32 {
     let out = render_note(engine, key, 1.0, 48_000, 0);
     zero_crossing_pitch(&out[4_800..], RATE).unwrap_or(0.0)
+}
+
+#[test]
+fn the_parameters_are_the_saved_table() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/params.txt");
+    sounder_synths::testing::assert_param_table::<Fm6>(&path);
 }
 
 #[test]

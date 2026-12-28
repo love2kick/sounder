@@ -7,7 +7,8 @@ use sounder_synths::kit::KitPreset;
 use sounder_synths::waves::WavePatch;
 
 use crate::index as i;
-use crate::{FIRST_KIT_ENVELOPE, FIRST_KIT_LFO, PAD, p};
+use crate::presets::{PAD, p};
+use crate::{FIRST_KIT_ENVELOPE, FIRST_KIT_LFO};
 
 /// Give Mod kit LFO 3 as a source: the first LFO of the kit.
 const LFO3: Source = Source::Lfo(FIRST_KIT_LFO as u8);

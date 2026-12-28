@@ -1,0 +1,97 @@
+0 | 1 | Osc 1 wave | 0 to 5 | 0 |  | Supersaw, Feedback, Triangle mod, Noise, Square, Saw
+1 | 2 | Osc 1 control 1 | 0 to 1 | 0.5 | % | 
+2 | 3 | Osc 1 control 2 | 0 to 1 | 0.6 | % | 
+3 | 4 | Osc 2 wave | 0 to 3 | 1 |  | Square, Saw, Triangle, Noise
+4 | 5 | Osc 2 coarse | -24 to 24 | 0 | st | 
+5 | 6 | Osc 2 fine | -50 to 50 | 0 | ct | 
+6 | 7 | Osc 2 sync | 0 to 1 | 0 |  | Off, On
+7 | 8 | Ring mod | 0 to 1 | 0 | % | 
+8 | 9 | Cross mod | 0 to 1 | 0 | % | 
+9 | 10 | Balance | 0 to 1 | 0 | % | 
+10 | 11 | Pitch env depth | -24 to 24 | 0 | st | 
+11 | 12 | Pitch env target | 0 to 2 | 0 |  | Osc 1 and 2, Osc 1, Osc 2
+12 | 13 | Pitch env attack | 0.001 to 5 | 0.001 | s | 
+13 | 14 | Pitch env decay | 0.001 to 5 | 0.2 | s | 
+14 | 15 | Filter type | 0 to 2 | 0 |  | Low pass, Band pass, High pass
+15 | 16 | Filter slope | 0 to 1 | 1 |  | 12 dB, 24 dB
+16 | 17 | Cutoff | 20 to 20000 | 3000 | Hz | 
+17 | 18 | Resonance | 0 to 1 | 0.2 | % | 
+18 | 19 | Key track | 0 to 1 | 0.5 | % | 
+19 | 20 | Filter env | -6 to 6 | 2 | oct | 
+20 | 21 | Filter attack | 0.001 to 5 | 0.005 | s | 
+21 | 22 | Filter decay | 0.001 to 5 | 0.4 | s | 
+22 | 23 | Filter sustain | 0 to 1 | 0.3 | % | 
+23 | 24 | Filter release | 0.001 to 5 | 0.3 | s | 
+24 | 25 | Amp attack | 0.001 to 5 | 0.005 | s | 
+25 | 26 | Amp decay | 0.001 to 5 | 0.3 | s | 
+26 | 27 | Amp sustain | 0 to 1 | 1 | % | 
+27 | 28 | Amp release | 0.001 to 5 | 0.3 | s | 
+28 | 29 | Velocity to amp | 0 to 1 | 0.5 | % | 
+29 | 30 | Velocity to cutoff | 0 to 4 | 0.5 | oct | 
+30 | 31 | LFO 1 shape | 0 to 6 | 1 |  | Sine, Triangle, Saw up, Saw down, Square, S&H, Random
+31 | 32 | LFO 1 rate | 0.05 to 30 | 3 | Hz | 
+32 | 33 | LFO 1 sync | 0 to 9 | 0 |  | Free, 4 bars, 2 bars, 1 bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/32
+33 | 34 | LFO 1 fade | 0 to 5 | 0 | s | 
+34 | 35 | LFO 1 to pitch | 0 to 12 | 0 | st | 
+35 | 36 | LFO 1 to cutoff | 0 to 4 | 0 | oct | 
+36 | 37 | LFO 1 to amp | 0 to 1 | 0 | % | 
+37 | 38 | LFO 2 rate | 0.05 to 30 | 5.5 | Hz | 
+38 | 39 | LFO 2 sync | 0 to 9 | 0 |  | Free, 4 bars, 2 bars, 1 bar, 1/2, 1/4, 1/8, 1/8 T, 1/16, 1/32
+39 | 40 | LFO 2 to pitch | 0 to 2 | 0 | st | 
+40 | 41 | Wheel to vibrato | 0 to 2 | 0.3 | st | 
+41 | 42 | LFO 2 to cutoff | 0 to 4 | 0 | oct | 
+42 | 43 | LFO 2 to amp | 0 to 1 | 0 | % | 
+43 | 44 | Voice mode | 0 to 2 | 0 |  | Poly, Mono, Legato
+44 | 45 | Voices | 0 to 3 | 3 |  | 4, 8, 12, 16
+45 | 46 | Unison | 0 to 3 | 0 |  | 1, 2, 3, 4
+46 | 47 | Unison detune | 0 to 50 | 12 | ct | 
+47 | 48 | Glide | 0 to 2 | 0 | s | 
+48 | 49 | Bend range | 0 to 12 | 2 | st | 
+49 | 50 | Tone mode | 0 to 2 | 0 |  | Single, Dual, Split
+50 | 51 | Split key | 24 to 96 | 60 |  | 
+51 | 52 | B transpose | -24 to 24 | 0 | st | 
+52 | 53 | B detune | -50 to 50 | 7 | ct | 
+53 | 54 | B osc 1 wave | 0 to 5 | 0 |  | Supersaw, Feedback, Triangle mod, Noise, Square, Saw
+54 | 55 | B cutoff | -4 to 4 | 0 | oct | 
+55 | 56 | B level | -24 to 6 | 0 | dB | 
+56 | 57 | Layer spread | 0 to 1 | 0.5 | % | 
+57 | 58 | Arp mode | 0 to 5 | 0 |  | Off, Up, Down, Up and down, Random, Order
+58 | 59 | Arp rate | 0 to 5 | 3 |  | 1/4, 1/8, 1/8 T, 1/16, 1/16 T, 1/32
+59 | 60 | Arp octaves | 0 to 3 | 0 |  | 1, 2, 3, 4
+60 | 61 | Arp swing | 50 to 75 | 50 | % | 
+61 | 62 | Arp gate | 0.1 to 1 | 0.5 | % | 
+62 | 63 | Motion 1 target | 0 to 7 | 0 |  | Cutoff, Resonance, Osc 1 control 1, Osc 1 control 2, Balance, Filter env, LFO 1 to cutoff, Cross mod
+63 | 64 | Motion 1 mode | 0 to 2 | 0 |  | Off, Play, Record
+64 | 65 | Motion 1 length | 0 to 3 | 1 |  | 1 bar, 2 bars, 4 bars, 8 bars
+65 | 66 | Motion 2 target | 0 to 7 | 1 |  | Cutoff, Resonance, Osc 1 control 1, Osc 1 control 2, Balance, Filter env, LFO 1 to cutoff, Cross mod
+66 | 67 | Motion 2 mode | 0 to 2 | 0 |  | Off, Play, Record
+67 | 68 | Motion 2 length | 0 to 3 | 1 |  | 1 bar, 2 bars, 4 bars, 8 bars
+68 | 69 | Chorus type | 0 to 1 | 0 |  | Chorus, Flanger
+69 | 70 | Chorus rate | 0.05 to 8 | 0.6 | Hz | 
+70 | 71 | Chorus depth | 0 to 1 | 0.5 | % | 
+71 | 72 | Chorus mix | 0 to 1 | 0 | % | 
+72 | 73 | Delay sync | 0 to 7 | 3 |  | Off, 1/16, 1/8, 1/8 dotted, 1/4, 1/4 dotted, 1/2, 1 bar
+73 | 74 | Delay time | 0.001 to 2 | 0.3 | s | 
+74 | 75 | Delay feedback | 0 to 0.95 | 0.35 | % | 
+75 | 76 | Delay mix | 0 to 1 | 0 | % | 
+76 | 77 | Volume | -48 to 6 | -12 | dB | 
+77 | 78 | Table mix | 0 to 1 | 0 | % | 
+78 | 79 | Table | 0 to 5 | 0 |  | Basic, Harmonics, Vocal, Pulse, Organ, User
+79 | 80 | Table position | 0 to 1 | 0 | % | 
+80 | 81 | Table coarse | -24 to 24 | 0 | st | 
+81 | 82 | Table fine | -50 to 50 | 0 | ct | 
+82 | 83 | Table unison | 0 to 15 | 0 |  | 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16
+83 | 84 | Table detune | 0 to 100 | 20 | ct | 
+84 | 85 | Table blend | 0 to 1 | 0.5 | % | 
+85 | 86 | Insert 1 type | 0 to 10 | 0 |  | Off, Soft drive, Hard drive, Tube drive, Fold, Crush, Comb, Shift, Ring, Delay, Formant
+86 | 87 | Insert 1 amount | 0 to 1 | 0.5 | % | 
+87 | 88 | Insert 1 freq | 20 to 20000 | 261.63 | Hz | 
+88 | 89 | Insert 1 key track | 0 to 1 | 1 | % | 
+89 | 90 | Insert 1 feedback | -1 to 1 | 0.5 | % | 
+90 | 91 | Insert 1 mix | 0 to 1 | 1 | % | 
+91 | 92 | Insert 2 type | 0 to 10 | 0 |  | Off, Soft drive, Hard drive, Tube drive, Fold, Crush, Comb, Shift, Ring, Delay, Formant
+92 | 93 | Insert 2 amount | 0 to 1 | 0.5 | % | 
+93 | 94 | Insert 2 freq | 20 to 20000 | 261.63 | Hz | 
+94 | 95 | Insert 2 key track | 0 to 1 | 1 | % | 
+95 | 96 | Insert 2 feedback | -1 to 1 | 0.5 | % | 
+96 | 97 | Insert 2 mix | 0 to 1 | 1 | % | 

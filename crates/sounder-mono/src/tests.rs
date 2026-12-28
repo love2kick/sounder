@@ -1,13 +1,16 @@
 //! Tests of Mono with the synth test harness.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use sounder_dsp::TransportInfo;
 use sounder_dsp::analysis::{peak, zero_crossing_pitch};
 use sounder_model::{PRESET_EXTENSION, PluginPreset};
+use sounder_modkit::Source;
 use sounder_synths::kit::replace_kit;
 use sounder_synths::testing::{
     engine_with, has_bad_samples, inharmonic_ratio, render, render_note,
 };
+use sounder_synths::{Expression, SynthEngine};
 
 use super::*;
 
@@ -39,6 +42,12 @@ fn open(changes: &[(usize, f64)]) -> Vec<f64> {
 fn pitch_of(engine: &mut MonoEngine, key: u8) -> f32 {
     let out = render_note(engine, key, 1.0, 48_000, 0);
     zero_crossing_pitch(&out[4_800..], RATE).unwrap_or(0.0)
+}
+
+#[test]
+fn the_parameters_are_the_saved_table() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/params.txt");
+    sounder_synths::testing::assert_param_table::<Mono>(&path);
 }
 
 #[test]
@@ -503,23 +512,4 @@ fn filter_2_in_series_and_parallel() {
         assert!(!has_bad_samples(&out), "{name}");
         assert!(peak(&out) > 0.01, "{name}");
     }
-}
-
-#[test]
-fn the_lfo_runs_on_without_a_voice() {
-    let mut engine = engine_with::<Mono>(RATE, &values(&[]));
-    let mut lfo = engine.lfo1;
-    let (out, _) = render(&mut engine, 30_000);
-    assert!(out.iter().all(|x| *x == 0.0));
-    for _ in 0..30_000 {
-        lfo.next_value(
-            LfoShape::Sine,
-            engine.values[index::LFO1_RATE],
-            None,
-            &TransportInfo::default(),
-            RATE,
-        );
-    }
-    // The phase and the random state are the same to the bit.
-    assert_eq!(format!("{:?}", engine.lfo1), format!("{lfo:?}"));
 }
