@@ -10,9 +10,11 @@ use eframe::egui::{
 };
 use sounder_model::Section;
 
-use super::{ArrangementUi, copies, shown_part};
+use super::ArrangementUi;
+use super::clip_drag::copies;
 use crate::controller::Controller;
 use crate::gui::actions::{Action, SceneAction, SectionEdit, SongAction, TransportAction};
+use crate::gui::edge_scroll::shown_part;
 use crate::gui::info::Hint;
 use crate::gui::label_font;
 use crate::gui::theme::Palette;

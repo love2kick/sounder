@@ -35,6 +35,7 @@ mod add_instrument;
 mod again;
 mod agent_tools;
 mod arrangement_clips;
+mod arrangement_input;
 mod arrangement_view;
 mod ask_agent;
 mod automation;

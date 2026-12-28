@@ -58,7 +58,6 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("src/controller/mod.rs", 1782, TO_SPLIT),
     ("src/controller/project.rs", 1066, TO_SPLIT),
     ("src/controller/timeline.rs", 1408, TO_SPLIT),
-    ("src/gui/arrangement.rs", 4135, TO_SPLIT),
     ("src/gui/browser.rs", 1425, TO_SPLIT),
     ("src/gui/clip_editor.rs", 3248, TO_SPLIT),
     ("src/gui/delay_panel.rs", 914, TO_SPLIT),

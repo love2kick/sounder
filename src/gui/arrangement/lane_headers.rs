@@ -13,7 +13,7 @@ use eframe::egui::{
 use sounder_engine::ChannelTarget;
 use sounder_model::{AutomationLane, AutomationOwner, AutomationTarget};
 
-use super::lane_rect_at;
+use super::rows::lane_rect_at;
 use crate::controller::{Controller, ValueScale};
 use crate::gui::actions::{Action, AutomationAction, SelectAction, ShowAction};
 use crate::gui::info::Hint;
