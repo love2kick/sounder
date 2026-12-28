@@ -19,7 +19,7 @@ use super::Controller;
 
 /// Who started the transport.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PlayOwner {
+enum PlayOwner {
     /// The person in the window (or nobody yet).
     #[default]
     Person,
@@ -30,7 +30,7 @@ pub enum PlayOwner {
 /// The tracks, clips and devices that an agent changed since the last edit
 /// of the person.
 #[derive(Debug, Default)]
-pub struct AgentMarks {
+pub(super) struct AgentMarks {
     tracks: HashSet<TrackId>,
     clips: HashSet<ClipId>,
     devices: HashSet<DeviceId>,
@@ -41,6 +41,39 @@ impl AgentMarks {
         self.tracks.clear();
         self.clips.clear();
         self.devices.clear();
+    }
+}
+
+/// What the controller knows of the agents.
+#[derive(Debug, Default)]
+pub(super) struct Agents {
+    /// What an agent changed.
+    marks: AgentMarks,
+    /// Tells if a tool call of an agent runs now.
+    editing: bool,
+    play_owner: PlayOwner,
+}
+
+impl Agents {
+    /// Tell if a tool call of an agent runs now.
+    pub(super) fn is_editing(&self) -> bool {
+        self.editing
+    }
+
+    /// Let the next edits be of an agent or of the person, for the tests.
+    #[cfg(test)]
+    pub(super) fn set_editing(&mut self, editing: bool) {
+        self.editing = editing;
+    }
+
+    /// Take the marks out, to keep them during an edit that is no edit of the person.
+    pub(super) fn take_marks(&mut self) -> AgentMarks {
+        std::mem::take(&mut self.marks)
+    }
+
+    /// Put the marks of [`Self::take_marks`] back.
+    pub(super) fn put_marks(&mut self, marks: AgentMarks) {
+        self.marks = marks;
     }
 }
 
@@ -155,19 +188,19 @@ impl Controller {
     /// The edits until the end count as agent edits: they keep the marks and
     /// a play start belongs to the agent.
     pub fn begin_agent_edit(&mut self) -> Fingerprints {
-        self.agent_editing = true;
+        self.agents.editing = true;
         Fingerprints::of(&self.project)
     }
 
     /// End a tool call of an agent: mark the tracks, clips and devices that
     /// it changed.
     pub fn end_agent_edit(&mut self, before: &Fingerprints) {
-        self.agent_editing = false;
+        self.agents.editing = false;
         let after = Fingerprints::of(&self.project);
-        mark_changes(&mut self.agent_marks.tracks, &before.tracks, &after.tracks);
-        mark_changes(&mut self.agent_marks.clips, &before.clips, &after.clips);
+        mark_changes(&mut self.agents.marks.tracks, &before.tracks, &after.tracks);
+        mark_changes(&mut self.agents.marks.clips, &before.clips, &after.clips);
         mark_changes(
-            &mut self.agent_marks.devices,
+            &mut self.agents.marks.devices,
             &before.devices,
             &after.devices,
         );
@@ -175,30 +208,30 @@ impl Controller {
 
     /// Forget the agent marks after an edit of the person. An agent edit keeps them.
     pub(super) fn person_edit(&mut self) {
-        if !self.agent_editing {
-            self.agent_marks.clear();
+        if !self.agents.editing {
+            self.agents.marks.clear();
         }
     }
 
     /// Tell if an agent changed the track since the last edit of the person.
     pub fn agent_changed_track(&self, id: TrackId) -> bool {
-        self.agent_marks.tracks.contains(&id)
+        self.agents.marks.tracks.contains(&id)
     }
 
     /// Tell if an agent changed the clip since the last edit of the person.
     pub fn agent_changed_clip(&self, id: ClipId) -> bool {
-        self.agent_marks.clips.contains(&id)
+        self.agents.marks.clips.contains(&id)
     }
 
     /// Tell if an agent changed the device since the last edit of the person.
     pub fn agent_changed_device(&self, id: DeviceId) -> bool {
-        self.agent_marks.devices.contains(&id)
+        self.agents.marks.devices.contains(&id)
     }
 
     /// Note who starts the transport now: the agent during its tool call,
     /// else the person.
     pub(super) fn note_play_owner(&mut self) {
-        self.play_owner = if self.agent_editing {
+        self.agents.play_owner = if self.agents.editing {
             PlayOwner::Agent
         } else {
             PlayOwner::Person
@@ -209,7 +242,7 @@ impl Controller {
     /// transport then.
     pub fn person_has_transport(&self) -> bool {
         let busy = self.settings.playing || self.is_arrangement_recording();
-        busy && self.play_owner == PlayOwner::Person
+        busy && self.agents.play_owner == PlayOwner::Person
     }
 }
 

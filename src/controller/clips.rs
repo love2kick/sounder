@@ -11,6 +11,7 @@ use sounder_model::{
     StepSettings, TimelineContent,
 };
 
+use super::undo::Step;
 use super::{ClipRef, Controller};
 
 /// The longest MIDI clip that the clip editor makes, in bars.
@@ -75,13 +76,13 @@ impl Controller {
         if !is_audio {
             return Err("The slot has no audio clip.".into());
         }
-        self.checkpoint("Clip gain", None);
-        if let Some(slot) = self.project.slot_mut(track, scene)
-            && let SlotClip::Audio(audio) = &mut slot.clip
-        {
-            audio.clip.params.gain = gain;
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Clip gain"), |project| {
+            if let Some(slot) = project.slot_mut(track, scene)
+                && let SlotClip::Audio(audio) = &mut slot.clip
+            {
+                audio.clip.params.gain = gain;
+            }
+        });
         Ok(())
     }
 

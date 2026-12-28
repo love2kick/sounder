@@ -9,6 +9,7 @@ use sounder_model::generate::{self, Chords, Euclid, Melody};
 use sounder_model::transform::{self, ArpOrder};
 use sounder_model::{FULL_CHANCE, MidiClip, Note, ProjectScale};
 
+use super::undo::Step;
 use super::{ClipRef, Controller};
 
 /// The scale of the tools when the project has no scale: C major.
@@ -181,10 +182,11 @@ impl Controller {
         if self.project.song().scale == scale {
             return;
         }
-        self.checkpoint("Project scale", None);
-        self.project.song_mut().scale = scale.map(|s| ProjectScale {
-            root: s.root % 12,
-            ..s
+        self.edit(Step::quiet("Project scale"), |project| {
+            project.song_mut().scale = scale.map(|s| ProjectScale {
+                root: s.root % 12,
+                ..s
+            });
         });
     }
 

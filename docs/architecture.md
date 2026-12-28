@@ -107,7 +107,7 @@ The text names the development phase that added or measured a function
 
 ## User interface
 
-- The controller (`src/controller.rs`) owns the project and the engine
+- The controller (`src/controller/mod.rs`) owns the project and the engine
   handle. It keeps the audio output running and changes the project. It never
   prints and never waits for the audio thread. The console and the window use
   the same controller.
@@ -467,7 +467,7 @@ and these connections make a graph without loops:
   channel, and the return tracks are muted. A frozen track keeps its
   original in the controller. A save writes the original.
 - A freeze or a flatten (phase 93) puts one audio clip in the place of each
-  timeline clip of the track (`RenderRegion`): the clip from its start, then
+  timeline clip of the track (`RenderRegion` in `src/importer.rs`): the clip from its start, then
   the tail until it falls under −90 dBFS or the next clip starts. The render
   has a tail of 10 s for the last clip. A clip player that starts at or
   before its clip start has no declick ramp: the fade in of the clip is the
@@ -2471,7 +2471,15 @@ job `engine-release` runs the other engine tests in a release build
 | `src/main.rs`         | Start of the program and log setup            |
 | `src/cpu.rs`          | Check of the CPU level at the start           |
 | `src/cli.rs`          | Command line flags                            |
-| `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
+| `src/controller/`     | Controller: project, regular work (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
+| `src/controller/audio_output.rs`, `audio_output/realtime.rs` | The audio output: start, restart, default device, cue; worker threads and real-time priority |
+| `src/controller/status.rs`, `levels.rs` | The reports of the engine; meters, output peak, limiter gain |
+| `src/controller/transport.rs`, `channels.rs`, `slots.rs` | Play, tempo, loop; volume, mute, solo, returns, sends; the clip slots and their launch |
+| `src/controller/imports.rs`, `notices.rs` | What a finished import does to the project; the messages for the user |
+| `src/controller/undo.rs` | `Controller::edit`: a change of the project with its undo step and the new graph |
+| `src/controller/plugin_links.rs` | The drags in plugin windows, the automated values of the plugins, the window of a new plugin |
+| `src/controller/journal_tests.rs`, `journal_tests/` | The journal: what each edit method does to the project, the undo history and the engine |
+| `src/choices.rs`, `src/monitor_choices.rs` | An instrument or effect to add; the monitor choices of the settings |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
 | `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs` and `arrangement/`) with automation lanes, clip editor (`clip_editor.rs` and `clip_editor/`), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/gui/app.rs`      | The state of the window (`SounderApp`) and the list of the steps of a frame (`ui`) |

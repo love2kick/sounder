@@ -133,16 +133,16 @@ impl Controller {
     /// engine gets the state from `settings` and `project`, and the transport
     /// commands wait for it.
     pub(super) fn send(&mut self, command: Command) {
-        let Some(audio) = &mut self.audio else {
+        let Some(engine) = self.output.engine() else {
             #[cfg(test)]
             self.sent.push(format!("{command:?}"));
-            if self.restart_at.is_some() && must_arrive(&command) {
+            if self.output.restart_at().is_some() && must_arrive(&command) {
                 self.link.keep(command);
             }
             return;
         };
         let told = self.link.lost || !self.link.waiting.is_empty();
-        let sent = self.link.send(&mut audio.engine, command);
+        let sent = self.link.send(engine, command);
         if sent == Sent::Queued {
             return;
         }
@@ -160,11 +160,11 @@ impl Controller {
 
     /// Send the commands that wait for the engine. Call this in each tick.
     pub(super) fn send_waiting(&mut self) {
-        let Some(audio) = &mut self.audio else {
+        let Some(engine) = self.output.engine() else {
             return;
         };
-        self.link.flush(&mut audio.engine);
-        if self.link.take_resync(&audio.engine) {
+        self.link.flush(engine);
+        if self.link.take_resync(engine) {
             self.resync_engine();
         }
     }
@@ -181,7 +181,7 @@ impl Controller {
             Command::SetLaunchQuantization(settings.launch_quantization),
             Command::SetOverdub(self.overdub()),
             Command::SetRecordMidi(self.is_arrangement_recording()),
-            Command::SetCue(self.cue),
+            Command::SetCue(self.output.cue()),
         ] {
             self.send(command);
         }
@@ -197,7 +197,7 @@ impl Controller {
 
     /// Note the time of a Play, to tell if the engine confirms it.
     pub(super) fn expect_play(&mut self) {
-        let engine_comes = self.audio.is_some() || self.restart_at.is_some();
+        let engine_comes = self.output.is_running() || self.output.restart_at().is_some();
         if engine_comes && !self.settings.playing {
             self.link.play_sent.get_or_insert_with(Instant::now);
         }
@@ -218,8 +218,8 @@ impl Controller {
     pub(super) fn link_due(&self) -> Option<Instant> {
         let now = Instant::now();
         let play = (self.link.play_sent.map(|sent| sent + PLAY_WAIT)).filter(|&due| due > now);
-        let send =
-            (self.audio.is_some() && !self.link.waiting.is_empty()).then_some(now + SEND_INTERVAL);
+        let send = (self.output.is_running() && !self.link.waiting.is_empty())
+            .then_some(now + SEND_INTERVAL);
         [play, send].into_iter().flatten().min()
     }
 
@@ -236,7 +236,7 @@ impl Controller {
         self.record.count_in_beats = 0;
         self.record.started_transport.clear();
         self.end_arrangement_recording();
-        if self.audio.is_some() {
+        if self.output.is_running() {
             self.restart_audio();
         }
     }
@@ -275,7 +275,8 @@ impl Controller {
 impl Controller {
     /// Act as if the output starts again soon: the transport commands wait.
     pub(crate) fn wait_for_output(&mut self) {
-        self.restart_at = Some(Instant::now() + Duration::from_secs(3_600));
+        let at = Instant::now() + Duration::from_secs(3_600);
+        self.output.restart_later(at);
     }
 
     /// The engine load, for the window tests.
@@ -285,7 +286,7 @@ impl Controller {
 
     /// Count one underrun, for the window tests.
     pub(crate) fn add_test_underrun(&mut self) {
-        self.xruns += 1;
+        self.output.add_xrun();
         self.load.add_underrun(Instant::now());
     }
 }

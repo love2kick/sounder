@@ -12,8 +12,7 @@ use sounder_model::{
     InstrumentKind, MidiArrangementClip, MidiClip, Note, Project, TimelineContent,
 };
 
-use super::Controller;
-use super::tracks::InstrumentChoice;
+use super::{Controller, InstrumentChoice};
 use crate::presets;
 
 /// The facts of a preset that a preview plays.

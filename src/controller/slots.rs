@@ -7,6 +7,7 @@ use sounder_engine::{
 };
 use sounder_model::{SlotModel, SlotState};
 
+use super::undo::Step;
 use super::{Controller, scenes};
 use crate::importer::ImportKind;
 
@@ -98,9 +99,9 @@ impl Controller {
     /// Gives a message if the slot does not exist.
     pub fn clear_slot(&mut self, track: TrackId, scene: usize) -> Result<(), String> {
         self.check_slot(track, scene)?;
-        self.checkpoint("Clear slot", None);
-        let _ = self.project.set_slot(track, scene, None);
-        self.rebuild_graph();
+        self.edit(Step::graph("Clear slot"), |project| {
+            let _ = project.set_slot(track, scene, None);
+        });
         Ok(())
     }
 

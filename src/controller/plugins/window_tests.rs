@@ -173,7 +173,7 @@ fn an_undo_of_the_insert_forgets_the_window() {
     c.open_new_plugin_window(&[]);
     c.undo().unwrap();
     assert_eq!(window_errors(&mut c), 0);
-    assert!(c.new_plugin_window.is_none());
+    assert!(c.plugin_links.asked_window().is_none());
 }
 
 /// A VST3 plugin in its own process tells after its start that it has a window.
@@ -183,10 +183,12 @@ fn a_new_plugin_without_a_known_window_waits() {
     c.open_new_plugin_window(&[]);
     assert_eq!(window_errors(&mut c), 0);
     assert!(
-        c.new_plugin_window
+        c.plugin_links
+            .asked_window()
             .is_some_and(|(owner, _)| owner == Owner::Device(device))
     );
-    c.new_plugin_window = Some((Owner::Device(device), Instant::now() - 2 * NEW_WINDOW_WAIT));
+    let too_early = Instant::now() - 2 * super::super::plugin_links::NEW_WINDOW_WAIT;
+    c.plugin_links.ask_window(Owner::Device(device), too_early);
     assert_eq!(window_errors(&mut c), 0);
-    assert!(c.new_plugin_window.is_none(), "the wish ends");
+    assert!(c.plugin_links.asked_window().is_none(), "the wish ends");
 }

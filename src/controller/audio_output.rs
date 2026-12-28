@@ -4,9 +4,13 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use sounder_engine::{Command, Engine, EngineHandle, EngineSettings};
+use sounder_engine::{Command, Engine, EngineHandle, EngineSettings, WorkerPool};
 use sounder_io::audio::{self, AudioOutput, OutputDevice, OutputRequest, StreamEvent};
 use sounder_model::{AudioTimelineClip, ClipModel, TimelineContent};
+
+mod realtime;
+
+use realtime::Realtime;
 
 use super::{Controller, CpuLoad, NoticeKind};
 use crate::importer::ImportKind;
@@ -15,7 +19,7 @@ use crate::importer::ImportKind;
 const RESTART_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The time between two checks of the default output device.
-pub(super) const DEFAULT_DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
+const DEFAULT_DEVICE_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
 /// The audio callback size for plugin processes when the device does not
 /// tell its block size, in frames.
@@ -38,9 +42,90 @@ pub struct DeviceInfo {
     pub block_size: Option<u32>,
 }
 
-pub(super) struct RunningAudio {
-    pub(super) output: AudioOutput,
-    pub(super) engine: EngineHandle,
+/// The device output that runs and the engine that belongs to it.
+struct RunningAudio {
+    output: AudioOutput,
+    engine: EngineHandle,
+}
+
+/// The audio output of the controller: what the user asked for, the output that runs, its
+/// restart and the threads of the engine.
+pub(super) struct Output {
+    request: OutputRequest,
+    running: Option<RunningAudio>,
+    /// The time of the next try to open the output. `None` if the output runs.
+    restart_at: Option<Instant>,
+    next_default_check: Instant,
+    xruns: u64,
+    /// The gain of the cue output (channels 3 and 4), or `None` for off.
+    cue: Option<f32>,
+    /// The worker threads for the tracks, or `None` for the audio thread only.
+    pool: Option<Arc<WorkerPool>>,
+    /// The real-time priority of the audio thread and the workers.
+    realtime: Realtime,
+}
+
+impl Output {
+    /// Make an output that does not run yet.
+    pub(super) fn new(request: OutputRequest) -> Self {
+        Self {
+            request,
+            running: None,
+            restart_at: None,
+            next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
+            xruns: 0,
+            cue: None,
+            pool: None,
+            realtime: Realtime::default(),
+        }
+    }
+
+    /// Tell if the output runs.
+    pub(super) fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// The engine of the output, or `None` if the output does not run.
+    pub(super) fn engine(&mut self) -> Option<&mut EngineHandle> {
+        self.running.as_mut().map(|audio| &mut audio.engine)
+    }
+
+    /// The latency in nanoseconds, 0 if the output does not run.
+    pub(super) fn latency_nanos(&self) -> u64 {
+        (self.running.as_ref()).map_or(0, |audio| audio.output.latency_nanos())
+    }
+
+    /// The gain of the cue output, or `None` for off.
+    pub(super) fn cue(&self) -> Option<f32> {
+        self.cue
+    }
+
+    /// The time of the next try to open the output, or `None` if no start waits.
+    pub(super) fn restart_at(&self) -> Option<Instant> {
+        self.restart_at
+    }
+
+    /// Tell if the time of the next try to open the output is here.
+    pub(super) fn is_restart_due(&self) -> bool {
+        self.restart_at.is_some_and(|at| Instant::now() >= at)
+    }
+
+    /// Stop the output that runs. Nothing starts it again.
+    pub(super) fn close(&mut self) {
+        self.running = None;
+    }
+
+    /// Let the next try to open the output be at `at`, for the tests.
+    #[cfg(test)]
+    pub(super) fn restart_later(&mut self, at: Instant) {
+        self.restart_at = Some(at);
+    }
+
+    /// Count one underrun, for the window tests.
+    #[cfg(test)]
+    pub(super) fn add_xrun(&mut self) {
+        self.xruns += 1;
+    }
 }
 
 impl Controller {
@@ -50,7 +135,7 @@ impl Controller {
     ///
     /// Gives an error if the device cannot be opened or the stream cannot start.
     pub fn start_audio(&mut self) -> anyhow::Result<()> {
-        let device = OutputDevice::open(&self.request)?;
+        let device = OutputDevice::open(&self.output.request)?;
         let rate = device.sample_rate();
         // A new engine plays the arrangement. The cells of a grid that plays
         // start again when the output runs.
@@ -67,7 +152,7 @@ impl Controller {
         self.plugins.retire_all();
         self.plugins.collect(&[]);
         engine.set_graph(self.compile_graph(rate));
-        engine.set_worker_pool(self.pool.clone());
+        engine.set_worker_pool(self.output.pool.clone());
         // Before the first sample: a new device never plays louder than the old one.
         engine.set_monitor(self.monitor_state(rate));
 
@@ -133,7 +218,7 @@ impl Controller {
         let restart_plugins = self
             .plugins
             .set_audio_block(output.block_size().unwrap_or(DEFAULT_PLUGIN_BLOCK));
-        self.audio = Some(RunningAudio {
+        self.output.running = Some(RunningAudio {
             output,
             engine: handle,
         });
@@ -141,9 +226,9 @@ impl Controller {
             // The plugin processes need a lag that covers one audio callback.
             self.rebuild_graph();
         }
-        self.restart_at = None;
+        self.output.restart_at = None;
         // The new engine starts without the states that are not in the project.
-        if let Some(gain) = self.cue {
+        if let Some(gain) = self.output.cue {
             self.send(Command::SetCue(Some(gain)));
         }
         self.send_clock_settings();
@@ -165,9 +250,9 @@ impl Controller {
     /// Use another output device, block size or sample rate. A change starts
     /// the audio output again.
     pub fn set_output_request(&mut self, request: OutputRequest) {
-        if request != self.request {
-            self.request = request;
-            if self.audio.is_some() {
+        if request != self.output.request {
+            self.output.request = request;
+            if self.output.running.is_some() {
                 self.restart_audio();
             }
         }
@@ -178,27 +263,28 @@ impl Controller {
     pub fn set_block_size(&mut self, frames: u32) {
         self.set_output_request(OutputRequest {
             block_size: Some(frames),
-            ..self.request.clone()
+            ..self.output.request.clone()
         });
     }
 
     /// The block size of the output in frames, else the size that the user
     /// asked for, or `None` if only the driver knows it.
     pub fn block_size(&self) -> Option<u32> {
-        self.audio
+        self.output
+            .running
             .as_ref()
             .and_then(|audio| audio.output.block_size())
-            .or(self.request.block_size)
+            .or(self.output.request.block_size)
     }
 
     /// The number of buffer underruns since the start.
     pub fn xruns(&self) -> u64 {
-        self.xruns
+        self.output.xruns
     }
 
     /// The data of the running audio device, or `None` if the output does not run.
     pub fn device_info(&self) -> Option<DeviceInfo> {
-        let audio = self.audio.as_ref()?;
+        let audio = self.output.running.as_ref()?;
         let device = audio.output.device();
         Some(DeviceInfo {
             name: device.name().to_owned(),
@@ -214,13 +300,14 @@ impl Controller {
     pub(super) fn restart_audio(&mut self) {
         // The plugins of the next engine start from the current state.
         self.store_plugin_states();
-        self.audio = None;
-        self.restart_at = Some(Instant::now());
+        self.output.running = None;
+        self.output.restart_at = Some(Instant::now());
     }
 
     /// The sample rate of the running output, or `None`.
     pub fn sample_rate(&self) -> Option<u32> {
-        self.audio
+        self.output
+            .running
             .as_ref()
             .map(|audio| audio.output.device().sample_rate())
     }
@@ -234,13 +321,13 @@ impl Controller {
 
     pub(super) fn handle_stream_events(&mut self) {
         let mut lost = false;
-        if let Some(audio) = &mut self.audio {
+        if let Some(audio) = &mut self.output.running {
             while let Some(event) = audio.output.poll_event() {
                 match event {
                     StreamEvent::Xrun => {
-                        self.xruns += 1;
+                        self.output.xruns += 1;
                         self.load.add_underrun(Instant::now());
-                        tracing::debug!(total = self.xruns, "Buffer underrun");
+                        tracing::debug!(total = self.output.xruns, "Buffer underrun");
                     }
                     StreamEvent::Rerouted => tracing::info!("The driver moved the audio stream"),
                     StreamEvent::Warning(error) => tracing::warn!(%error, "Audio stream warning"),
@@ -264,18 +351,18 @@ impl Controller {
     /// available, use the default device.
     pub(super) fn try_restart(&mut self) {
         let result = self.start_audio().or_else(|error| {
-            if self.request.device_id.is_none() || self.refused_block_size(&error).is_some() {
+            if self.output.request.device_id.is_none() || self.refused_block_size(&error).is_some() {
                 return Err(error);
             }
             tracing::warn!(%error, "Requested output device not available. Using the default device");
-            self.request.device_id = None;
+            self.output.request.device_id = None;
             self.start_audio()
         });
         let result = result.or_else(|error| {
             let Some(size) = self.refused_block_size(&error) else {
                 return Err(error);
             };
-            self.request.block_size = None;
+            self.output.request.block_size = None;
             self.start_audio()?;
             self.notice(
                 NoticeKind::Error,
@@ -293,7 +380,7 @@ impl Controller {
             }
             Err(error) => {
                 tracing::warn!(%error, "Cannot open the audio output. Trying again");
-                self.restart_at = Some(Instant::now() + RESTART_INTERVAL);
+                self.output.restart_at = Some(Instant::now() + RESTART_INTERVAL);
             }
         }
     }
@@ -305,17 +392,22 @@ impl Controller {
             error.downcast_ref(),
             Some(audio::AudioError::BlockSizeOutOfRange { .. })
         );
-        self.request.block_size.filter(|_| refused)
+        self.output.request.block_size.filter(|_| refused)
     }
 
-    /// Restart the output when the system changes its default device.
+    /// Restart the output when the system changes its default device. This looks at the device
+    /// every [`DEFAULT_DEVICE_CHECK_INTERVAL`].
     ///
     /// This applies only when the user did not select a device.
     pub(super) fn follow_default_device(&mut self) {
-        if self.request.device_id.is_some() {
+        if Instant::now() < self.output.next_default_check {
             return;
         }
-        let Some(audio) = &self.audio else {
+        self.output.next_default_check = Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL;
+        if self.output.request.device_id.is_some() {
+            return;
+        }
+        let Some(audio) = &self.output.running else {
             return;
         };
         let Some(default_id) = audio::default_output_device_id() else {
@@ -329,26 +421,30 @@ impl Controller {
 
     /// The link of the audio input to the engine, or `None` if the output does not run.
     pub(super) fn input_link(&self) -> Option<Arc<sounder_core::input::InputLink>> {
-        self.audio.as_ref().map(|audio| audio.engine.input_link())
+        self.output
+            .running
+            .as_ref()
+            .map(|audio| audio.engine.input_link())
     }
 
     /// Turn the cue output on with a volume in dB, or off (`None`). With the
     /// cue output on and an output device of 4 or more channels, the browser
     /// preview plays on channels 3 and 4 (headphones), not in the master.
     pub fn set_cue(&mut self, volume_db: Option<f32>) {
-        self.cue = volume_db.map(|db| sounder_core::level::db_to_gain(db.clamp(-60.0, 12.0)));
-        self.send(Command::SetCue(self.cue));
+        self.output.cue =
+            volume_db.map(|db| sounder_core::level::db_to_gain(db.clamp(-60.0, 12.0)));
+        self.send(Command::SetCue(self.output.cue));
     }
 
     /// The cue output volume in dB, or `None` if the cue output is off.
     pub fn cue_db(&self) -> Option<f32> {
-        self.cue.map(sounder_core::level::gain_to_db)
+        self.output.cue.map(sounder_core::level::gain_to_db)
     }
 
     /// Tell if the browser preview plays on the cue output now: the cue
     /// output is on and the output device has 4 or more channels.
     pub fn cue_active(&self) -> bool {
-        self.cue.is_some() && self.device_info().is_some_and(|d| d.channels >= 4)
+        self.output.cue.is_some() && self.device_info().is_some_and(|d| d.channels >= 4)
     }
 }
 

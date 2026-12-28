@@ -11,6 +11,7 @@ use sounder_model::{InstrumentKind, PluginPreset, RackOwner};
 use sounder_plugin::Owner;
 
 use super::compare::saved::instrument_state;
+use super::undo::Step;
 use super::{Controller, NoticeKind};
 use crate::presets::{self, PresetEntry};
 
@@ -317,9 +318,9 @@ impl Controller {
             rack: None,
             tags: Vec::new(),
         };
-        self.checkpoint(label, None);
-        put_preset(&mut self.project, owner, None, preset, values);
-        self.rebuild_graph();
+        self.edit(Step::graph(label), |project| {
+            put_preset(project, owner, None, preset, values);
+        });
         Ok(())
     }
 

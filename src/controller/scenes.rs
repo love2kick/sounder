@@ -14,6 +14,7 @@ use sounder_model::{
     FollowAction, Project, SceneModel, SlotClip, SlotModel, TimelineContent, TrackModel, free_name,
 };
 
+use super::undo::Step;
 use super::{Controller, NoticeKind};
 
 /// The scene state of the controller.
@@ -105,8 +106,9 @@ impl Controller {
         let map = scene_map(self.project.scenes().len(), |order| {
             order.insert(index, None)
         });
-        self.checkpoint("Insert scene", None);
-        self.project.insert_scene(index, SceneModel::new(name));
+        self.edit(Step::quiet("Insert scene"), |project| {
+            project.insert_scene(index, SceneModel::new(name));
+        });
         self.scenes.selected = index;
         self.rebuild_after_scene_change(map);
         Ok(index)
@@ -186,8 +188,9 @@ impl Controller {
             let moved = order.remove(from);
             order.insert(to, moved);
         });
-        self.checkpoint("Move scene", None);
-        self.project.move_scene(from, to);
+        self.edit(Step::quiet("Move scene"), |project| {
+            project.move_scene(from, to);
+        });
         self.scenes.selected = to;
         self.rebuild_after_scene_change(map);
         Ok(())
@@ -221,11 +224,12 @@ impl Controller {
         let map = scene_map(self.project.scenes().len(), |order| {
             order.insert(index, None)
         });
-        self.checkpoint("Capture and insert scene", None);
-        self.project.insert_scene(index, SceneModel::new(name));
-        for (track, slot) in playing {
-            let _ = self.project.set_slot(track, index, Some(slot));
-        }
+        self.edit(Step::quiet("Capture and insert scene"), |project| {
+            project.insert_scene(index, SceneModel::new(name));
+            for (track, slot) in playing {
+                let _ = project.set_slot(track, index, Some(slot));
+            }
+        });
         self.scenes.selected = index;
         self.rebuild_after_scene_change(map);
         Ok(index)
@@ -377,18 +381,16 @@ impl Controller {
         if full.is_empty() {
             return 0;
         }
-        self.checkpoint(
-            if full.len() == 1 {
-                "Clear slot"
-            } else {
-                "Clear slots"
-            },
-            None,
-        );
-        for &(track, row) in &full {
-            let _ = self.project.set_slot(track, row, None);
-        }
-        self.rebuild_graph();
+        let label = if full.len() == 1 {
+            "Clear slot"
+        } else {
+            "Clear slots"
+        };
+        self.edit(Step::graph(label), |project| {
+            for &(track, row) in &full {
+                let _ = project.set_slot(track, row, None);
+            }
+        });
         full.len()
     }
 
@@ -448,18 +450,16 @@ impl Controller {
         if fitted.is_empty() {
             return Err(error.unwrap_or_else(|| "No clip of the copy fits here.".to_owned()));
         }
-        self.checkpoint(
-            if fitted.len() == 1 {
-                "Paste clip"
-            } else {
-                "Paste clips"
-            },
-            None,
-        );
-        for (target, row, slot) in fitted {
-            let _ = self.project.set_slot(target, row, Some(slot));
-        }
-        self.rebuild_graph();
+        let label = if fitted.len() == 1 {
+            "Paste clip"
+        } else {
+            "Paste clips"
+        };
+        self.edit(Step::graph(label), |project| {
+            for (target, row, slot) in fitted {
+                let _ = project.set_slot(target, row, Some(slot));
+            }
+        });
         Ok(())
     }
 
@@ -511,26 +511,24 @@ impl Controller {
             return Err("The selected slots are empty. Select a clip first.".to_owned());
         };
         let first = self.duplicate_row(tracks, rows.clone());
-        self.checkpoint(
-            if rows.len() * tracks.len() == 1 {
-                "Duplicate clip"
-            } else {
-                "Duplicate clips"
-            },
-            None,
-        );
-        while self.project.scenes().len() <= first + last {
-            let name = format!("Scene {}", self.project.scenes().len() + 1);
-            self.project.add_scene(name);
-        }
-        for (&track, column) in tracks.iter().zip(block) {
-            for (offset, slot) in column.into_iter().enumerate() {
-                if slot.is_some() {
-                    let _ = self.project.set_slot(track, first + offset, slot);
+        let label = if rows.len() * tracks.len() == 1 {
+            "Duplicate clip"
+        } else {
+            "Duplicate clips"
+        };
+        self.edit(Step::graph(label), |project| {
+            while project.scenes().len() <= first + last {
+                let name = format!("Scene {}", project.scenes().len() + 1);
+                project.add_scene(name);
+            }
+            for (&track, column) in tracks.iter().zip(block) {
+                for (offset, slot) in column.into_iter().enumerate() {
+                    if slot.is_some() {
+                        let _ = project.set_slot(track, first + offset, slot);
+                    }
                 }
             }
-        }
-        self.rebuild_graph();
+        });
         Ok(first)
     }
 
@@ -565,12 +563,13 @@ impl Controller {
             return Ok(());
         }
         let slot = self.fitted_slot(slot, to.0)?;
-        self.checkpoint(if copy { "Copy clip" } else { "Move clip" }, None);
-        if !copy {
-            let _ = self.project.set_slot(from.0, from.1, None);
-        }
-        let _ = self.project.set_slot(to.0, to.1, Some(slot));
-        self.rebuild_graph();
+        let label = if copy { "Copy clip" } else { "Move clip" };
+        self.edit(Step::graph(label), |project| {
+            if !copy {
+                let _ = project.set_slot(from.0, from.1, None);
+            }
+            let _ = project.set_slot(to.0, to.1, Some(slot));
+        });
         Ok(())
     }
 
@@ -620,18 +619,19 @@ impl Controller {
         if (columns, down) == (0, 0) {
             return Ok(place);
         }
-        self.checkpoint(if copy { "Copy clips" } else { "Move clips" }, None);
-        if !copy {
-            for &track in tracks {
-                for row in rows.clone() {
-                    let _ = self.project.set_slot(track, row, None);
+        let label = if copy { "Copy clips" } else { "Move clips" };
+        self.edit(Step::graph(label), |project| {
+            if !copy {
+                for &track in tracks {
+                    for row in rows.clone() {
+                        let _ = project.set_slot(track, row, None);
+                    }
                 }
             }
-        }
-        for (target, row, slot) in fitted {
-            let _ = self.project.set_slot(target, row, Some(slot));
-        }
-        self.rebuild_graph();
+            for (target, row, slot) in fitted {
+                let _ = project.set_slot(target, row, Some(slot));
+            }
+        });
         Ok(place)
     }
 
@@ -642,12 +642,12 @@ impl Controller {
         if self.project.scenes().len() >= count {
             return false;
         }
-        self.checkpoint("Add scene", None);
-        while self.project.scenes().len() < count {
-            let name = format!("Scene {}", self.project.scenes().len() + 1);
-            self.project.add_scene(name);
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Add scene"), |project| {
+            while project.scenes().len() < count {
+                let name = format!("Scene {}", project.scenes().len() + 1);
+                project.add_scene(name);
+            }
+        });
         true
     }
 
@@ -711,9 +711,9 @@ impl Controller {
             slot.set_repeat(ClipRepeat::Fill);
         }
         let slot = self.fitted_slot(slot, track)?;
-        self.checkpoint("Copy from the arrangement", None);
-        let _ = self.project.set_slot(track, scene, Some(slot));
-        self.rebuild_graph();
+        self.edit(Step::graph("Copy from the arrangement"), |project| {
+            let _ = project.set_slot(track, scene, Some(slot));
+        });
         Ok(())
     }
 
@@ -738,11 +738,14 @@ impl Controller {
     ) -> Result<(), String> {
         self.check_scene(scene)?;
         // Fast changes of one setting of one scene (a drag) give one undo step.
-        self.checkpoint(label, Some(&format!("{label} {scene}")));
-        if let Some(model) = self.project.scene_mut(scene) {
-            change(model);
-        }
-        self.rebuild_graph();
+        self.edit(
+            Step::graph(label).merge(format!("{label} {scene}")),
+            |project| {
+                if let Some(model) = project.scene_mut(scene) {
+                    change(model);
+                }
+            },
+        );
         Ok(())
     }
 
@@ -816,10 +819,7 @@ impl Controller {
         } else {
             name.to_owned()
         };
-        self.checkpoint("Add scene", None);
-        let scene = self.project.add_scene(name);
-        self.rebuild_graph();
-        scene
+        self.edit(Step::graph("Add scene"), |project| project.add_scene(name))
     }
 
     /// Remove a scene and its clips.

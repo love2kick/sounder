@@ -943,8 +943,7 @@ impl Controller {
         self.forget_try();
         self.plugins.retire_all();
         self.plugins.forget_windows();
-        self.plugin_edits.clear();
-        self.new_plugin_window = None;
+        self.plugin_links.forget_project();
         self.clear_play_source();
         self.forget_bands();
         self.side_listening = None;

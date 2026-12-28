@@ -229,9 +229,7 @@ impl Controller {
     /// and the playing scene mark keep their rows when the rows moved.
     fn after_history_change(&mut self, flags: &[(TrackId, bool, Monitor)], scenes: &[String]) {
         // A drag in a plugin window that goes on now is a new edit.
-        for recorded in self.plugin_edits.values_mut() {
-            *recorded = false;
-        }
+        self.plugin_links.split_drags();
         for &(id, armed, monitor) in flags {
             if let Some(track) = self.project.track_mut(id) {
                 track.armed = armed;
@@ -1459,8 +1457,8 @@ impl Controller {
         if let Some((recorder, _)) = self.timeline.resample.take() {
             self.send(sounder_engine::Command::Resample(ResampleSet::default()));
             let (result, consumer) = recorder.finish();
-            if let (Some(consumer), Some(audio)) = (consumer, self.audio.as_mut()) {
-                audio.engine.put_resample(consumer);
+            if let (Some(consumer), Some(engine)) = (consumer, self.output.engine()) {
+                engine.put_resample(consumer);
             }
             results.push(result);
         }
@@ -1502,9 +1500,9 @@ impl Controller {
         })?;
         let rate = self.sample_rate().ok_or("The audio output does not run.")?;
         let consumer = self
-            .audio
-            .as_mut()
-            .and_then(|audio| audio.engine.take_resample())
+            .output
+            .engine()
+            .and_then(sounder_engine::EngineHandle::take_resample)
             .ok_or("A resample recording runs already.")?;
         self.timeline.takes += 1;
         let take = self.timeline.takes;
@@ -1535,8 +1533,8 @@ impl Controller {
         };
         self.send(sounder_engine::Command::Resample(ResampleSet::default()));
         let (result, consumer) = recorder.finish();
-        if let (Some(consumer), Some(audio)) = (consumer, self.audio.as_mut()) {
-            audio.engine.put_resample(consumer);
+        if let (Some(consumer), Some(engine)) = (consumer, self.output.engine()) {
+            engine.put_resample(consumer);
         }
         let result = match result {
             Ok(result) => result,
@@ -1700,10 +1698,7 @@ impl Controller {
     /// Give the transport position in ticks that was audible at `time`
     /// (nanoseconds on the engine clock), or `None` without block timings.
     fn tick_at_time(&self, time: u64) -> Option<f64> {
-        let latency = self
-            .audio
-            .as_ref()
-            .map_or(0, |audio| audio.output.latency_nanos());
+        let latency = self.output.latency_nanos();
         let rate = self.sample_rate()?;
         tick_at(&self.timeline.timings, latency, rate, time)
     }

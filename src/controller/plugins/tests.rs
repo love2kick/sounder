@@ -284,8 +284,8 @@ fn automated_plugin_values_are_sent_once_for_each_change() {
         )
         .unwrap();
     controller.sync_automated_plugins();
-    assert_eq!(controller.synced_automation.get(&(owner, 0)), Some(&low));
+    assert_eq!(controller.plugin_links.synced((owner, 0)), Some(low));
     controller.settings.position = 960.0;
     controller.sync_automated_plugins();
-    assert_eq!(controller.synced_automation.get(&(owner, 0)), Some(&high));
+    assert_eq!(controller.plugin_links.synced((owner, 0)), Some(high));
 }

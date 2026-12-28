@@ -307,7 +307,7 @@ impl Controller {
     /// held peak of `target`, for window tests without an audio device.
     #[cfg(test)]
     pub(crate) fn report_peak(&mut self, target: sounder_model::ChannelTarget, peak: [f32; 2]) {
-        self.meters.hold.insert(target, peak);
+        self.levels.meters_mut().hold.insert(target, peak);
     }
 
     /// Give the notes of the instrument of `track` that sound now or ended a
@@ -362,7 +362,7 @@ impl Controller {
 
     /// The latency of the audio output in nanoseconds, 0 without an output.
     fn output_latency(&self) -> u64 {
-        (self.audio.as_ref()).map_or(0, |audio| audio.output.latency_nanos())
+        self.output.latency_nanos()
     }
 
     /// Keep a hit of `pads` (bit `n` is pad `n`) now as a report of the
@@ -450,15 +450,16 @@ impl Controller {
 
     /// Read the spectrum samples of the engine and analyze them at most every 30 ms.
     pub(super) fn spectrum_tick(&mut self) {
-        let Some(audio) = &mut self.audio else {
+        let Some(rate) = self.sample_rate() else {
+            return;
+        };
+        let Some(engine) = self.output.engine() else {
             return;
         };
         let feedback = &mut self.feedback;
-        audio.engine.read_scope(&mut feedback.samples);
+        engine.read_scope(&mut feedback.samples);
         let start = feedback.instrument_samples.len();
-        audio
-            .engine
-            .read_instrument_scope(&mut feedback.instrument_samples);
+        engine.read_instrument_scope(&mut feedback.instrument_samples);
         feedback.push_wave(start);
         let elapsed = feedback.last_analysis.elapsed();
         if elapsed < SPECTRUM_INTERVAL {
@@ -474,7 +475,7 @@ impl Controller {
         feedback.instrument_samples.clear();
         let device = feedback.scope.and_then(|id| self.project.device(id));
         if let Some(device) = device {
-            let rate = audio.output.device().sample_rate() as f32;
+            let rate = rate as f32;
             if !self.analyzers.push(device, &feedback.samples, rate) {
                 let mono = feedback.samples.iter().map(|[l, r]| 0.5 * (l + r));
                 feedback.spectrum.push(&mono.collect::<Vec<f32>>());

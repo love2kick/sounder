@@ -12,6 +12,7 @@ use sounder_model::{
 
 use sounder_engine::Command;
 
+use super::undo::Step;
 use super::{ClipRef, Controller, NoticeKind};
 use crate::importer::ImportKind;
 use crate::kit::{self, Kit};
@@ -365,20 +366,19 @@ impl Controller {
         let sample = source.sample(from).cloned();
         self.pad_notes(to_track)
             .ok_or_else(|| format!("Track {to_track} has no drum machine."))?;
-        self.checkpoint("Copy pad", None);
-        if let Some(instrument) = self
-            .project
-            .track_mut(to_track)
-            .and_then(|t| t.instrument.as_mut())
-        {
-            for (index, value) in copied {
-                if let Some(slot) = instrument.params.get_mut(index) {
-                    *slot = value;
+        self.edit(Step::graph("Copy pad"), |project| {
+            if let Some(instrument) = project
+                .track_mut(to_track)
+                .and_then(|t| t.instrument.as_mut())
+            {
+                for (index, value) in copied {
+                    if let Some(slot) = instrument.params.get_mut(index) {
+                        *slot = value;
+                    }
                 }
+                instrument.set_sample(to, sample);
             }
-            instrument.set_sample(to, sample);
-        }
-        self.rebuild_graph();
+        });
         Ok(())
     }
 

@@ -124,9 +124,24 @@ pub(super) struct TryLoad {
     request: TryRequest,
 }
 
+/// The sound that a person tries, its phrase and the samples on their way.
+#[derive(Debug, Default)]
+pub(super) struct TryState {
+    sound: Option<Try>,
+    phrase: Option<Phrase>,
+    loads: TryLoads,
+}
+
+impl TryState {
+    /// The time of the next job of the phrase, or `None`.
+    pub(super) fn due(&self) -> Option<Instant> {
+        self.phrase.as_ref().and_then(Phrase::due)
+    }
+}
+
 /// The samples on their way to a try.
 #[derive(Debug, Default)]
-pub(super) struct TryLoads {
+struct TryLoads {
     /// The newest request, until its file is in memory.
     waiting: Option<TryLoad>,
     /// The number of the last request.
@@ -191,7 +206,7 @@ pub struct Kept {
 
 /// The phrase of a try, from [`Controller::tick`].
 #[derive(Debug)]
-pub(super) struct Phrase {
+struct Phrase {
     track: TrackId,
     /// The notes in the order of time: seconds, pitch and velocity (0 ends a note).
     notes: Vec<(f64, u8, u8)>,
@@ -204,7 +219,7 @@ pub(super) struct Phrase {
 
 impl Phrase {
     /// Give the time of the next job of the phrase.
-    pub(super) fn due(&self) -> Option<Instant> {
+    fn due(&self) -> Option<Instant> {
         match self.start {
             None => Some(Instant::now() + SAMPLE_CHECK),
             Some(start) => {
@@ -242,13 +257,14 @@ fn phrase_notes(pads: Option<&[u8]>, chord: bool, beat: f64) -> Vec<(f64, u8, u8
 impl Controller {
     /// The try that runs, or `None`.
     pub fn trying(&self) -> Option<&Try> {
-        self.trying.as_ref()
+        self.tries.sound.as_ref()
     }
 
     /// Tell if the sound of the try has no samples: it is silent.
     pub fn try_is_silent(&self) -> bool {
         let track = self
-            .trying
+            .tries
+            .sound
             .as_ref()
             .and_then(|t| self.project.track(t.track));
         track.is_some_and(|t| match &t.instrument {
@@ -268,14 +284,15 @@ impl Controller {
 
     /// The project without the try: a save, an autosave and the unsaved mark use it.
     pub(super) fn saved_project(&self) -> &Project {
-        self.trying
+        self.tries
+            .sound
             .as_ref()
             .map_or(&self.project, |t| &t.base.project)
     }
 
     /// The project from before the try, for a change of all project states.
     pub(super) fn project_before_try(&mut self) -> Option<&mut Project> {
-        self.trying.as_mut().map(|t| &mut t.base.project)
+        self.tries.sound.as_mut().map(|t| &mut t.base.project)
     }
 
     /// Play a sound at a place. A try at the same place gets the new sound, a
@@ -287,7 +304,7 @@ impl Controller {
     /// sound does not load. Then the last sound of the try stays, or nothing changes.
     /// A sample loads after this call: [`Controller::take_try_problem`] has its message.
     pub fn try_sound(&mut self, request: TryRequest) -> Result<(), String> {
-        self.try_loads.waiting = None;
+        self.tries.loads.waiting = None;
         if self.records_now() {
             return Err("Stop the recording to try sounds.".into());
         }
@@ -309,7 +326,12 @@ impl Controller {
             }
         }
         self.leave_reference("a try");
-        if self.trying.as_ref().is_some_and(|t| t.request == request) {
+        if self
+            .tries
+            .sound
+            .as_ref()
+            .is_some_and(|t| t.request == request)
+        {
             // The track has the sound: only the phrase plays again.
             self.end_phrase();
             self.start_phrase(true);
@@ -319,7 +341,7 @@ impl Controller {
             t.request.view == request.view
                 && place_track(t.request.place) == place_track(request.place)
         };
-        if !self.trying.as_ref().is_some_and(same) {
+        if !self.tries.sound.as_ref().is_some_and(same) {
             self.drop_try();
         }
         if matches!(request.sound, TrySound::Item(BrowserItem::Sample(_))) {
@@ -346,17 +368,17 @@ impl Controller {
 
     /// Tell if a sample loads for a try.
     pub fn try_loads(&self) -> bool {
-        self.try_loads.waiting.is_some()
+        self.tries.loads.waiting.is_some()
     }
 
     /// Give one time why the last sample gave no try, for example a file that is too long.
     pub fn take_try_problem(&mut self) -> Option<String> {
-        self.try_loads.problem.take()
+        self.tries.loads.problem.take()
     }
 
     /// Give one time the item that an edit kept (see [`Controller::keep_try_for_edit`]).
     pub fn take_kept_item(&mut self) -> Option<BrowserItem> {
-        self.try_loads.kept.take()
+        self.tries.loads.kept.take()
     }
 
     /// Load the sample of `request`. [`Controller::finish_try_load`] goes on with it.
@@ -364,7 +386,7 @@ impl Controller {
         let TrySound::Item(BrowserItem::Sample(path)) = &request.sound else {
             return;
         };
-        let known = self.trying.as_ref().and_then(Try::sample);
+        let known = self.tries.sound.as_ref().and_then(Try::sample);
         // The worker measures the old sample one time, with the first new one.
         let before = match (known, self.sample_place(request.place)) {
             (None, Some((track, index))) => self.sample_of(track, index),
@@ -372,10 +394,10 @@ impl Controller {
         };
         let before = before.map(|sample| Arc::clone(&sample.buffer));
         let path = path.clone();
-        self.try_loads.ticket += 1;
-        let ticket = self.try_loads.ticket;
-        self.try_loads.waiting = Some(TryLoad { ticket, request });
-        self.try_loads.problem = None;
+        self.tries.loads.ticket += 1;
+        let ticket = self.tries.loads.ticket;
+        self.tries.loads.waiting = Some(TryLoad { ticket, request });
+        self.tries.loads.problem = None;
         let rate = self.import_rate();
         self.importer
             .start(path, ImportKind::Try { ticket, before }, rate);
@@ -398,7 +420,8 @@ impl Controller {
         result: Result<ImportedAudio, ImportError>,
         levels: (Option<PreviewLevel>, Option<PreviewLevel>),
     ) {
-        let Some(TryLoad { request, .. }) = self.try_loads.waiting.take_if(|l| l.ticket == ticket)
+        let Some(TryLoad { request, .. }) =
+            self.tries.loads.waiting.take_if(|l| l.ticket == ticket)
         else {
             return;
         };
@@ -424,7 +447,7 @@ impl Controller {
                 }
             },
         };
-        self.try_loads.problem = done.err();
+        self.tries.loads.problem = done.err();
     }
 
     /// Put the sound of `request` into the song: `sample` for a sample, else the item.
@@ -434,7 +457,7 @@ impl Controller {
         sample: Option<LoadedSample>,
     ) -> Result<(), String> {
         self.end_phrase();
-        let last = self.trying.take();
+        let last = self.tries.sound.take();
         let keys = self.keys.track;
         let (project, names) = (self.project.clone(), self.preset_names.clone());
         let base = match &last {
@@ -455,7 +478,7 @@ impl Controller {
         });
         match self.put_try(&request, sample.map(|(buffer, ..)| buffer)) {
             Ok((track, texts, unlearned)) => {
-                self.trying = Some(Try {
+                self.tries.sound = Some(Try {
                     request,
                     track,
                     adds: base.project.track(track).is_none(),
@@ -471,7 +494,7 @@ impl Controller {
                 self.put_project(project, &base, last.as_ref().map(|t| t.track), None);
                 self.preset_names = names;
                 self.keys.track = keys;
-                self.trying = last;
+                self.tries.sound = last;
                 self.rebuild_graph();
                 Err(message)
             }
@@ -566,7 +589,7 @@ impl Controller {
         let old: Vec<TrackId> = self.project.tracks().iter().map(|t| t.id).collect();
         let revision = self.project.revision();
         let history = std::mem::take(&mut self.history);
-        let marks = std::mem::take(&mut self.agent_marks);
+        let marks = self.agents.take_marks();
         let map = self.learn.map.clone();
         let result = match (&request.sound, sample) {
             (_, Some(buffer)) => self.put_sample(request, buffer),
@@ -587,7 +610,7 @@ impl Controller {
             }
         };
         self.history = history;
-        self.agent_marks = marks;
+        self.agents.put_marks(marks);
         let kept = std::mem::replace(&mut self.learn.map, map);
         let texts = result?;
         let targets = self.learn.map.iter().map(|(_, target)| *target);
@@ -635,7 +658,7 @@ impl Controller {
         for (owner, _) in self.plugin_list() {
             if Some(owner) != stays && is_tried(base, track, owner) {
                 self.plugins.retire(owner);
-                self.plugin_edits.retain(|(edited, _), _| *edited != owner);
+                self.plugin_links.forget_drags(owner);
             }
         }
         project.transport = self.project.transport;
@@ -655,8 +678,8 @@ impl Controller {
     /// Keep the sound of the try as one undo step. Give what the person kept, or
     /// `None` if no try runs.
     pub fn keep_try(&mut self) -> Option<Kept> {
-        self.try_loads.waiting = None;
-        let tried = self.trying.take()?;
+        self.tries.loads.waiting = None;
+        let tried = self.tries.sound.take()?;
         if self.project.revision() != tried.base.project.revision() {
             self.history
                 .record(&tried.texts.0, None, &tried.base.project);
@@ -682,7 +705,7 @@ impl Controller {
     pub(super) fn keep_try_for_edit(&mut self) {
         if let Some(kept) = self.keep_try() {
             if let TrySound::Item(item) = &kept.request.sound {
-                self.try_loads.kept = Some(item.clone());
+                self.tries.loads.kept = Some(item.clone());
             }
             let text = format!(
                 "{}. The edit after it keeps the sound that you tried. Undo takes it back.",
@@ -695,8 +718,8 @@ impl Controller {
     /// End the try and put back the project from before it. The undo history, the
     /// keys track and the preset names are as before. Gives `false` if no try runs.
     pub fn drop_try(&mut self) -> bool {
-        self.try_loads.waiting = None;
-        let Some(tried) = self.trying.take() else {
+        self.tries.loads.waiting = None;
+        let Some(tried) = self.tries.sound.take() else {
             return false;
         };
         self.end_phrase();
@@ -732,8 +755,13 @@ impl Controller {
     /// End the try of a sample before another file goes to the same place, for example
     /// with a double-click: the person chose the other one.
     pub(super) fn end_try_of_sample(&mut self, track: TrackId, index: usize) {
-        self.try_loads.waiting = None;
-        let target = self.trying.as_ref().and_then(Try::sample).map(|s| s.target);
+        self.tries.loads.waiting = None;
+        let target = self
+            .tries
+            .sound
+            .as_ref()
+            .and_then(Try::sample)
+            .map(|s| s.target);
         if target == Some((track, index)) {
             self.drop_try();
         }
@@ -741,14 +769,14 @@ impl Controller {
 
     /// End the try for "Undo". Give its name, or `None` if no try runs.
     pub(super) fn undo_try(&mut self) -> Option<String> {
-        let label = self.trying.as_ref().map(|t| t.texts.0.clone());
+        let label = self.tries.sound.as_ref().map(|t| t.texts.0.clone());
         self.drop_try().then_some(label).flatten()
     }
 
     /// End the try because of another act (a save, an export, a recording, an
     /// agent), and tell it.
     pub fn stop_try(&mut self) {
-        let name = self.trying.as_ref().map(|t| t.request.name.clone());
+        let name = self.tries.sound.as_ref().map(|t| t.request.name.clone());
         if self.drop_try()
             && let Some(name) = name
         {
@@ -762,7 +790,7 @@ impl Controller {
     /// Forget the try without its old project: another project is open.
     pub(super) fn forget_try(&mut self) {
         self.end_phrase();
-        self.trying = None;
+        self.tries.sound = None;
     }
 
     /// End the try before `item` goes to `place`: the person chose another sound. An
@@ -780,8 +808,8 @@ impl Controller {
             BrowserItem::Instrument(_) | BrowserItem::Track(_) | BrowserItem::Kit(_) => true,
             BrowserItem::Effect(_) | BrowserItem::Sample(_) | BrowserItem::Wavetable(_) => false,
         };
-        let on_try =
-            (self.trying.as_ref()).is_some_and(|t| t.adds && place_track(place) == Some(t.track));
+        let on_try = (self.tries.sound.as_ref())
+            .is_some_and(|t| t.adds && place_track(place) == Some(t.track));
         if sound && !on_try {
             self.drop_try();
         }
@@ -789,7 +817,8 @@ impl Controller {
 
     /// Tell if a parameter change of the plugin `owner` belongs to the try.
     pub(super) fn is_tried_plugin(&self, owner: Owner) -> bool {
-        self.trying
+        self.tries
+            .sound
             .as_ref()
             .is_some_and(|t| is_tried(&t.base, Some(t.track), owner))
     }
@@ -811,7 +840,7 @@ impl Controller {
     /// one hit, and `again` tells that the person asks for it: else the pattern plays the
     /// sample while the transport plays.
     fn start_phrase(&mut self, again: bool) {
-        let Some(tried) = &self.trying else {
+        let Some(tried) = &self.tries.sound else {
             return;
         };
         let track = tried.track;
@@ -838,7 +867,7 @@ impl Controller {
                     phrase_notes(pads, tried.request.chord, beat)
                 }
             };
-            self.phrase = Some(Phrase {
+            self.tries.phrase = Some(Phrase {
                 track,
                 notes,
                 sent: 0,
@@ -858,7 +887,7 @@ impl Controller {
 
     /// Send the notes of the phrase whose time came.
     pub(super) fn phrase_tick(&mut self) {
-        let Some(mut phrase) = self.phrase.take() else {
+        let Some(mut phrase) = self.tries.phrase.take() else {
             return;
         };
         let samples = self.project.track(phrase.track);
@@ -873,7 +902,7 @@ impl Controller {
             phrase.start = Some(Instant::now());
         }
         let Some(start) = phrase.start else {
-            self.phrase = Some(phrase);
+            self.tries.phrase = Some(phrase);
             return;
         };
         let now = start.elapsed().as_secs_f64();
@@ -884,13 +913,13 @@ impl Controller {
             phrase.sent += 1;
         }
         if phrase.sent < phrase.notes.len() {
-            self.phrase = Some(phrase);
+            self.tries.phrase = Some(phrase);
         }
     }
 
     /// End the phrase and each of its notes that sounds.
     fn end_phrase(&mut self) {
-        let Some(phrase) = self.phrase.take() else {
+        let Some(phrase) = self.tries.phrase.take() else {
             return;
         };
         let (sent, rest) = phrase.notes.split_at(phrase.sent);

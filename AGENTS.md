@@ -142,6 +142,10 @@ These rules are for new code and for each change of old code.
   and the DSP.
 - Aim at 60 lines and 5 parameters in a function at most. Put more parameters
   into a type with a name.
+- A new edit method of the controller makes its undo step with `Controller::edit(Step, change)`
+  (`src/controller/undo.rs`), after all checks. Give the method an entry in
+  `src/controller/journal_tests/`. Then write the journal again
+  (`SOUNDER_UPDATE_SNAPSHOT=1 cargo test edits_do_what_the_journal_tells`) and read its difference.
 - A change of the structure has its own commits, without a change of the behavior:
   first a commit that only moves code, then a commit that changes it.
 

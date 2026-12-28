@@ -14,7 +14,7 @@ use sounder_model::{
 };
 use sounder_plugin::PluginInfo;
 
-use crate::controller::{DeviceChoice, InstrumentChoice};
+use crate::choices::{DeviceChoice, InstrumentChoice};
 use crate::kit::KIT_EXTENSION;
 use crate::presets;
 
@@ -332,26 +332,6 @@ pub struct ScanInput {
     pub impulses: Option<PathBuf>,
     /// The user folders of the settings.
     pub folders: Vec<PathBuf>,
-}
-
-impl ScanInput {
-    /// Give the scan input for the plugins of a controller, the preset
-    /// folders, the demo folder and the user folders `folders`.
-    pub fn new(controller: &crate::controller::Controller, folders: Vec<PathBuf>) -> Self {
-        let catalog = controller.plugin_catalog();
-        Self {
-            plugins: catalog
-                .effects()
-                .chain(catalog.instruments())
-                .cloned()
-                .collect(),
-            factory_presets: presets::factory_root(),
-            user_presets: presets::user_root(),
-            demo: crate::demo::find_dir(),
-            impulses: crate::impulses::find_dir(),
-            folders,
-        }
-    }
 }
 
 /// Make the catalog. It reads the preset roots, the demo folder and the user folders.

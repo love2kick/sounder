@@ -14,6 +14,7 @@ use sounder_model::{
 };
 
 use super::automation::ClipRef;
+use super::undo::Step;
 use super::{Controller, NoticeKind};
 
 /// The longest groove pattern in grid steps.
@@ -24,20 +25,21 @@ impl Controller {
 
     /// Add a locator at `tick`. An empty name gives "Locator N". Give its index.
     pub fn add_locator(&mut self, tick: f64, name: &str) -> usize {
-        self.checkpoint("Add locator", None);
-        let song = self.project.song_mut();
-        let name = if name.trim().is_empty() {
-            format!("Locator {}", song.locators.len() + 1)
-        } else {
-            name.trim().to_owned()
-        };
-        let tick = tick.max(0.0);
-        song.locators.push(Locator { tick, name });
-        song.sort();
-        song.locators
-            .iter()
-            .rposition(|l| l.tick == tick)
-            .unwrap_or_default()
+        self.edit(Step::quiet("Add locator"), |project| {
+            let song = project.song_mut();
+            let name = if name.trim().is_empty() {
+                format!("Locator {}", song.locators.len() + 1)
+            } else {
+                name.trim().to_owned()
+            };
+            let tick = tick.max(0.0);
+            song.locators.push(Locator { tick, name });
+            song.sort();
+            song.locators
+                .iter()
+                .rposition(|l| l.tick == tick)
+                .unwrap_or_default()
+        })
     }
 
     /// Rename the locator at `index`.
@@ -50,8 +52,9 @@ impl Controller {
         if name.trim().is_empty() {
             return Err("A locator needs a name.".into());
         }
-        self.checkpoint("Rename locator", None);
-        self.project.song_mut().locators[index].name = name.trim().to_owned();
+        self.edit(Step::quiet("Rename locator"), |project| {
+            project.song_mut().locators[index].name = name.trim().to_owned();
+        });
         Ok(())
     }
 
@@ -62,15 +65,17 @@ impl Controller {
     /// Gives a message if the locator does not exist.
     pub fn move_locator(&mut self, index: usize, tick: f64) -> Result<usize, String> {
         let name = self.locator(index)?.name.clone();
-        self.checkpoint("Move locator", Some(&format!("move locator {name}")));
-        let song = self.project.song_mut();
-        song.locators[index].tick = tick.max(0.0);
-        song.sort();
-        Ok(song
-            .locators
-            .iter()
-            .position(|l| l.name == name && l.tick == tick.max(0.0))
-            .unwrap_or_default())
+        let step = Step::quiet("Move locator").merge(format!("move locator {name}"));
+        let index = self.edit(step, |project| {
+            let song = project.song_mut();
+            song.locators[index].tick = tick.max(0.0);
+            song.sort();
+            song.locators
+                .iter()
+                .position(|l| l.name == name && l.tick == tick.max(0.0))
+                .unwrap_or_default()
+        });
+        Ok(index)
     }
 
     /// Remove the locator at `index`.
@@ -80,8 +85,9 @@ impl Controller {
     /// Gives a message if the locator does not exist.
     pub fn remove_locator(&mut self, index: usize) -> Result<(), String> {
         self.locator(index)?;
-        self.checkpoint("Remove locator", None);
-        self.project.song_mut().locators.remove(index);
+        self.edit(Step::quiet("Remove locator"), |project| {
+            project.song_mut().locators.remove(index);
+        });
         Ok(())
     }
 
@@ -139,17 +145,17 @@ impl Controller {
     /// Gives a message if the tempo is not 20 to 999 BPM.
     pub fn add_tempo_point(&mut self, tick: f64, tempo: f64, ramp: bool) -> Result<usize, String> {
         check_tempo(tempo)?;
-        self.checkpoint("Add tempo point", None);
-        let tick = tick.max(0.0);
-        let song = self.project.song_mut();
-        song.tempo.retain(|p| (p.tick - tick).abs() > POINT_EPSILON);
-        song.tempo.push(TempoPoint { tick, tempo, ramp });
-        song.sort();
-        let index = song
-            .tempo
-            .iter()
-            .position(|p| p.tick == tick)
-            .unwrap_or_default();
+        let index = self.edit(Step::quiet("Add tempo point"), |project| {
+            let tick = tick.max(0.0);
+            let song = project.song_mut();
+            song.tempo.retain(|p| (p.tick - tick).abs() > POINT_EPSILON);
+            song.tempo.push(TempoPoint { tick, tempo, ramp });
+            song.sort();
+            song.tempo
+                .iter()
+                .position(|p| p.tick == tick)
+                .unwrap_or_default()
+        });
         self.tempo_map_changed();
         Ok(index)
     }
@@ -167,21 +173,19 @@ impl Controller {
     ) -> Result<usize, String> {
         check_tempo(tempo)?;
         let ramp = self.tempo_point(index)?.ramp;
-        self.checkpoint(
-            "Move tempo point",
-            Some(&format!("move tempo point {index}")),
-        );
-        let tick = tick.max(0.0);
-        let song = self.project.song_mut();
-        song.tempo.remove(index);
-        song.tempo.retain(|p| (p.tick - tick).abs() > POINT_EPSILON);
-        song.tempo.push(TempoPoint { tick, tempo, ramp });
-        song.sort();
-        let new_index = song
-            .tempo
-            .iter()
-            .position(|p| p.tick == tick)
-            .unwrap_or_default();
+        let step = Step::quiet("Move tempo point").merge(format!("move tempo point {index}"));
+        let new_index = self.edit(step, |project| {
+            let tick = tick.max(0.0);
+            let song = project.song_mut();
+            song.tempo.remove(index);
+            song.tempo.retain(|p| (p.tick - tick).abs() > POINT_EPSILON);
+            song.tempo.push(TempoPoint { tick, tempo, ramp });
+            song.sort();
+            song.tempo
+                .iter()
+                .position(|p| p.tick == tick)
+                .unwrap_or_default()
+        });
         self.tempo_map_changed();
         Ok(new_index)
     }
@@ -193,8 +197,9 @@ impl Controller {
     /// Gives a message if the point does not exist.
     pub fn set_tempo_ramp(&mut self, index: usize, ramp: bool) -> Result<(), String> {
         self.tempo_point(index)?;
-        self.checkpoint("Tempo ramp", None);
-        self.project.song_mut().tempo[index].ramp = ramp;
+        self.edit(Step::quiet("Tempo ramp"), |project| {
+            project.song_mut().tempo[index].ramp = ramp;
+        });
         self.tempo_map_changed();
         Ok(())
     }
@@ -206,8 +211,9 @@ impl Controller {
     /// Gives a message if the point does not exist.
     pub fn remove_tempo_point(&mut self, index: usize) -> Result<(), String> {
         self.tempo_point(index)?;
-        self.checkpoint("Remove tempo point", None);
-        self.project.song_mut().tempo.remove(index);
+        self.edit(Step::quiet("Remove tempo point"), |project| {
+            project.song_mut().tempo.remove(index);
+        });
         self.tempo_map_changed();
         Ok(())
     }
@@ -227,21 +233,21 @@ impl Controller {
         let bar = f64::from(state.signature.ticks_per_bar());
         let tick =
             state.bar_origin + ((tick.max(0.0) - state.bar_origin) / bar - 1e-9).ceil() * bar;
-        self.checkpoint("Add time signature change", None);
-        let song = self.project.song_mut();
-        song.signatures
-            .retain(|c| (c.tick - tick).abs() > POINT_EPSILON);
-        song.signatures.push(SignatureChange {
-            tick,
-            numerator: signature.numerator(),
-            denominator: signature.denominator(),
+        let index = self.edit(Step::quiet("Add time signature change"), |project| {
+            let song = project.song_mut();
+            song.signatures
+                .retain(|c| (c.tick - tick).abs() > POINT_EPSILON);
+            song.signatures.push(SignatureChange {
+                tick,
+                numerator: signature.numerator(),
+                denominator: signature.denominator(),
+            });
+            song.sort();
+            song.signatures
+                .iter()
+                .position(|c| c.tick == tick)
+                .unwrap_or_default()
         });
-        song.sort();
-        let index = song
-            .signatures
-            .iter()
-            .position(|c| c.tick == tick)
-            .unwrap_or_default();
         self.tempo_map_changed();
         Ok(index)
     }
@@ -258,8 +264,9 @@ impl Controller {
                 index + 1
             ));
         }
-        self.checkpoint("Remove time signature change", None);
-        self.project.song_mut().signatures.remove(index);
+        self.edit(Step::quiet("Remove time signature change"), |project| {
+            project.song_mut().signatures.remove(index);
+        });
         self.tempo_map_changed();
         Ok(())
     }
@@ -488,11 +495,11 @@ impl Controller {
         if ids.is_empty() {
             return;
         }
-        self.checkpoint("Delete clips", None);
-        for id in ids {
-            self.project.remove_clip(id);
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Delete clips"), |project| {
+            for id in ids {
+                project.remove_clip(id);
+            }
+        });
     }
 
     /// Move the clips `ids` by `ticks` on the timeline and by `tracks` rows
@@ -507,14 +514,14 @@ impl Controller {
         if moves.is_empty() {
             return Ok(());
         }
-        self.checkpoint("Move clips", None);
-        for (id, to, start) in moves {
-            if let Some((_, mut clip)) = self.project.remove_clip(id) {
-                clip.set_start(start);
-                self.project.insert_clip(to, clip);
+        self.edit(Step::graph("Move clips"), |project| {
+            for (id, to, start) in moves {
+                if let Some((_, mut clip)) = project.remove_clip(id) {
+                    clip.set_start(start);
+                    project.insert_clip(to, clip);
+                }
             }
-        }
-        self.rebuild_graph();
+        });
         Ok(())
     }
 
@@ -537,18 +544,19 @@ impl Controller {
         if places.is_empty() {
             return Ok(Vec::new());
         }
-        self.checkpoint("Copy clips", None);
-        let mut copies = Vec::new();
-        for (id, to, start) in places {
-            if let Some((_, clip)) = self.project.clip(id) {
-                let mut clip = clip.clone();
-                clip.id = self.project.new_clip_id();
-                clip.set_start(start);
-                copies.push(clip.id);
-                self.project.insert_clip(to, clip);
+        let copies = self.edit(Step::graph("Copy clips"), |project| {
+            let mut copies = Vec::new();
+            for (id, to, start) in places {
+                if let Some((_, clip)) = project.clip(id) {
+                    let mut clip = clip.clone();
+                    clip.id = project.new_clip_id();
+                    clip.set_start(start);
+                    copies.push(clip.id);
+                    project.insert_clip(to, clip);
+                }
             }
-        }
-        self.rebuild_graph();
+            copies
+        });
         Ok(copies)
     }
 
@@ -635,37 +643,35 @@ impl Controller {
             return;
         }
         gaps.sort_by(|a, b| a.1.total_cmp(&b.1));
-        self.checkpoint("Delete clips (ripple)", None);
-        for id in ids {
-            self.project.remove_clip(*id);
-        }
-        let tracks: Vec<TrackId> = self.project.tracks().iter().map(|t| t.id).collect();
-        for track in tracks {
-            let gaps: Vec<(f64, f64)> = gaps
-                .iter()
-                .filter(|g| g.0 == track)
-                .map(|g| (g.1, g.2))
-                .collect();
-            if gaps.is_empty() {
-                continue;
+        self.edit(Step::graph("Delete clips (ripple)"), |project| {
+            for id in ids {
+                project.remove_clip(*id);
             }
-            let shifts: Vec<(ClipId, f64)> = self
-                .project
-                .track(track)
-                .map(|t| {
-                    t.clips
-                        .iter()
-                        .map(|c| (c.id, gap_before(&gaps, c.start())))
-                        .filter(|(_, shift)| *shift > 0.0)
-                        .collect()
-                })
-                .unwrap_or_default();
-            for (id, shift) in shifts {
-                self.project
-                    .change_clip(id, |clip| clip.set_start((clip.start() - shift).max(0.0)));
+            let tracks: Vec<TrackId> = project.tracks().iter().map(|t| t.id).collect();
+            for track in tracks {
+                let gaps: Vec<(f64, f64)> = gaps
+                    .iter()
+                    .filter(|g| g.0 == track)
+                    .map(|g| (g.1, g.2))
+                    .collect();
+                if gaps.is_empty() {
+                    continue;
+                }
+                let shifts: Vec<(ClipId, f64)> = project
+                    .track(track)
+                    .map(|t| {
+                        t.clips
+                            .iter()
+                            .map(|c| (c.id, gap_before(&gaps, c.start())))
+                            .filter(|(_, shift)| *shift > 0.0)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                for (id, shift) in shifts {
+                    project.change_clip(id, |clip| clip.set_start((clip.start() - shift).max(0.0)));
+                }
             }
-        }
-        self.rebuild_graph();
+        });
     }
 
     /// Move the clips `ids` by `ticks` on their tracks, and the later clips of
@@ -746,16 +752,16 @@ impl Controller {
             return Vec::new();
         };
         let shift = end - start;
-        self.checkpoint("Duplicate clips", None);
-        let mut copies = Vec::new();
-        for (track, mut clip) in clips {
-            clip.id = self.project.new_clip_id();
-            clip.set_start(clip.start() + shift);
-            copies.push(clip.id);
-            self.project.insert_clip(track, clip);
-        }
-        self.rebuild_graph();
-        copies
+        self.edit(Step::graph("Duplicate clips"), |project| {
+            let mut copies = Vec::new();
+            for (track, mut clip) in clips {
+                clip.id = project.new_clip_id();
+                clip.set_start(clip.start() + shift);
+                copies.push(clip.id);
+                project.insert_clip(track, clip);
+            }
+            copies
+        })
     }
 
     // --- Groove pool ---
@@ -772,10 +778,12 @@ impl Controller {
                 index + 1
             )
         })?;
-        self.checkpoint("Add groove", None);
-        let grooves = &mut self.project.song_mut().grooves;
-        grooves.push(groove);
-        Ok(grooves.len() - 1)
+        let index = self.edit(Step::quiet("Add groove"), |project| {
+            let grooves = &mut project.song_mut().grooves;
+            grooves.push(groove);
+            grooves.len() - 1
+        });
+        Ok(index)
     }
 
     /// Make a groove from the notes of a MIDI clip on a grid of `base` ticks
@@ -800,10 +808,12 @@ impl Controller {
         let name = format!("Groove {}", self.project.song().grooves.len() + 1);
         let groove = Groove::extract(&name, midi.notes(), base, steps)
             .ok_or("The clip has no notes near the grid.")?;
-        self.checkpoint("Extract groove", None);
-        let grooves = &mut self.project.song_mut().grooves;
-        grooves.push(groove);
-        Ok(grooves.len() - 1)
+        let index = self.edit(Step::quiet("Extract groove"), |project| {
+            let grooves = &mut project.song_mut().grooves;
+            grooves.push(groove);
+            grooves.len() - 1
+        });
+        Ok(index)
     }
 
     /// Remove the groove at `index` from the groove pool.
@@ -818,8 +828,9 @@ impl Controller {
                 index + 1
             ));
         }
-        self.checkpoint("Remove groove", None);
-        self.project.song_mut().grooves.remove(index);
+        self.edit(Step::quiet("Remove groove"), |project| {
+            project.song_mut().grooves.remove(index);
+        });
         Ok(())
     }
 

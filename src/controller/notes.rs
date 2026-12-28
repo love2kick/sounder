@@ -191,7 +191,7 @@ impl Controller {
             position: place.position,
             track: place.track,
             time: now_seconds(),
-            by_agent: self.agent_editing,
+            by_agent: self.agents.is_editing(),
         });
         self.notes.revision += 1;
         Ok(id)
@@ -247,7 +247,7 @@ impl Controller {
     pub fn remove_note(&mut self, id: u32) -> Result<ProjectNote, String> {
         let index = self.note_index(id)?;
         let note = &self.notes.list[index];
-        if self.agent_editing && !note.by_agent && !note.done {
+        if self.agents.is_editing() && !note.by_agent && !note.done {
             return Err(format!(
                 "Note {id} of the person is open. Set it to done, or ask the person."
             ));
@@ -460,7 +460,7 @@ mod tests {
     fn an_agent_cannot_remove_an_open_note_of_the_person() {
         let mut c = offline_controller();
         c.add_note("mine", NotePlace::default()).unwrap();
-        c.agent_editing = true;
+        c.agents.set_editing(true);
         let own = c.add_note("found", NotePlace::default()).unwrap();
         assert!(c.notes()[1].by_agent && !c.notes()[0].by_agent);
         assert!(c.remove_note(1).is_err());

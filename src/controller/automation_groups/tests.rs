@@ -207,9 +207,9 @@ fn the_last_moved_parameter_is_from_the_user() {
     c.set_channel(channel, sounder_engine::ChannelParam::Mute(true))
         .unwrap();
     assert_eq!(c.last_moved(channel), first, "a mute does not count");
-    c.agent_editing = true;
+    c.agents.set_editing(true);
     c.set_instrument_param(track, 1, 0.5).unwrap();
-    c.agent_editing = false;
+    c.agents.set_editing(false);
     assert_eq!(c.last_moved(channel), first, "an agent does not count");
     let eq = insert(&mut c, channel, DeviceKind::Eq);
     c.set_device_param(eq, 0, 200.0).unwrap();

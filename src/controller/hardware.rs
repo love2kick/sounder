@@ -10,6 +10,7 @@ use sounder_engine::{DeviceId, DeviceKind, impulses};
 use sounder_io::import::{ImportedAudio, ImportedSource};
 use sounder_model::{InstrumentKind, SampleZone, SamplerSample, TrackId};
 
+use super::undo::Step;
 use super::{Controller, NoticeKind, file_name};
 use crate::importer::ImportKind;
 
@@ -77,30 +78,26 @@ impl Controller {
             zone.sample = used.iter().position(|&i| i == zone.sample).unwrap_or(0);
         }
         let samples: Vec<PathBuf> = used.iter().map(|&i| files[i].clone()).collect();
-        self.checkpoint("Load sample folder", None);
-        if let Some(instrument) = self
-            .project
-            .track_mut(track)
-            .and_then(|t| t.instrument.as_mut())
-        {
-            instrument.samples = samples
-                .iter()
-                .map(|file| {
-                    Some(SamplerSample {
-                        // A placeholder until the import: the engine plays no buffer of another rate.
-                        buffer: std::sync::Arc::new(sounder_core::buffer::AudioBuffer::new(
-                            1,
-                            Vec::new(),
-                        )),
-                        file: Some(file.clone()),
-                        warp: None,
-                        render: None,
+        self.edit(Step::graph("Load sample folder"), |project| {
+            if let Some(instrument) = project.track_mut(track).and_then(|t| t.instrument.as_mut()) {
+                instrument.samples = samples
+                    .iter()
+                    .map(|file| {
+                        Some(SamplerSample {
+                            // A placeholder until the import: the engine plays no buffer of another rate.
+                            buffer: std::sync::Arc::new(sounder_core::buffer::AudioBuffer::new(
+                                1,
+                                Vec::new(),
+                            )),
+                            file: Some(file.clone()),
+                            warp: None,
+                            render: None,
+                        })
                     })
-                })
-                .collect();
-            instrument.zones = zones.clone();
-        }
-        self.rebuild_graph();
+                    .collect();
+                instrument.zones = zones.clone();
+            }
+        });
         for (index, file) in samples.into_iter().enumerate() {
             // Without an audio output the file waits for its start.
             let _ = self.start_project_import(file, ImportKind::ReloadSample(track, index));
@@ -146,15 +143,16 @@ impl Controller {
                 ));
             }
         }
-        self.checkpoint("Sampler zones", Some(&format!("zones {track}")));
-        if let Some(instrument) = self
-            .project
-            .track_mut(track)
-            .and_then(|t| t.instrument.as_mut())
-        {
-            instrument.zones = zones;
-        }
-        self.rebuild_graph();
+        self.edit(
+            Step::graph("Sampler zones").merge(format!("zones {track}")),
+            |project| {
+                if let Some(instrument) =
+                    project.track_mut(track).and_then(|t| t.instrument.as_mut())
+                {
+                    instrument.zones = zones;
+                }
+            },
+        );
         Ok(())
     }
 
@@ -183,11 +181,11 @@ impl Controller {
         if kind != Some(DeviceKind::Convolution) {
             return Err("Drop the impulse file on a convolution reverb.".to_owned());
         }
-        self.checkpoint("Impulse", None);
-        if let Some(model) = self.project.device_mut(device) {
-            model.impulse = file;
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Impulse"), |project| {
+            if let Some(model) = project.device_mut(device) {
+                model.impulse = file;
+            }
+        });
         Ok(())
     }
 

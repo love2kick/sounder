@@ -20,7 +20,7 @@ use sounder_plugin::PluginFolders;
 use crate::browser::sort::SortOrder;
 use crate::browser::uses::Uses;
 use crate::candidates::MAX_CANDIDATES;
-use crate::controller::MonitorChoices;
+use crate::monitor_choices::{DEFAULT_DIM, MonitorChoices};
 
 /// The name of the settings file.
 const FILE_NAME: &str = "settings.ron";
@@ -737,7 +737,7 @@ impl Default for Settings {
             cue_output: false,
             cue_volume: 0.0,
             preview_loudness: true,
-            dim_level: crate::controller::DEFAULT_DIM,
+            dim_level: DEFAULT_DIM,
             reference_files: Vec::new(),
             reference_match: true,
             listening_time_after: Some(60),

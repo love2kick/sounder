@@ -35,9 +35,6 @@ const SCAN_TIMEOUT: Duration = Duration::from_secs(10);
 /// The name of the scan cache file in the cache folder.
 const SCAN_CACHE_NAME: &str = "clap-scan.ron";
 
-/// The longest time from the insert of a plugin to its window.
-const NEW_WINDOW_WAIT: Duration = Duration::from_secs(10);
-
 /// The label of the undo step of an edit in a plugin window.
 const PLUGIN_EDIT: &str = "Plugin parameter";
 
@@ -532,24 +529,24 @@ impl Controller {
         let mut new = self.plugin_list();
         new.retain(|plugin| !before.contains(plugin));
         if let [(owner, _)] = new[..] {
-            self.new_plugin_window = Some((owner, Instant::now()));
+            self.plugin_links.ask_window(owner, Instant::now());
         }
     }
 
     /// Open the window that [`Self::open_new_plugin_window`] asked for, if its plugin runs now.
     fn open_waiting_window(&mut self) {
-        let Some((owner, since)) = self.new_plugin_window else {
+        let Some((owner, too_late)) = self.plugin_links.asked_window() else {
             return;
         };
         // The project decides: a removed plugin runs until its graph is gone.
         // A plugin that starts much later would open its window by surprise.
-        if self.plugin_ref(owner).is_none() || since.elapsed() > NEW_WINDOW_WAIT {
-            self.new_plugin_window = None;
+        if self.plugin_ref(owner).is_none() || too_late {
+            self.plugin_links.forget_window();
         } else if self.plugin_status(owner) == Some(PluginStatus::Running)
             // The process of a VST3 plugin tells a moment later that it has a window.
             && self.plugin_has_window(owner)
         {
-            self.new_plugin_window = None;
+            self.plugin_links.forget_window();
             if let Err(error) = self.open_plugin_window(owner) {
                 self.notice(NoticeKind::Error, error);
             }
@@ -766,11 +763,11 @@ impl Controller {
         let key = (owner, change.index);
         let value = match change.edit {
             ParamEdit::Begin => {
-                self.plugin_edits.insert(key, false);
+                self.plugin_links.begin_drag(key);
                 return;
             }
             ParamEdit::End => {
-                self.plugin_edits.remove(&key);
+                self.plugin_links.end_drag(key);
                 return;
             }
             ParamEdit::Value(value) => value,
@@ -781,7 +778,7 @@ impl Controller {
         if old.is_none_or(|old| old == value) {
             return;
         }
-        let held = self.plugin_edits.get(&key).copied();
+        let held = self.plugin_links.drag_has_step(key);
         // A change in the window of a plugin that a person tries is a part of the try.
         let tried = self.is_tried_plugin(owner);
         let by_person = !tried && (held.is_some() || self.plugins.window_open(owner));
@@ -790,7 +787,7 @@ impl Controller {
             Some(true) => self.project.touch(),
             Some(false) => {
                 self.checkpoint(PLUGIN_EDIT, None);
-                self.plugin_edits.insert(key, true);
+                self.plugin_links.keep_drag_step(key);
             }
             // A plugin without press and release, or a preset in its window:
             // changes that follow each other are one step.
@@ -945,7 +942,7 @@ impl Controller {
                 self.plugins.retire(owner);
             }
             // New instances start with the project values: send the automation again.
-            self.synced_automation.clear();
+            self.plugin_links.forget_synced();
             self.rebuild_graph();
         }
         self.sync_automated_plugins();
@@ -993,7 +990,7 @@ impl Controller {
             }
         }
         for ((owner, index), value) in values {
-            if self.synced_automation.insert((owner, index), value) != Some(value) {
+            if self.plugin_links.sync((owner, index), value) {
                 self.plugins.sync_param(owner, index, value);
             }
         }

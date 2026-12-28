@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use sounder_engine::{Command, EngineSettings, LaneStatus, TrackId, WorkerPool};
+use sounder_engine::{Command, EngineSettings, LaneStatus, TrackId};
 use sounder_io::audio::OutputRequest;
 use sounder_model::{DeviceModel, History, Project};
 use sounder_plugin::{Catalog, PluginHost};
@@ -77,12 +77,12 @@ mod notices;
 mod pad_pictures;
 mod patches;
 mod play_source;
+mod plugin_links;
 mod plugins;
 mod presets;
 mod preview;
 mod project;
 mod racks;
-mod realtime;
 mod route;
 mod routing;
 mod sampler_warp;
@@ -103,16 +103,18 @@ mod track_presets;
 mod tracks;
 mod transport;
 mod try_sound;
+mod undo;
 mod usual_params;
 mod warp_queue;
 mod waves;
 pub mod zone_pictures;
 mod zones;
 
-use audio_output::{DEFAULT_DEVICE_CHECK_INTERVAL, RunningAudio};
-use realtime::Realtime;
 use transport::TempoKey;
 
+pub use crate::choices::{DeviceChoice, InstrumentChoice};
+pub use crate::importer::RenderRegion;
+pub use crate::monitor_choices::DIM_LEVELS;
 pub use arrange_lines::{ArrangeError, ArrangePlace, GridPart};
 pub use audio_output::output_devices;
 pub use automation::{ClipRef, TargetInfo, ValueScale};
@@ -122,7 +124,6 @@ pub use automation_groups::{AutomationGroup, AutomationParam, ChannelPart, Targe
 pub use browser::Place;
 pub use clipboard::{bars_text, clips_word};
 pub use clips::MAX_CLIP_BARS;
-pub use devices::DeviceChoice;
 pub use drop_plan::DropPlan;
 pub use drums::PadUse;
 pub use feedback::VoiceTime;
@@ -132,12 +133,11 @@ pub use midi::{LearnTarget, midi_inputs, midi_outputs};
 pub use midi_record::RecordLength;
 pub use midi_tools::{DEFAULT_SCALE, Generator, NoteTool};
 pub use mixing::{
-    RangeBounce, RenderMode, RenderRegion, Stem, TrackDrop, live_project, live_tracks,
-    rest_project, stem_project,
+    RangeBounce, RenderMode, Stem, TrackDrop, live_project, live_tracks, rest_project, stem_project,
 };
 
 pub use modulation::{ModulationView, is_bipolar};
-pub use monitor::{DEFAULT_DIM, DIM_LEVELS, LoadedReference, MonitorChoices, REFERENCE_STEP};
+pub use monitor::{LoadedReference, REFERENCE_STEP};
 pub use notes::NotePlace;
 pub use notices::{Notice, NoticeKind};
 pub use patches::PatchOwner;
@@ -158,7 +158,7 @@ pub use routing::KEYBOARD_PORT_NAME;
 pub use shapes::{AutomationShape, ScaleFrom, ShapeEdit};
 pub use surfaces::open_surface_index;
 pub use track_place::NewPlace;
-pub use tracks::{InstrumentChoice, NewTrack};
+pub use tracks::NewTrack;
 pub use try_sound::{TriedSample, Try, TryRequest, TrySound, TryView};
 
 /// The time for the fade-out before the output stops. It is longer than the engine
@@ -167,7 +167,8 @@ const FADE_OUT: Duration = Duration::from_millis(60);
 
 /// The controller. See the module documentation.
 pub struct Controller {
-    request: OutputRequest,
+    /// The audio output and its threads.
+    output: audio_output::Output,
     /// The engine state that the user set and the last known play position.
     /// A new engine starts with these values.
     settings: EngineSettings,
@@ -185,22 +186,9 @@ pub struct Controller {
     side_listening: Option<sounder_engine::DeviceId>,
     /// The mix: tracks, return tracks, master. A new render graph comes from it.
     project: Project,
-    audio: Option<RunningAudio>,
-    /// The highest output peak since the last [`Controller::take_peak`].
-    peak: f32,
-    /// The gain of the cue output (channels 3 and 4), or `None` for off.
-    cue: Option<f32>,
-    /// The lowest limiter gain since the last [`Controller::take_peak`].
-    limiter_gain: f32,
-    /// The lowest limiter gain since the last [`Controller::take_recent_limiter_gain`].
-    recent_limiter_gain: f32,
-    meters: Meters,
+    levels: levels::Levels,
     /// The last session state of each track from the engine.
     session: HashMap<TrackId, LaneStatus>,
-    xruns: u64,
-    /// The time of the next try to open the output. `None` if the output runs.
-    restart_at: Option<Instant>,
-    next_default_check: Instant,
     importer: Importer,
     /// Asks the window for a frame (see [`Controller::wake`]).
     wake: sounder_core::wake::Wake,
@@ -241,24 +229,14 @@ pub struct Controller {
     tempo_tools: control::TempoTools,
     /// The undo and redo history of the project.
     history: History,
-    /// The tracks, clips and devices that an agent changed (see `agent_marks`).
-    agent_marks: agent_marks::AgentMarks,
-    /// Tells if a tool call of an agent runs now.
-    agent_editing: bool,
-    /// Who started the transport.
-    play_owner: agent_marks::PlayOwner,
+    /// The marks of the agent edits and the owner of the transport.
+    agents: agent_marks::Agents,
     /// The name of the last preset that each plugin loaded or saved.
     preset_names: HashMap<sounder_plugin::Owner, String>,
     /// The track preset for new MIDI tracks, from the settings.
     default_midi_track: Option<PathBuf>,
-    /// The automated plugin values that the VST3 controllers have, by owner and
-    /// parameter index (see [`Controller::sync_automated_plugins`]).
-    synced_automation: HashMap<(sounder_plugin::Owner, usize), f32>,
-    /// The controls that the user holds in plugin windows (owner and parameter
-    /// index), and if the drag has its undo step already.
-    plugin_edits: HashMap<(sounder_plugin::Owner, usize), bool>,
-    /// The new plugin whose window opens when it runs, and the time of the insert.
-    new_plugin_window: Option<(sounder_plugin::Owner, Instant)>,
+    /// The drags, the automated values and the new window of the plugins.
+    plugin_links: plugin_links::PluginLinks,
     timeline: timeline::TimelineState,
     automation: automation::AutomationState,
     /// The project file, the autosave and the export.
@@ -268,10 +246,6 @@ pub struct Controller {
     /// The plugin instances of the project.
     plugins: PluginHost,
     plugin_scan: plugins::PluginScan,
-    /// The worker threads for the tracks, or `None` for the audio thread only.
-    pool: Option<Arc<WorkerPool>>,
-    /// The real-time priority of the audio thread and the workers.
-    realtime: Realtime,
     load: CpuLoad,
     /// The transport commands that wait for the engine.
     link: engine_link::EngineLink,
@@ -287,9 +261,7 @@ pub struct Controller {
     /// The browser items that the person or an agent put aside.
     candidates: Candidates,
     /// The sound that a person tries, and its phrase.
-    trying: Option<Try>,
-    phrase: Option<try_sound::Phrase>,
-    try_loads: try_sound::TryLoads,
+    tries: try_sound::TryState,
     /// The renders and the frozen tracks.
     mix: mixing::MixState,
     edits: edits::EditState,
@@ -306,7 +278,7 @@ impl Controller {
     pub fn new(request: OutputRequest, importer: Importer, plugin_cache: Option<PathBuf>) -> Self {
         let wake = sounder_core::wake::Wake::new();
         let mut controller = Self {
-            request,
+            output: audio_output::Output::new(request),
             settings: EngineSettings::default(),
             eq: eq::EqState::default(),
             distortion: distortion::DistortionState::default(),
@@ -315,16 +287,8 @@ impl Controller {
             side_listening: None,
             analyzers: analyzers::Analyzers::default(),
             project: Project::new(),
-            audio: None,
-            peak: 0.0,
-            cue: None,
-            limiter_gain: 1.0,
-            recent_limiter_gain: 1.0,
-            meters: Meters::default(),
+            levels: levels::Levels::default(),
             session: HashMap::new(),
-            xruns: 0,
-            restart_at: None,
-            next_default_check: Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL,
             importer,
             pad_pictures: pad_pictures::PadPictures::new(wake.clone()).into(),
             zone_pictures: zone_pictures::ZonePictures::new(wake.clone()).into(),
@@ -334,9 +298,7 @@ impl Controller {
             wake: wake.clone(),
             tempo_cache: std::sync::Mutex::new(None),
             notices: Vec::new(),
-            agent_marks: agent_marks::AgentMarks::default(),
-            agent_editing: false,
-            play_owner: agent_marks::PlayOwner::Person,
+            agents: agent_marks::Agents::default(),
             midi: MidiIo::new(),
             record: midi_record::RecordState::default(),
             located: None,
@@ -353,16 +315,12 @@ impl Controller {
             history: History::new(),
             preset_names: HashMap::new(),
             default_midi_track: None,
-            synced_automation: HashMap::new(),
-            plugin_edits: HashMap::new(),
-            new_plugin_window: None,
+            plugin_links: plugin_links::PluginLinks::default(),
             timeline: timeline::TimelineState::new(default_record_dir()),
             automation: automation::AutomationState::default(),
             file: project::ProjectState::default(),
             plugins: PluginHost::new(Catalog::default()),
             plugin_scan: plugins::PluginScan::new(plugin_cache),
-            pool: None,
-            realtime: Realtime::default(),
             load: CpuLoad::default(),
             link: engine_link::EngineLink::default(),
             scenes: scenes::SceneState::default(),
@@ -372,9 +330,7 @@ impl Controller {
             preview: browser::PreviewState::default(),
             monitor: monitor::MonitorControl::default(),
             candidates: Candidates::default(),
-            trying: None,
-            phrase: None,
-            try_loads: try_sound::TryLoads::default(),
+            tries: try_sound::TryState::default(),
             mix: mixing::MixState::default(),
             edits: edits::EditState::default(),
             notes: notes::ProjectNotes::default(),
@@ -417,14 +373,10 @@ impl Controller {
         // A stop of the transport ends all automation touches.
         self.end_touches(!self.settings.playing);
 
-        if self.restart_at.is_some_and(|at| Instant::now() >= at) {
+        if self.output.is_restart_due() {
             self.try_restart();
         }
-
-        if Instant::now() >= self.next_default_check {
-            self.next_default_check = Instant::now() + DEFAULT_DEVICE_CHECK_INTERVAL;
-            self.follow_default_device();
-        }
+        self.follow_default_device();
     }
 
     /// The signal that the engine and the MIDI input use to wake the
@@ -438,8 +390,7 @@ impl Controller {
     /// commands that wait for the engine, the "Wait" of the Play button, or the notes
     /// of a try.
     pub fn next_due(&self) -> Option<Instant> {
-        let phrase = self.phrase.as_ref().and_then(|phrase| phrase.due());
-        [self.restart_at, self.link_due(), phrase]
+        [self.output.restart_at(), self.link_due(), self.tries.due()]
             .into_iter()
             .flatten()
             .min()
@@ -464,10 +415,10 @@ impl Controller {
         if self.settings.playing {
             self.send(Command::Stop);
         }
-        if self.audio.is_some() {
+        if self.output.is_running() {
             thread::sleep(FADE_OUT);
         }
-        drop(self.audio.take());
+        self.output.close();
         // A clean stop: no recovery is necessary at the next start.
         self.remove_autosave_at_stop();
         tracing::info!("Sounder stopped");

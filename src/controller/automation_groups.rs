@@ -411,7 +411,7 @@ impl Controller {
 
     /// Keep `target` as the parameter of `channel` that the user moved last.
     pub(super) fn note_moved(&mut self, channel: ChannelTarget, target: AutomationTarget) {
-        if !self.agent_editing && target != AutomationTarget::Mute {
+        if !self.agents.is_editing() && target != AutomationTarget::Mute {
             self.automation.moved.insert(channel, target);
         }
     }

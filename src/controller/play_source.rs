@@ -134,10 +134,10 @@ impl Controller {
             return None;
         }
         let beat = f64::from(self.play_signature().ticks_per_beat());
-        let (ticks, speed) = match (&self.audio, self.sample_rate()) {
-            (Some(audio), Some(rate)) => audible(
+        let (ticks, speed) = match self.sample_rate() {
+            Some(rate) => audible(
                 &self.timeline.timings,
-                audio.output.latency_nanos(),
+                self.output.latency_nanos(),
                 rate,
                 beat,
                 self.midi.clock().now(),

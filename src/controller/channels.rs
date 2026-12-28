@@ -4,6 +4,7 @@ use sounder_engine::{ChannelParam, ChannelTarget, Command, ReturnId, TrackId};
 use sounder_model::AutomationTarget;
 
 use super::Controller;
+use super::undo::Step;
 
 impl Controller {
     /// Change a value of a mixer channel.
@@ -116,11 +117,11 @@ impl Controller {
         if channel.solo_safe == safe {
             return Ok(());
         }
-        self.checkpoint("Solo safe", None);
-        if let Some(model) = self.project.channel_mut(target) {
-            model.solo_safe = safe;
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Solo safe"), |project| {
+            if let Some(model) = project.channel_mut(target) {
+                model.solo_safe = safe;
+            }
+        });
         Ok(())
     }
 
@@ -131,10 +132,9 @@ impl Controller {
         } else {
             name.to_owned()
         };
-        self.checkpoint("Add return track", None);
-        let id = self.project.add_return(name);
-        self.rebuild_graph();
-        id
+        self.edit(Step::graph("Add return track"), |project| {
+            project.add_return(name)
+        })
     }
 
     /// Remove a return track and all sends to it.

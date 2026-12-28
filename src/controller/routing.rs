@@ -13,6 +13,7 @@ use sounder_engine::{
 use sounder_io::midi::MidiPort;
 use sounder_model::{MidiInputRoute, MidiOutputRoute, Monitor};
 
+use super::undo::Step;
 use super::{Controller, NoticeKind};
 use crate::midi_io::KEYBOARD_PORT;
 
@@ -152,11 +153,11 @@ impl Controller {
         let before = self.project.track(track).and_then(|t| t.midi_input.track);
         self.project.set_midi_input_track(track, route.track)?;
         self.project.set_midi_input_track(track, before)?;
-        self.checkpoint("MIDI input", None);
-        if let Some(model) = self.project.track_mut(track) {
-            model.midi_input = route;
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("MIDI input"), |project| {
+            if let Some(model) = project.track_mut(track) {
+                model.midi_input = route;
+            }
+        });
         Ok(())
     }
 
@@ -174,11 +175,11 @@ impl Controller {
             return Err("A MIDI channel is from 1 to 16.".into());
         }
         self.midi_track(track)?;
-        self.checkpoint("MIDI output", None);
-        if let Some(model) = self.project.track_mut(track) {
-            model.midi_output = route;
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("MIDI output"), |project| {
+            if let Some(model) = project.track_mut(track) {
+                model.midi_output = route;
+            }
+        });
         Ok(())
     }
 

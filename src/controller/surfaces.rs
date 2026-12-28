@@ -602,7 +602,7 @@ impl Controller {
                 }
             }
             state.peaks[strip] = self
-                .meters
+                .meters()
                 .levels
                 .get(&ChannelTarget::Track(track.id))
                 .map_or(0.0, |l| l.peak[0].max(l.peak[1]));

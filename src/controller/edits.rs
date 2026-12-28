@@ -14,8 +14,8 @@ use sounder_model::{
 };
 
 use super::mixing::{chrono_stamp, sanitize};
-use super::tracks::{InstrumentChoice, NewTrack};
-use super::{Controller, NoticeKind};
+use super::undo::Step;
+use super::{Controller, InstrumentChoice, NewTrack, NoticeKind};
 use crate::audio_edit::{self, SliceMode};
 use crate::importer::{ClipPlacement, ImportKind};
 
@@ -166,37 +166,31 @@ impl Controller {
             .min_by(|a, b| a.start().total_cmp(&b.start()))
             .map(|c| c.id)
             .ok_or("No audio clip starts directly after this clip.")?;
-        self.checkpoint("Crossfade", None);
-        let half = ticks.max(MIN_CLIP_TICKS) / 2.0;
-        let boundary = self
-            .project
-            .clip(next)
-            .map_or(end, |(_, c)| c.start())
-            .min(end);
-        if (end - boundary).abs() < 1.0 {
-            self.project
-                .change_clip(id, |c| c.trim_end(boundary + half, tempo));
-            self.project
-                .change_clip(next, |c| c.trim_start(boundary - half, tempo));
-        }
-        let overlap = match (self.project.clip(id), self.project.clip(next)) {
-            (Some((_, a)), Some((_, b))) => (a.end(tempo) - b.start()).max(0.0),
-            _ => 0.0,
-        };
-        let set_fade = |clip: &mut TimelineClip, out: bool| {
-            if let TimelineContent::Audio(audio) = &mut clip.content {
-                let frames =
-                    (overlap * frames_per_tick(audio.clip.sample_rate, tempo)).round() as u32;
-                if out {
-                    audio.clip.params.fade_out = frames;
-                } else {
-                    audio.clip.params.fade_in = frames;
-                }
+        self.edit(Step::graph("Crossfade"), |project| {
+            let half = ticks.max(MIN_CLIP_TICKS) / 2.0;
+            let boundary = project.clip(next).map_or(end, |(_, c)| c.start()).min(end);
+            if (end - boundary).abs() < 1.0 {
+                project.change_clip(id, |c| c.trim_end(boundary + half, tempo));
+                project.change_clip(next, |c| c.trim_start(boundary - half, tempo));
             }
-        };
-        self.project.change_clip(id, |c| set_fade(c, true));
-        self.project.change_clip(next, |c| set_fade(c, false));
-        self.rebuild_graph();
+            let overlap = match (project.clip(id), project.clip(next)) {
+                (Some((_, a)), Some((_, b))) => (a.end(tempo) - b.start()).max(0.0),
+                _ => 0.0,
+            };
+            let set_fade = |clip: &mut TimelineClip, out: bool| {
+                if let TimelineContent::Audio(audio) = &mut clip.content {
+                    let frames =
+                        (overlap * frames_per_tick(audio.clip.sample_rate, tempo)).round() as u32;
+                    if out {
+                        audio.clip.params.fade_out = frames;
+                    } else {
+                        audio.clip.params.fade_in = frames;
+                    }
+                }
+            };
+            project.change_clip(id, |c| set_fade(c, true));
+            project.change_clip(next, |c| set_fade(c, false));
+        });
         Ok(())
     }
 
@@ -569,11 +563,11 @@ impl Controller {
         if !self.project.track(track).is_some_and(|t| !t.is_midi()) {
             return Err(format!("Track {track} is not an audio track."));
         }
-        self.checkpoint("Input channels", None);
-        if let Some(model) = self.project.track_mut(track) {
-            model.routing.external = input;
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Input channels"), |project| {
+            if let Some(model) = project.track_mut(track) {
+                model.routing.external = input;
+            }
+        });
         Ok(())
     }
 
@@ -618,8 +612,9 @@ impl Controller {
         {
             return Err(format!("Track {track} has no take {}.", lane + 1));
         }
-        self.checkpoint("Remove take", None);
-        self.project.remove_take(track, lane);
+        self.edit(Step::quiet("Remove take"), |project| {
+            project.remove_take(track, lane);
+        });
         Ok(())
     }
 }

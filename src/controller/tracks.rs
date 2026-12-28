@@ -7,7 +7,8 @@ use sounder_model::{AutomationLane, AutomationTarget, InstrumentModel};
 
 use super::devices::same_device;
 use super::midi::default_instrument;
-use super::{Controller, NewPlace};
+use super::undo::Step;
+use super::{Controller, InstrumentChoice, NewPlace};
 use crate::controller::LearnTarget;
 
 /// Give the automation lanes of classic synth parameters the parameter of the
@@ -19,15 +20,6 @@ fn remap_instrument_lanes(lanes: &mut Vec<AutomationLane>) {
             .is_some(),
         _ => true,
     });
-}
-
-/// An instrument for a MIDI track: a built-in instrument or a CLAP plugin.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum InstrumentChoice {
-    /// A built-in instrument with default values.
-    Builtin(InstrumentKind),
-    /// A CLAP instrument (plugin ID).
-    Plugin(String),
 }
 
 /// A new track.
@@ -131,10 +123,11 @@ impl Controller {
         if track.name == name {
             return Ok(());
         }
-        self.checkpoint("Rename track", None);
-        if let Some(track) = self.project.track_mut(id) {
-            track.name = name.to_owned();
-        }
+        self.edit(Step::quiet("Rename track"), |project| {
+            if let Some(track) = project.track_mut(id) {
+                track.name = name.to_owned();
+            }
+        });
         Ok(())
     }
 
@@ -148,10 +141,11 @@ impl Controller {
         self.project
             .track(id)
             .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
-        self.checkpoint("Track color", None);
-        if let Some(track) = self.project.track_mut(id) {
-            track.color = color;
-        }
+        self.edit(Step::quiet("Track color"), |project| {
+            if let Some(track) = project.track_mut(id) {
+                track.color = color;
+            }
+        });
         Ok(())
     }
 

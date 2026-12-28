@@ -27,6 +27,30 @@ use crate::preview_level::PreviewLevel;
 /// The longest reference in seconds: 12 minutes. All of it stays in memory.
 pub const MAX_REFERENCE_SECONDS: u32 = 12 * 60;
 
+/// The place of a MIDI clip on the timeline of a track that renders. The
+/// render of a freeze becomes one audio clip for each place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RenderRegion {
+    /// The start in ticks.
+    pub start: f64,
+    /// The name of the clip.
+    pub name: String,
+    /// The color index of the clip, or `None` for the color of the track.
+    pub color: Option<u8>,
+    /// The first frame of the clip in the render.
+    pub from: u64,
+    /// The frame after the clip end in the render.
+    pub to: u64,
+    /// The frame after the tail: the last frame over the silence level before
+    /// the next clip, at least `to`. The render thread finds it.
+    pub end: u64,
+    /// The short file of the clip and its tail (D94), or `None` before the
+    /// render thread writes it. Its frames start at `from`.
+    pub file: Option<PathBuf>,
+    /// The fade at the end of the audio clip in frames.
+    pub fade_out: u32,
+}
+
 /// What to do with the result of an import.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ImportKind {
@@ -87,7 +111,7 @@ pub enum ImportKind {
         slot: Option<(usize, bool, SlotTemplate)>,
         /// The places of the MIDI clips on the timeline: each gets one audio
         /// clip. Empty for one clip from the start (a bounce).
-        regions: Vec<crate::controller::RenderRegion>,
+        regions: Vec<RenderRegion>,
     },
     /// Put the audio into all clips and slots of the file: a project load.
     /// The clips have placeholder audio and the settings from the project file.

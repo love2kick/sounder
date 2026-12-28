@@ -15,7 +15,7 @@ use sounder_plugin::Owner;
 
 use super::mods::ModOwner;
 use super::{Controller, DeviceChoice, InstrumentChoice, NewTrack, NoticeKind};
-use crate::browser::BrowserItem;
+use crate::browser::{BrowserItem, ScanInput};
 use crate::candidates::Candidates;
 use crate::importer::ImportKind;
 use crate::presets;
@@ -110,6 +110,26 @@ pub(super) fn place_track(place: Place) -> Option<TrackId> {
         | Place::After(track)
         | Place::Replace(Owner::Instrument(track)) => Some(track),
         _ => None,
+    }
+}
+
+impl ScanInput {
+    /// Give the scan input for the plugins of a controller, the preset
+    /// folders, the demo folder and the user folders `folders`.
+    pub fn new(controller: &Controller, folders: Vec<PathBuf>) -> Self {
+        let catalog = controller.plugin_catalog();
+        Self {
+            plugins: catalog
+                .effects()
+                .chain(catalog.instruments())
+                .cloned()
+                .collect(),
+            factory_presets: presets::factory_root(),
+            user_presets: presets::user_root(),
+            demo: crate::demo::find_dir(),
+            impulses: crate::impulses::find_dir(),
+            folders,
+        }
     }
 }
 

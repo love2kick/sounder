@@ -374,10 +374,10 @@ fn the_phrase_of_a_kit_waits_for_its_samples() {
         .unwrap();
     c.try_sound(request(BrowserItem::Kit(kit), Place::After(track)))
         .unwrap();
-    let loads = |c: &Controller| c.phrase.as_ref().is_some_and(|p| p.start.is_none());
+    let loads = |c: &Controller| c.tries.phrase.as_ref().is_some_and(|p| p.start.is_none());
     assert!(!loads(&c) || notes(&c) == 0, "a note before the samples");
     let start = Instant::now();
-    while c.phrase.is_some() {
+    while c.tries.phrase.is_some() {
         assert!(
             start.elapsed() < Duration::from_secs(20),
             "the phrase hangs"
@@ -591,7 +591,7 @@ fn a_tried_sample_plays_one_hit_only_without_the_pattern() {
     let (mut c, track) = drum_song(&tones);
     let place = Place::Pad(track, 0);
     let play = |c: &mut Controller| {
-        while c.phrase.is_some() {
+        while c.tries.phrase.is_some() {
             c.tick();
             std::thread::sleep(Duration::from_millis(5));
         }

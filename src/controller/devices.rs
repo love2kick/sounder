@@ -15,19 +15,10 @@ use sounder_engine::{
 use sounder_model::{AutomationTarget, ChainRef, DeviceModel, PluginRef};
 use sounder_plugin::Owner;
 
-use super::Controller;
+use super::{Controller, DeviceChoice};
 
 /// The most favorite parameters of one plugin.
 pub const MAX_FAVORITES: usize = 8;
-
-/// An effect device: a built-in effect or a CLAP plugin effect.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DeviceChoice {
-    /// A built-in effect with default values.
-    Builtin(DeviceKind),
-    /// A CLAP effect (plugin ID).
-    Plugin(String),
-}
 
 impl Controller {
     /// Insert a device with default values at `position` (from 0) in the chain

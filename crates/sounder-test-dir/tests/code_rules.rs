@@ -26,7 +26,7 @@ const SLACK: usize = 50;
 const FUNCTION_LIMIT: usize = 150;
 
 /// The number of functions over [`FUNCTION_LIMIT`]. It only gets smaller.
-const LONG_FUNCTIONS: usize = 11;
+const LONG_FUNCTIONS: usize = 10;
 
 /// The reason of a file that waits for its split.
 const TO_SPLIT: &str = "not split yet";
@@ -57,11 +57,7 @@ const LAYERS: [&[&str]; 4] = [
 
 /// The uses of a higher layer that wait for a repair: (module, used module). The list only
 /// gets shorter.
-const WRONG_WAY: &[(&str, &str)] = &[
-    ("browser", "controller"),
-    ("importer", "controller"),
-    ("settings", "controller"),
-];
+const WRONG_WAY: &[(&str, &str)] = &[];
 
 /// What a source file holds.
 #[derive(Default)]

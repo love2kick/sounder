@@ -14,7 +14,9 @@ impl Controller {
             return step;
         }
         // Without an output nothing changes the last step of the synth.
-        self.audio.as_ref()?;
+        if !self.output.is_running() {
+            return None;
+        }
         self.plugins.live_step(Owner::Instrument(track))
     }
 }

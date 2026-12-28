@@ -9,6 +9,7 @@ use sounder_engine::{DeviceId, TrackId};
 use sounder_model::{ClipId, TimelineClip, TimelineContent, TrackModel};
 
 use super::Controller;
+use super::undo::Step;
 
 /// Clips on the clipboard, with their places relative to the copy.
 #[derive(Debug, Clone)]
@@ -165,15 +166,16 @@ impl Controller {
         if places.is_empty() {
             return Ok(Vec::new());
         }
-        self.checkpoint(label, None);
-        let mut ids = Vec::new();
-        for ((_, mut clip), to) in copy.clips.into_iter().zip(places) {
-            clip.id = self.project.new_clip_id();
-            clip.set_start(at.max(0.0) + clip.start());
-            ids.push(clip.id);
-            self.project.insert_clip(to, clip);
-        }
-        self.rebuild_graph();
+        let ids = self.edit(Step::graph(label), |project| {
+            let mut ids = Vec::new();
+            for ((_, mut clip), to) in copy.clips.into_iter().zip(places) {
+                clip.id = project.new_clip_id();
+                clip.set_start(at.max(0.0) + clip.start());
+                ids.push(clip.id);
+                project.insert_clip(to, clip);
+            }
+            ids
+        });
         Ok(ids)
     }
 
@@ -230,11 +232,11 @@ impl Controller {
     /// Gives a message if no clip of `ids` exists.
     pub fn cut_clips(&mut self, ids: &[ClipId]) -> Result<usize, String> {
         let count = self.copy_clips(ids)?;
-        self.checkpoint("Cut clips", None);
-        for id in ids {
-            self.project.remove_clip(*id);
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Cut clips"), |project| {
+            for id in ids {
+                project.remove_clip(*id);
+            }
+        });
         Ok(count)
     }
 
@@ -323,9 +325,9 @@ impl Controller {
         if length <= 0.0 || tracks.is_empty() {
             return;
         }
-        self.checkpoint("Insert time", None);
-        self.project.insert_time(&tracks, at, length, &map);
-        self.rebuild_graph();
+        self.edit(Step::graph("Insert time"), |project| {
+            project.insert_time(&tracks, at, length, &map);
+        });
     }
 
     /// Delete the time from `start` to `end` ticks on the full song and close

@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use super::mixer::Window;
 use super::settings_tabs::{open_tab, test_dir};
 use super::*;
-use crate::controller::{MonitorChoices, NewTrack};
+use crate::controller::NewTrack;
+use crate::monitor_choices::MonitorChoices;
 use crate::settings::Settings;
 
 const CMD_ALT: Modifiers = Modifiers {

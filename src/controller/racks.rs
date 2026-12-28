@@ -14,10 +14,10 @@ use sounder_model::{
     RackChain, RackOwner, TrackId, Zone,
 };
 
-use super::Controller;
-use super::devices::{DeviceChoice, store_device_value, store_value};
+use super::devices::{store_device_value, store_value};
 use super::midi::default_chain_instrument;
-use super::tracks::InstrumentChoice;
+use super::undo::Step;
+use super::{Controller, DeviceChoice, InstrumentChoice};
 
 /// A change of the settings of a rack chain.
 #[derive(Debug, Clone, PartialEq)]
@@ -490,11 +490,11 @@ impl Controller {
             .rack(owner)
             .filter(|r| map < r.maps.len())
             .ok_or("The macro mapping is gone. Map the parameter again.")?;
-        self.checkpoint("Remove macro mapping", None);
-        if let Some(rack) = self.project.rack_mut(owner) {
-            rack.maps.remove(map);
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Remove macro mapping"), |project| {
+            if let Some(rack) = project.rack_mut(owner) {
+                rack.maps.remove(map);
+            }
+        });
         Ok(())
     }
 
@@ -522,16 +522,17 @@ impl Controller {
         if name == current || (name.is_empty() && current == format!("Macro {}", index + 1)) {
             return Ok(());
         }
-        self.checkpoint("Rename macro", None);
-        if let Some(rack) = self.project.rack_mut(owner) {
-            if rack.macro_names.len() <= index {
-                rack.macro_names.resize(index + 1, String::new());
+        self.edit(Step::quiet("Rename macro"), |project| {
+            if let Some(rack) = project.rack_mut(owner) {
+                if rack.macro_names.len() <= index {
+                    rack.macro_names.resize(index + 1, String::new());
+                }
+                rack.macro_names[index] = name.to_owned();
+                while rack.macro_names.last().is_some_and(String::is_empty) {
+                    rack.macro_names.pop();
+                }
             }
-            rack.macro_names[index] = name.to_owned();
-            while rack.macro_names.last().is_some_and(String::is_empty) {
-                rack.macro_names.pop();
-            }
-        }
+        });
         Ok(())
     }
 
@@ -554,16 +555,15 @@ impl Controller {
             .map(|m| m.target)
             .ok_or("The macro mapping is gone. Map the parameter again.")?;
         let (low, high) = self.target_range(owner, target)?;
-        self.checkpoint("Macro range", Some(&format!("macro range {owner:?} {map}")));
-        if let Some(entry) = self
-            .project
-            .rack_mut(owner)
-            .and_then(|r| r.maps.get_mut(map))
-        {
-            entry.min = min.clamp(low, high);
-            entry.max = max.clamp(low, high);
-        }
-        self.rebuild_graph();
+        self.edit(
+            Step::graph("Macro range").merge(format!("macro range {owner:?} {map}")),
+            |project| {
+                if let Some(entry) = project.rack_mut(owner).and_then(|r| r.maps.get_mut(map)) {
+                    entry.min = min.clamp(low, high);
+                    entry.max = max.clamp(low, high);
+                }
+            },
+        );
         Ok(())
     }
 

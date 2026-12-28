@@ -14,6 +14,7 @@ use sounder_io::midi::{self as midi_ports, MidiPort};
 pub use sounder_model::LearnTarget;
 use sounder_model::{AutomationTarget, InstrumentModel, MidiMapping, SamplerSample};
 
+use super::undo::Step;
 use super::{Controller, NoticeKind, file_name};
 use crate::importer::ImportKind;
 
@@ -288,15 +289,11 @@ impl Controller {
     /// Gives a message if the track has no sampler or drum machine, or the pad does not exist.
     pub fn clear_sample(&mut self, track: TrackId, index: usize) -> Result<(), String> {
         self.check_sample_index(track, index)?;
-        self.checkpoint("Clear sample", None);
-        if let Some(instrument) = self
-            .project
-            .track_mut(track)
-            .and_then(|t| t.instrument.as_mut())
-        {
-            instrument.set_sample(index, None);
-        }
-        self.rebuild_graph();
+        self.edit(Step::graph("Clear sample"), |project| {
+            if let Some(instrument) = project.track_mut(track).and_then(|t| t.instrument.as_mut()) {
+                instrument.set_sample(index, None);
+            }
+        });
         Ok(())
     }
 
