@@ -2,6 +2,7 @@
 
 use sounder_dsp::{TransportInfo, constant_power_pan};
 use sounder_modkit::{Source, SourceValues};
+use sounder_synths::Expression;
 use sounder_synths::kit::KitVoices;
 
 use super::program::{Program, program_of};
@@ -19,7 +20,7 @@ pub(super) struct RenderContext<'a> {
     pub(super) factory: &'a [Program],
     pub(super) bank: &'a SampleBank,
     pub(super) user: Option<&'a UserBank>,
-    pub(super) expression: (f32, f32, f32),
+    pub(super) expression: Expression,
     pub(super) rate: f32,
     pub(super) transport: &'a TransportInfo,
     /// The parameter values (the base of the modulation of the Mod kit).
@@ -37,6 +38,66 @@ impl RenderContext<'_> {
     }
 }
 
+// The compiler does not inline these steps of [`Engine::render_voice`] without `always`, and then
+// the programs with two oscillators need 15 % more time.
+impl Voice {
+    /// Give the next value of the LFO. `rate` is the number of chunks in a second.
+    #[inline(always)]
+    fn next_lfo(&mut self, program: &Program, rate: f32) -> f32 {
+        self.lfo.next_value(
+            program.lfo_shape,
+            program.lfo_rate,
+            None,
+            &TransportInfo::default(),
+            rate,
+        )
+    }
+
+    /// Give the fade-in of the LFO after the note start, from 0 to 1.
+    #[inline(always)]
+    fn lfo_amount(&self, program: &Program) -> f32 {
+        if program.lfo_delay > 0.0 {
+            (self.time / program.lfo_delay).min(1.0)
+        } else {
+            1.0
+        }
+    }
+
+    /// Give the pitch envelope, the vibrato and the bend as a factor of the read step.
+    #[inline(always)]
+    fn pitch_factor(&self, program: &Program, lfo: f32, expression: &Expression) -> f64 {
+        let depth = program.lfo_pitch + expression.modulation * program.wheel_pitch;
+        let vibrato = lfo * depth / 100.0;
+        let semitones = self.pitch_env.value() + vibrato + expression.bend * program.bend_range;
+        f64::from((semitones / 12.0).exp2())
+    }
+
+    /// Set the cutoff of the filters for the next chunk.
+    #[inline(always)]
+    fn set_filters(&mut self, program: &Program, lfo: f32, context: &RenderContext<'_>) {
+        let octaves = self.filter_env.level() * program.filter_env
+            + program.key_track * (self.note - 60.0) / 12.0
+            + program.velocity_cutoff * (self.velocity - 1.0)
+            + lfo * program.lfo_filter
+            + context.expression.pressure * program.pressure_cutoff;
+        let cutoff = program.cutoff * octaves.exp2();
+        let cutoffs = [cutoff, cutoff * program.osc2_cutoff.exp2()];
+        let (resonance, rate) = (program.resonance, context.rate);
+        match program.filter {
+            None => {
+                for (filter, cutoff) in self.filters.iter_mut().zip(cutoffs) {
+                    filter.set(cutoff, resonance, rate);
+                }
+            }
+            Some(kind) => {
+                for (unit, cutoff) in self.units.iter_mut().zip(cutoffs) {
+                    unit.set(kind, cutoff, resonance, program.filter_morph, rate);
+                }
+            }
+        }
+    }
+}
+
 impl Engine {
     /// Render voice `slot` into the output, adding to it.
     pub(super) fn render_voice(
@@ -47,7 +108,6 @@ impl Engine {
         left: &mut [f32],
         right: &mut [f32],
     ) {
-        let (bend, modulation, pressure) = context.expression;
         let edit = context.edit;
         let rate = context.rate;
         // The kit modulates the voices of the Edit program.
@@ -55,16 +115,9 @@ impl Engine {
         let mut program = *program_of(edit, context.factory, voice.program);
         let (mut pan_left, mut pan_right) = constant_power_pan(voice.pan);
         let mut kit_gain = 1.0;
-        let transport = TransportInfo::default();
         for (left, right) in left.chunks_mut(CHUNK).zip(right.chunks_mut(CHUNK)) {
             let frames = left.len();
-            let lfo = voice.lfo.next_value(
-                program.lfo_shape,
-                program.lfo_rate,
-                None,
-                &transport,
-                rate / frames as f32,
-            );
+            let lfo = voice.next_lfo(&program, rate / frames as f32);
             if kit_on {
                 let mut values = [0.0; PARAM_COUNT];
                 Self::run_kit(slot, voice, kit, context, lfo, frames, &mut values);
@@ -74,34 +127,9 @@ impl Engine {
                 (pan_left, pan_right) =
                     constant_power_pan((voice.pan + program.pan - edit.pan).clamp(-1.0, 1.0));
             }
-            let lfo_amount = if program.lfo_delay > 0.0 {
-                (voice.time / program.lfo_delay).min(1.0)
-            } else {
-                1.0
-            };
-            let vibrato =
-                lfo * lfo_amount * (program.lfo_pitch + modulation * program.wheel_pitch) / 100.0;
-            let semitones = voice.pitch_env.value() + vibrato + bend * program.bend_range;
-            let factor = f64::from((semitones / 12.0).exp2());
-            let octaves = voice.filter_env.level() * program.filter_env
-                + program.key_track * (voice.note - 60.0) / 12.0
-                + program.velocity_cutoff * (voice.velocity - 1.0)
-                + lfo * lfo_amount * program.lfo_filter
-                + pressure * program.pressure_cutoff;
-            let cutoff = program.cutoff * octaves.exp2();
-            let cutoffs = [cutoff, cutoff * program.osc2_cutoff.exp2()];
-            match program.filter {
-                None => {
-                    for (filter, cutoff) in voice.filters.iter_mut().zip(cutoffs) {
-                        filter.set(cutoff, program.resonance, rate);
-                    }
-                }
-                Some(kind) => {
-                    for (unit, cutoff) in voice.units.iter_mut().zip(cutoffs) {
-                        unit.set(kind, cutoff, program.resonance, program.filter_morph, rate);
-                    }
-                }
-            }
+            let lfo = lfo * voice.lfo_amount(&program);
+            let factor = voice.pitch_factor(&program, lfo, &context.expression);
+            voice.set_filters(&program, lfo, context);
             for (l, r) in left.iter_mut().zip(right.iter_mut()) {
                 let mut sum = 0.0;
                 for osc in 0..program.oscillators() {
@@ -120,10 +148,7 @@ impl Engine {
                     }
                 }
                 voice.filter_env.next_level();
-                let mut amp = voice.amp.next_level() * voice.gain * voice.fade;
-                if kit_on {
-                    amp *= kit_gain;
-                }
+                let amp = voice.amp.next_level() * voice.gain * voice.fade * kit_gain;
                 if voice.fade_step > 0.0 {
                     voice.fade = (voice.fade - voice.fade_step).max(0.0);
                 }
@@ -154,7 +179,12 @@ impl Engine {
         frames: usize,
         values: &mut [f32; PARAM_COUNT],
     ) {
-        let (bend, modulation, pressure) = context.expression;
+        let Expression {
+            bend,
+            modulation,
+            pressure,
+            ..
+        } = context.expression;
         let seconds = frames as f32 / context.rate;
         kit.run(
             slot,

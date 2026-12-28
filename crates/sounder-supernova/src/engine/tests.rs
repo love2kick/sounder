@@ -1,6 +1,7 @@
 //! Tests of the engine of Supernova that read its private state.
 
 use sounder_dsp::analysis::peak;
+use sounder_dsp::lfo::LfoShape;
 use sounder_dsp::synth2::INSERT_TYPE;
 use sounder_modkit::Source;
 use sounder_synths::testing::{engine_with, render};

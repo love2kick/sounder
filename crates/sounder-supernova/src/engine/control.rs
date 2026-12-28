@@ -2,70 +2,27 @@
 //! voices read in the next frames.
 
 use sounder_dsp::TransportInfo;
-use sounder_dsp::synth2::insert::{InsertFrame, InsertKind, InsertSide, InsertValues};
-use sounder_dsp::synth2::{
-    INSERT_AMOUNT, INSERT_FEEDBACK, INSERT_FREQ, INSERT_KEY, INSERT_MIX, INSERT_TYPE,
-};
+use sounder_dsp::synth2::INSERT_TYPE;
+use sounder_dsp::synth2::insert::InsertKind;
 use sounder_modkit::{Source, SourceValues};
 use sounder_synths::{db_to_gain, set_smoothed};
 
 use super::voice::BlockSettings;
 use super::{SupernovaEngine, VOICES};
 use crate::filter::FilterType;
-use crate::motion::{self, MotionMode};
 use crate::osc::{Osc1Wave, Osc2Wave, SupersawShape};
-use crate::table::Unison;
-use crate::{INSERTS, MOTION_TARGETS, PARAMS, index};
+use crate::{INSERTS, PARAMS, index};
 
 impl SupernovaEngine {
     /// Update the motion control for the next `frames` frames: record, or put the recording on top of the values.
     pub(super) fn update_motion(&mut self, transport: &TransportInfo, frames: usize) {
         self.effective = self.values;
-        let beats = if transport.playing {
-            transport.beats
-        } else {
-            self.motion_clock
-        };
-        let sets = [
-            (
-                index::MOTION1_TARGET,
-                index::MOTION1_MODE,
-                index::MOTION1_LENGTH,
-            ),
-            (
-                index::MOTION2_TARGET,
-                index::MOTION2_MODE,
-                index::MOTION2_LENGTH,
-            ),
-        ];
-        for (set, (target, mode, length)) in sets.into_iter().enumerate() {
-            let mode = MotionMode::from_step(self.values[mode]);
-            let target = MOTION_TARGETS[(self.values[target].round() as usize).min(7)];
-            let length = motion::loop_beats(self.values[length], transport.bar_beats());
-            let spec = &PARAMS[target];
-            let (min, range) = (spec.min as f32, (spec.max - spec.min) as f32);
-            let data = &mut self.motion[set * motion::SET_LEN..(set + 1) * motion::SET_LEN];
-            match mode {
-                MotionMode::Record => {
-                    let value = (self.values[target] - min) / range;
-                    if self.motion_modes[set] != MotionMode::Record {
-                        motion::start_recording(data, value);
-                    }
-                    motion::record(data, beats, length, value);
-                    self.motion_changed = true;
-                }
-                MotionMode::Play => {
-                    if let Some(value) = motion::play(data, beats, length) {
-                        self.effective[target] = min + value * range;
-                    }
-                }
-                MotionMode::Off => {}
-            }
-            self.motion_modes[set] = mode;
-        }
+        self.motion
+            .update(&self.values, &mut self.effective, transport);
         if !transport.playing {
-            self.motion_clock +=
-                frames as f64 * transport.tempo / 60.0 / f64::from(self.sample_rate);
+            let rate = f64::from(self.sample_rate);
+            self.motion
+                .advance(frames as f64 * transport.tempo / 60.0 / rate);
         }
         let cutoff = self.effective[index::CUTOFF];
         if self.cutoff.target() != cutoff {
@@ -153,7 +110,7 @@ impl SupernovaEngine {
         }
         let kit_on = self.kit.is_on();
         let rate = self.sample_rate;
-        let length = self.line_length;
+        let length = self.insert_lines.length();
         let Self {
             voices,
             voice_values,
@@ -161,11 +118,8 @@ impl SupernovaEngine {
             insert_lines,
             ..
         } = self;
-        for ((n, voice), lines) in voices
-            .iter_mut()
-            .enumerate()
-            .zip(insert_lines.chunks_mut(INSERTS * length))
-        {
+        let lines = insert_lines.voices();
+        for ((n, voice), lines) in voices.iter_mut().enumerate().zip(lines) {
             if !voice.active {
                 continue;
             }
@@ -175,39 +129,10 @@ impl SupernovaEngine {
                 &*effective
             };
             if block.table_on {
-                let copies = v[index::TABLE_UNISON].round() as usize + 1;
-                voice.table.unison =
-                    Unison::new(copies, v[index::TABLE_DETUNE], v[index::TABLE_BLEND]);
-                voice.table.set_targets(
-                    v[index::TABLE_POSITION],
-                    v[index::TABLE_MIX],
-                    frames as u32,
-                );
+                voice.set_table(v, frames as u32);
             }
             if block.inserts_on {
-                let fresh = std::mem::take(&mut voice.inserts_fresh);
-                let key = f32::from(voice.key) - 60.0;
-                let parts = voice.insert_frames.iter_mut().zip(&mut voice.inserts);
-                for (k, ((frame, side), line)) in parts.zip(lines.chunks_mut(length)).enumerate() {
-                    let at = |offset: usize| v[index::insert(k, offset)];
-                    let plain_hz = at(INSERT_FREQ);
-                    let kind = InsertKind::from_step(at(INSERT_TYPE));
-                    let values = InsertValues {
-                        kind,
-                        amount: at(INSERT_AMOUNT),
-                        hz: plain_hz * (at(INSERT_KEY) * key / 12.0).exp2(),
-                        plain_hz,
-                        feedback: at(INSERT_FEEDBACK),
-                        mix: at(INSERT_MIX),
-                    };
-                    *frame = InsertFrame::new(&values, rate);
-                    if fresh {
-                        *side = InsertSide::default();
-                        if kind.uses_line() {
-                            line.fill(0.0);
-                        }
-                    }
-                }
+                voice.set_inserts(v, lines, length, rate);
             }
         }
     }

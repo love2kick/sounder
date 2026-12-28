@@ -44,9 +44,7 @@ pub struct Engine {
     clock: u64,
     effects: [EffectSlot; 2],
     parallel: bool,
-    bend: f32,
-    modulation: f32,
-    pressure: f32,
+    expression: Expression,
     /// The user multisample ([`UserBank`] from the zones line of the state).
     user: Box<dyn Any + Send>,
     /// The number of notes of each oscillator, for the round robin groups.
@@ -85,9 +83,7 @@ impl Engine {
             clock: 0,
             effects: [EffectSlot::new(rate), EffectSlot::new(rate)],
             parallel: false,
-            bend: 0.0,
-            modulation: 0.0,
-            pressure: 0.0,
+            expression: Expression::default(),
             user: Box::new(UserBank::default()),
             round_robin: [0; 2],
             kit: Box::new(KitVoices::new(FIRST_KIT_LFO, FIRST_KIT_ENVELOPE)),
@@ -198,9 +194,7 @@ impl SynthEngine for Engine {
     }
 
     fn set_expression(&mut self, expression: &Expression) {
-        self.bend = expression.bend;
-        self.modulation = expression.modulation;
-        self.pressure = expression.pressure;
+        self.expression = *expression;
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32], transport: &TransportInfo) {
@@ -211,7 +205,7 @@ impl SynthEngine for Engine {
             factory: &self.factory,
             bank: &self.bank,
             user: self.user.downcast_ref(),
-            expression: (self.bend, self.modulation, self.pressure),
+            expression: self.expression,
             rate: self.rate,
             transport,
             values: &self.values,

@@ -1,12 +1,15 @@
 //! One voice of Supernova: its state, the values that all voices share, and the next frame.
 
 use sounder_dsp::Adsr;
-use sounder_dsp::synth2::insert::{InsertFrame, InsertSide};
+use sounder_dsp::synth2::insert::{InsertFrame, InsertKind, InsertSide, InsertValues};
+use sounder_dsp::synth2::{
+    INSERT_AMOUNT, INSERT_FEEDBACK, INSERT_FREQ, INSERT_KEY, INSERT_MIX, INSERT_TYPE,
+};
 use sounder_synths::{Expression, Glide, NoteFrequency};
 
 use crate::filter::{FilterType, VoiceFilter};
 use crate::osc::{Osc1, Osc1Settings, Osc1Wave, Osc2, Osc2Wave, SupersawShape};
-use crate::table::{Table, TableOsc};
+use crate::table::{Table, TableOsc, Unison};
 use crate::{INSERTS, PARAM_COUNT, index};
 
 /// The number of frames between two updates of the filter coefficients of a voice.
@@ -70,12 +73,16 @@ pub(super) struct VoiceShared<'a> {
     pub(super) kit_supersaw: bool,
     pub(super) expression: &'a Expression,
     pub(super) table: Table<'a>,
+    /// The length of the delay line of one insert.
+    pub(super) line_length: usize,
     /// The base cutoff of the synth (without the Mod kit) in Hz.
     pub(super) base_cutoff: f32,
 }
 
 /// The values of one voice that stay the same in one slice.
-pub(super) struct VoiceFrame {
+pub(super) struct VoiceFrame<'a> {
+    /// The parameter values of the voice.
+    values: &'a [f32; PARAM_COUNT],
     layer_b: bool,
     /// The pitch bend in semitones.
     bend: f32,
@@ -95,14 +102,14 @@ pub(super) struct VoiceFrame {
     osc1: Osc1Settings,
 }
 
-impl VoiceFrame {
+impl<'a> VoiceFrame<'a> {
     /// Make the values of `voice` with the parameter values `v`.
-    #[inline]
-    pub(super) fn new(voice: &Voice, shared: &VoiceShared<'_>, v: &[f32; PARAM_COUNT]) -> Self {
+    pub(super) fn new(voice: &Voice, shared: &VoiceShared<'_>, v: &'a [f32; PARAM_COUNT]) -> Self {
         let layer_b = voice.layer == 1;
         let block = shared.block;
         let expression = shared.expression;
         Self {
+            values: v,
             layer_b,
             bend: expression.bend * v[index::BEND_RANGE],
             vibrato: v[index::LFO2_PITCH] + expression.modulation * v[index::WHEEL_VIBRATO],
@@ -127,110 +134,235 @@ impl VoiceFrame {
     }
 }
 
+/// The levels and the pitch of a voice in one frame.
+struct VoiceLevels {
+    /// The fade of LFO 1 after the note start, from 0 to 1.
+    fade: f32,
+    /// The pitch envelope in semitones.
+    pitch: f32,
+    /// The level of the filter envelope.
+    filter: f32,
+    /// The level of the amplifier envelope.
+    amp: f32,
+    /// The note with the detune, the bend and the LFOs, without the pitch envelope.
+    note: f32,
+}
+
 impl Voice {
+    /// Make voice `number` (from 0) in the silent state. `envelope` is the start of its envelopes.
+    pub(super) fn new(number: u32, envelope: Adsr) -> Self {
+        Self {
+            osc1: Osc1::new(0x5eed_0000 + number),
+            osc2: Osc2::new(0x0b0e_0000 + number),
+            filter: VoiceFilter::default(),
+            pitch_env: envelope,
+            filter_env: envelope,
+            amp_env: envelope,
+            glide: Glide::new(60.0),
+            velocity: 0.0,
+            layer: 0,
+            slot: 0,
+            detune: 0.0,
+            pan: (1.0, 1.0),
+            age: 0.0,
+            key: 0,
+            random: 0.0,
+            supersaw: SupersawShape::new(0.5, 0.6),
+            kit_start: false,
+            kit_release: false,
+            control_due: true,
+            table: TableOsc::new(0x7ab1_0000 + number),
+            inserts: [InsertSide::default(); INSERTS],
+            insert_frames: [InsertFrame::default(); INSERTS],
+            inserts_fresh: true,
+            frequencies: [NoteFrequency::default(); 3],
+            active: false,
+        }
+    }
+
+    /// Set the wavetable oscillator for the next `frames` frames.
+    pub(super) fn set_table(&mut self, v: &[f32; PARAM_COUNT], frames: u32) {
+        let copies = v[index::TABLE_UNISON].round() as usize + 1;
+        self.table.unison = Unison::new(copies, v[index::TABLE_DETUNE], v[index::TABLE_BLEND]);
+        self.table
+            .set_targets(v[index::TABLE_POSITION], v[index::TABLE_MIX], frames);
+    }
+
+    /// Set the inserts for the next control block. `lines` has the delay lines of the voice, each
+    /// with `length` samples: after a voice start they are cleared.
+    pub(super) fn set_inserts(
+        &mut self,
+        v: &[f32; PARAM_COUNT],
+        lines: &mut [f32],
+        length: usize,
+        rate: f32,
+    ) {
+        let fresh = std::mem::take(&mut self.inserts_fresh);
+        let key = f32::from(self.key) - 60.0;
+        let parts = self.insert_frames.iter_mut().zip(&mut self.inserts);
+        for (k, ((frame, side), line)) in parts.zip(lines.chunks_mut(length)).enumerate() {
+            let at = |offset: usize| v[index::insert(k, offset)];
+            let plain_hz = at(INSERT_FREQ);
+            let kind = InsertKind::from_step(at(INSERT_TYPE));
+            let values = InsertValues {
+                kind,
+                amount: at(INSERT_AMOUNT),
+                hz: plain_hz * (at(INSERT_KEY) * key / 12.0).exp2(),
+                plain_hz,
+                feedback: at(INSERT_FEEDBACK),
+                mix: at(INSERT_MIX),
+            };
+            *frame = InsertFrame::new(&values, rate);
+            if fresh {
+                *side = InsertSide::default();
+                if kind.uses_line() {
+                    line.fill(0.0);
+                }
+            }
+        }
+    }
+
     /// Give the left and right output of the voice for one frame. `frame`
     /// is the frame in the control block: each [`FILTER_FRAMES`] frame sets
-    /// the filter and high-pass coefficients. `fixed` has the values of the slice.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the parts of the engine that a voice reads"
-    )]
+    /// the filter and high-pass coefficients. `fixed` has the values of the
+    /// slice, `lines` the delay lines of the inserts.
     #[inline]
     pub(super) fn next_frame(
         &mut self,
         shared: &VoiceShared<'_>,
-        fixed: &mut VoiceFrame,
-        v: &[f32; PARAM_COUNT],
+        fixed: &mut VoiceFrame<'_>,
         now: &FrameValues,
         frame: usize,
         lines: &mut [f32],
-        length: usize,
     ) -> (f32, f32) {
-        let VoiceShared {
-            block,
-            rate,
-            kit_on,
-            kit_supersaw,
-            expression,
-            ..
-        } = *shared;
-        let voice = self;
-        let layer_b = fixed.layer_b;
-        let vibrato = now.lfo2 * fixed.vibrato;
-        let fade_time = v[index::LFO1_FADE];
-        let balance = v[index::BALANCE];
-        let lfo2_gain = 1.0 - fixed.lfo2_amp * (1.0 - now.lfo2);
-        voice.age += fixed.frame_time;
-        let fade = if fade_time > 0.0 {
-            (voice.age / fade_time).min(1.0)
-        } else {
-            1.0
-        };
-        let pitch_env = voice.pitch_env.next_level() * v[index::PITCH_ENV_DEPTH];
-        let filter_level = voice.filter_env.next_level();
-        let amp_level = voice.amp_env.next_level();
-        let note = voice.glide.next_note()
-            + voice.detune
-            + if layer_b { block.b_offset } else { 0.0 }
-            + fixed.bend
-            + vibrato
-            + now.lfo1 * fade * v[index::LFO1_PITCH];
-        let note1 = note + if block.pitch1 { pitch_env } else { 0.0 };
-        let note2 = note + fixed.osc2_offset + if block.pitch2 { pitch_env } else { 0.0 };
-        let base1 = voice.frequencies[0].of(note1) / rate;
-        let increment2 = (voice.frequencies[1].of(note2) / rate).min(0.45);
-        if frame.is_multiple_of(FILTER_FRAMES) || voice.control_due {
-            voice.control_due = false;
-            let mut octaves = filter_level * v[index::FILTER_ENV_AMOUNT]
-                + v[index::KEY_TRACK] * (note - 60.0) / 12.0
-                + v[index::VELOCITY_CUTOFF] * (voice.velocity - 1.0)
-                + now.lfo1 * fade * v[index::LFO1_CUTOFF]
-                + now.lfo2 * v[index::LFO2_CUTOFF]
-                + expression.pressure
-                + if layer_b { v[index::B_CUTOFF] } else { 0.0 };
-            if kit_on {
-                // The base cutoff has a ramp: the kit moves it in octaves.
-                octaves += (v[index::CUTOFF] / shared.base_cutoff).log2();
-            }
-            if kit_supersaw {
-                voice.supersaw = SupersawShape::new(v[index::OSC1_CTRL1], v[index::OSC1_CTRL2]);
-                fixed.osc1.supersaw = voice.supersaw;
-            }
-            voice
-                .filter
-                .set(now.cutoff * octaves.exp2(), v[index::RESONANCE], rate);
-            voice.osc1.set_high_pass(base1);
+        let block = shared.block;
+        let v = fixed.values;
+        let levels = self.next_levels(block, fixed, now);
+        let base1 = self.frequencies[0]
+            .of(levels.note + if block.pitch1 { levels.pitch } else { 0.0 })
+            / shared.rate;
+        if frame.is_multiple_of(FILTER_FRAMES) || self.control_due {
+            self.control_due = false;
+            self.set_coefficients(shared, fixed, now, &levels);
+            self.osc1.set_high_pass(base1);
         }
-        let out2 = voice.osc2.next_sample(block.wave2, increment2);
-        let increment1 = (base1 * (1.0 + fixed.cross_gain * out2)).clamp(0.0, 0.45);
-        let before = voice.osc1.phase();
-        fixed.osc1.lfo = now.lfo1 * fade;
-        let out1 = voice.osc1.next_sample(&fixed.osc1, increment1);
-        let after = voice.osc1.phase();
-        if block.sync && after < before && increment1 > 0.0 {
-            // Oscillator 2 starts again where oscillator 1 started its new cycle.
-            voice.osc2.sync(after / increment1 * increment2);
-        }
-        let mut mixed = (1.0 - balance) * out1 + balance * out2 + v[index::RING] * out1 * out2;
-        if block.table_on {
-            let note = note + fixed.table_offset + if block.pitch1 { pitch_env } else { 0.0 };
-            let frequency = voice.frequencies[2].of(note);
-            let wave = voice.table.next_sample(shared.table, frequency / rate);
-            mixed += voice.table.mix.next_value() * (wave - mixed);
-        }
-        let mut filtered = voice.filter.process(mixed, block.kind.tap(), block.steep);
+        fixed.osc1.lfo = now.lfo1 * levels.fade;
+        let mixed = self.mix_oscillators(shared, fixed, &levels, base1);
+        let mut filtered = self.filter.process(mixed, block.kind.tap(), block.steep);
         if block.inserts_on {
-            let parts = voice.inserts.iter_mut().zip(&voice.insert_frames);
-            for ((side, insert), line) in parts.zip(lines.chunks_mut(length)) {
+            let parts = self.inserts.iter_mut().zip(&self.insert_frames);
+            for ((side, insert), line) in parts.zip(lines.chunks_mut(shared.line_length)) {
                 if insert.is_on() {
                     filtered = side.process(filtered, line, insert);
                 }
             }
         }
-        let tremolo = 1.0 - v[index::LFO1_AMP] * fade * 0.5 * (1.0 - now.lfo1);
-        let layer_gain = if layer_b { block.b_gain } else { 1.0 };
-        let out = filtered * amp_level * fixed.velocity_gain * tremolo * lfo2_gain * layer_gain;
-        (out * voice.pan.0, out * voice.pan.1)
+        let tremolo = 1.0 - v[index::LFO1_AMP] * levels.fade * 0.5 * (1.0 - now.lfo1);
+        let lfo2_gain = 1.0 - fixed.lfo2_amp * (1.0 - now.lfo2);
+        let layer_gain = if fixed.layer_b { block.b_gain } else { 1.0 };
+        let out = filtered * levels.amp * fixed.velocity_gain * tremolo * lfo2_gain * layer_gain;
+        (out * self.pan.0, out * self.pan.1)
+    }
+
+    /// Move the envelopes and the glide by one frame and give the levels and the note.
+    #[inline]
+    fn next_levels(
+        &mut self,
+        block: &BlockSettings,
+        fixed: &VoiceFrame<'_>,
+        now: &FrameValues,
+    ) -> VoiceLevels {
+        let v = fixed.values;
+        self.age += fixed.frame_time;
+        let fade_time = v[index::LFO1_FADE];
+        let fade = if fade_time > 0.0 {
+            (self.age / fade_time).min(1.0)
+        } else {
+            1.0
+        };
+        VoiceLevels {
+            fade,
+            pitch: self.pitch_env.next_level() * v[index::PITCH_ENV_DEPTH],
+            filter: self.filter_env.next_level(),
+            amp: self.amp_env.next_level(),
+            note: self.glide.next_note()
+                + self.detune
+                + if fixed.layer_b { block.b_offset } else { 0.0 }
+                + fixed.bend
+                + now.lfo2 * fixed.vibrato
+                + now.lfo1 * fade * v[index::LFO1_PITCH],
+        }
+    }
+
+    /// Set the coefficients of the filter and the supersaw with the Mod kit.
+    #[inline]
+    fn set_coefficients(
+        &mut self,
+        shared: &VoiceShared<'_>,
+        fixed: &mut VoiceFrame<'_>,
+        now: &FrameValues,
+        levels: &VoiceLevels,
+    ) {
+        let v = fixed.values;
+        let mut octaves = levels.filter * v[index::FILTER_ENV_AMOUNT]
+            + v[index::KEY_TRACK] * (levels.note - 60.0) / 12.0
+            + v[index::VELOCITY_CUTOFF] * (self.velocity - 1.0)
+            + now.lfo1 * levels.fade * v[index::LFO1_CUTOFF]
+            + now.lfo2 * v[index::LFO2_CUTOFF]
+            + shared.expression.pressure
+            + if fixed.layer_b {
+                v[index::B_CUTOFF]
+            } else {
+                0.0
+            };
+        if shared.kit_on {
+            // The base cutoff has a ramp: the kit moves it in octaves.
+            octaves += (v[index::CUTOFF] / shared.base_cutoff).log2();
+        }
+        if shared.kit_supersaw {
+            self.supersaw = SupersawShape::new(v[index::OSC1_CTRL1], v[index::OSC1_CTRL2]);
+            fixed.osc1.supersaw = self.supersaw;
+        }
+        self.filter.set(
+            now.cutoff * octaves.exp2(),
+            v[index::RESONANCE],
+            shared.rate,
+        );
+    }
+
+    /// Give the next sample of the oscillators 1 and 2, the ring modulation and the wavetable.
+    /// `base1` is the frequency of oscillator 1 as a part of the sample rate.
+    #[inline]
+    fn mix_oscillators(
+        &mut self,
+        shared: &VoiceShared<'_>,
+        fixed: &VoiceFrame<'_>,
+        levels: &VoiceLevels,
+        base1: f32,
+    ) -> f32 {
+        let VoiceShared { block, rate, .. } = *shared;
+        let v = fixed.values;
+        let balance = v[index::BALANCE];
+        let note2 = levels.note + fixed.osc2_offset + if block.pitch2 { levels.pitch } else { 0.0 };
+        let increment2 = (self.frequencies[1].of(note2) / rate).min(0.45);
+        let out2 = self.osc2.next_sample(block.wave2, increment2);
+        let increment1 = (base1 * (1.0 + fixed.cross_gain * out2)).clamp(0.0, 0.45);
+        let before = self.osc1.phase();
+        let out1 = self.osc1.next_sample(&fixed.osc1, increment1);
+        let after = self.osc1.phase();
+        if block.sync && after < before && increment1 > 0.0 {
+            // Oscillator 2 starts again where oscillator 1 started its new cycle.
+            self.osc2.sync(after / increment1 * increment2);
+        }
+        let mut mixed = (1.0 - balance) * out1 + balance * out2 + v[index::RING] * out1 * out2;
+        if block.table_on {
+            let note =
+                levels.note + fixed.table_offset + if block.pitch1 { levels.pitch } else { 0.0 };
+            let frequency = self.frequencies[2].of(note);
+            let wave = self.table.next_sample(shared.table, frequency / rate);
+            mixed += self.table.mix.next_value() * (wave - mixed);
+        }
+        mixed
     }
 }
 

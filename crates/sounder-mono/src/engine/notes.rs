@@ -3,7 +3,7 @@
 use sounder_dsp::TransportInfo;
 
 use super::MonoEngine;
-use crate::arp::{self, ArpMode, ArpSettings, Priority};
+use crate::arp::{self, ArpEvent, ArpMode, ArpSettings, Priority};
 use crate::index;
 use crate::sequencer::{SeqEvent, note_lane};
 
@@ -131,6 +131,29 @@ impl MonoEngine {
             octaves: v[index::ARP_OCTAVES].round() as usize + 1,
             swing: f64::from(v[index::ARP_SWING]) / 100.0,
             gate: f64::from(v[index::ARP_GATE]),
+        }
+    }
+
+    /// Tell if neither the arpeggiator nor the sequencer can start a note in the next render call.
+    pub(super) fn is_idle(&self, arp: &ArpSettings) -> bool {
+        if self.seq_on() {
+            // Without a key the sequencer waits, if it does not play on in the song.
+            self.keys.is_empty()
+                && self.values[index::SEQ_HOLD] < 0.5
+                && self.sequencer.step().is_none()
+        } else {
+            arp.mode == ArpMode::Off || self.arp.is_idle(&self.keys)
+        }
+    }
+
+    /// Run one frame of the arpeggiator at the transport `now`.
+    pub(super) fn run_arpeggiator(&mut self, arp: &ArpSettings, now: &TransportInfo) {
+        let beats = now.playing.then_some(now.beats);
+        let clock = now.tempo / 60.0 / f64::from(self.sample_rate);
+        match self.arp.next_event(&self.keys, arp, beats, clock) {
+            Some(ArpEvent::Play(key, velocity)) => self.play(key, velocity, true),
+            Some(ArpEvent::Release) => self.release(),
+            None => {}
         }
     }
 }

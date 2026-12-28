@@ -73,8 +73,15 @@ const fn s(note: i8) -> (i8, f32, bool, bool) {
 /// A rest of a note lane.
 const REST: (i8, f32, bool, bool) = (0, 0.0, false, false);
 
-/// The factory presets with Mod kit routes.
+/// The factory presets with Mod kit routes, the note sequencer and filter 2.
 pub fn kit_presets() -> Vec<KitPreset> {
+    let mut presets = route_presets();
+    presets.extend(sequencer_and_filter_presets());
+    presets
+}
+
+/// The presets with Mod kit routes.
+fn route_presets() -> Vec<KitPreset> {
     vec![
         KitPreset {
             waves: Default::default(),
@@ -194,6 +201,12 @@ pub fn kit_presets() -> Vec<KitPreset> {
                 ..ModPatch::default()
             },
         },
+    ]
+}
+
+/// The presets with the note sequencer and filter 2.
+fn sequencer_and_filter_presets() -> Vec<KitPreset> {
+    vec![
         KitPreset {
             waves: Default::default(),
             name: "Seq Acid Line",

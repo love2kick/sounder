@@ -4,34 +4,24 @@ mod notes;
 mod settings;
 mod voice;
 
-use sounder_dsp::approx;
 use sounder_dsp::filter::FilterUnit;
 use sounder_dsp::lfo::Lfo;
 use sounder_dsp::silence;
 use sounder_dsp::{Adsr, Oversampler2x, SmoothedValue, TransportInfo};
 use sounder_modkit::Kit;
 use sounder_synths::kit::KitVoices;
-use sounder_synths::{Expression, Glide, SynthEngine, db_to_gain, note_frequency, set_smoothed};
+use sounder_synths::{Expression, Glide, SynthEngine, db_to_gain, set_smoothed};
 
 use self::notes::SEQ_KEY;
-use self::settings::{Filter2, Settings};
-use crate::arp::{ArpEvent, ArpMode, Arpeggiator, HeldKeys};
+use self::voice::VoiceBlock;
+use crate::arp::{ArpMode, Arpeggiator, HeldKeys};
 use crate::filter::MonoFilter;
-use crate::osc::{OscSettings, Oscillator};
+use crate::osc::Oscillator;
 use crate::sequencer::Sequencer;
 use crate::{FIRST_KIT_ENVELOPE, FIRST_KIT_LFO, PARAM_COUNT, PARAMS, index};
 
-/// The frames of one control block of the Mod kit.
-const KIT_FRAMES: u32 = 16;
-
 /// The time of the cutoff and volume ramps in seconds.
 const RAMP_SECONDS: f32 = 0.02;
-
-/// The level of the noise at the filter input that starts a self-oscillation (-80 dB).
-const NOISE_FLOOR: f32 = 1e-4;
-
-/// The extra filter envelope of an accent at the accent amount 1, in octaves.
-const ACCENT_OCTAVES: f32 = 2.0;
 
 /// The sound engine of Mono.
 pub struct MonoEngine {
@@ -209,38 +199,14 @@ impl SynthEngine for MonoEngine {
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32], transport: &TransportInfo) {
-        let mut v = self.values;
-        let rate = self.sample_rate;
-        let oversampled_rate = 2.0 * rate;
         let arp = self.arp_settings();
-        let kit_on = self.kit.is_on();
         let seq_on = self.seq_on();
-        let filter2 = Filter2::new(&self.values);
-        let mut settings = Settings::new(&v, &self.expression);
-        let mut lfos = [0.0; 2];
-        // Only the arpeggiator and the sequencer start a note inside the call.
-        let arp_idle = arp.mode == ArpMode::Off || self.arp.is_idle(&self.keys);
-        // Without a key the sequencer waits, if it does not play on in the song.
-        let seq_idle = self.keys.is_empty()
-            && self.values[index::SEQ_HOLD] < 0.5
-            && self.sequencer.step().is_none();
-        let idle = if seq_on { seq_idle } else { arp_idle };
-        if silence::skips() && !self.active && idle {
+        let mut block = VoiceBlock::new(self);
+        if silence::skips() && !self.active && self.is_idle(&arp) {
             if !seq_on && arp.mode != ArpMode::Off {
                 self.arp.restart();
             }
-            // Nothing reads the LFO values: the phases move on without the
-            // slow wave functions.
-            let frames = 0..left.len() as u32;
-            let (rate1, rate2) = (v[index::LFO1_RATE], v[index::LFO2_RATE]);
-            self.lfo1
-                .skip(frames.clone(), rate1, settings.sync1, transport, rate);
-            self.lfo2
-                .skip(frames, rate2, settings.sync2, transport, rate);
-            self.cutoff.skip(left.len());
-            self.volume.skip(left.len());
-            left.fill(0.0);
-            right.fill(0.0);
+            self.render_idle(left, right, &block, transport);
             return;
         }
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
@@ -248,147 +214,11 @@ impl SynthEngine for MonoEngine {
             if seq_on {
                 self.run_sequencer(&now);
             } else if arp.mode != ArpMode::Off {
-                let beats = now.playing.then_some(now.beats);
-                let clock = now.tempo / 60.0 / f64::from(rate);
-                match self.arp.next_event(&self.keys, &arp, beats, clock) {
-                    Some(ArpEvent::Play(key, velocity)) => self.play(key, velocity, true),
-                    Some(ArpEvent::Release) => self.release(),
-                    None => {}
-                }
+                self.run_arpeggiator(&arp, &now);
             }
-            if kit_on && self.active {
-                if self.kit_left == 0 {
-                    self.kit_left = KIT_FRAMES;
-                    self.update_kit(&now, lfos);
-                    v = self.kit_values;
-                    settings = Settings::new(&v, &self.expression);
-                }
-                self.kit_left -= 1;
-            }
-            let Settings {
-                shape1,
-                sync1,
-                shape2,
-                sync2,
-                mode,
-                resonance,
-                drive,
-                brute,
-                bend,
-                vibrato_depth,
-                pressure,
-                base,
-            } = settings;
-            let lfo1 = self
-                .lfo1
-                .next_value(shape1, v[index::LFO1_RATE], sync1, &now, rate);
-            let lfo2 = self
-                .lfo2
-                .next_value(shape2, v[index::LFO2_RATE], sync2, &now, rate);
-            lfos = [lfo1, lfo2];
-            let base_cutoff = self.cutoff.next_value();
-            let gain = self.volume.next_value();
-            if !self.active {
-                *l = 0.0;
-                *r = 0.0;
-                continue;
-            }
-
-            let filter_level = self.filter_env.next_level();
-            let amp_level = self.amp_env.next_level();
-            let note =
-                self.glide.next_note() + bend + lfo1 * v[index::LFO1_PITCH] + lfo2 * vibrato_depth;
-            let increment = (note_frequency(note) / rate).min(0.45);
-            let settings = OscSettings {
-                width: (base.width
-                    + lfo1 * v[index::LFO1_WIDTH]
-                    + filter_level * v[index::ENV_WIDTH])
-                    .clamp(0.05, 0.95),
-                metal: (base.metal
-                    + lfo1 * v[index::LFO1_METAL]
-                    + filter_level * v[index::ENV_METAL])
-                    .clamp(0.0, 1.0),
-                ..base
-            };
-            let mixed = self.oscillator.next_sample(&settings, increment, rate)
-                + NOISE_FLOOR * self.oscillator.noise();
-
-            let mut octaves = filter_level * v[index::ENV_AMOUNT]
-                + v[index::KEY_TRACK] * (note - 60.0) / 12.0
-                + v[index::VELOCITY_CUTOFF] * (self.velocity - 1.0)
-                + lfo1 * v[index::LFO1_CUTOFF]
-                + pressure;
-            if kit_on {
-                // The base cutoff has a ramp: the kit moves it in octaves.
-                octaves += (v[index::CUTOFF] / self.values[index::CUTOFF]).log2();
-            }
-            if self.accent > 0.0 {
-                octaves += self.accent * ACCENT_OCTAVES * filter_level;
-            }
-            let cutoff = base_cutoff * octaves.exp2();
-            let filtered = match filter2 {
-                None => {
-                    let Self {
-                        oversampler,
-                        filter,
-                        feedback,
-                        ..
-                    } = self;
-                    oversampler.process(mixed, |x| {
-                        let input = approx::tanh_fine(drive * (x + brute * *feedback));
-                        let out = filter.process(input, mode, cutoff, resonance, oversampled_rate);
-                        *feedback = approx::tanh_fine(out);
-                        out
-                    })
-                }
-                Some(second) => {
-                    if self.filter2_left == 0 {
-                        self.filter2_left = KIT_FRAMES;
-                        let octaves = filter_level * v[index::FILTER2_ENV]
-                            + v[index::FILTER2_KEY_TRACK] * (note - 60.0) / 12.0;
-                        self.filter2.set(
-                            second.kind,
-                            v[index::FILTER2_CUTOFF] * octaves.exp2(),
-                            v[index::FILTER2_RESONANCE],
-                            v[index::FILTER2_MORPH],
-                            oversampled_rate,
-                        );
-                    }
-                    self.filter2_left -= 1;
-                    let balance = v[index::FILTER_BALANCE];
-                    let Self {
-                        oversampler,
-                        filter,
-                        filter2,
-                        feedback,
-                        ..
-                    } = self;
-                    oversampler.process(mixed, |x| {
-                        let input = approx::tanh_fine(drive * (x + brute * *feedback));
-                        let first =
-                            filter.process(input, mode, cutoff, resonance, oversampled_rate);
-                        let out = if second.parallel {
-                            first * (1.0 - balance) + filter2.process(input) * balance
-                        } else {
-                            filter2.process(first)
-                        };
-                        *feedback = approx::tanh_fine(out);
-                        out
-                    })
-                }
-            };
-
-            let velocity_gain = 1.0 - v[index::VELOCITY_AMP] * (1.0 - self.velocity);
-            let tremolo = 1.0 - v[index::LFO1_AMP] * 0.5 * (1.0 - lfo1);
-            let mut out = filtered * amp_level * velocity_gain * tremolo * gain;
-            if self.accent > 0.0 {
-                out *= 1.0 + self.accent;
-            }
+            let out = self.next_frame(&mut block, &now);
             *l = out;
             *r = out;
-            if self.amp_env.is_idle() {
-                self.active = false;
-            }
         }
     }
 

@@ -2,7 +2,8 @@
 
 use std::f32::consts::FRAC_PI_4;
 
-use sounder_synths::arp::{self, ArpMode, ArpSettings};
+use sounder_dsp::TransportInfo;
+use sounder_synths::arp::{self, ArpEvent, ArpMode, ArpSettings};
 use sounder_synths::{VoiceAction, VoiceMode};
 
 use super::voice::Voice;
@@ -147,9 +148,29 @@ impl SupernovaEngine {
             gate: f64::from(v[index::ARP_GATE]),
         }
     }
+
+    /// Give the event of the arpeggiator for one frame. `time` is the transport at the frame.
+    pub(super) fn next_arp_event(
+        &mut self,
+        arp: &ArpSettings,
+        time: &TransportInfo,
+    ) -> Option<ArpEvent> {
+        let beats = time.playing.then_some(time.beats);
+        let clock = time.tempo / 60.0 / f64::from(self.sample_rate);
+        self.arp.next_event(&self.keys, arp, beats, clock)
+    }
+
+    /// Start or end the note of the arpeggiator.
+    pub(super) fn play_arp_event(&mut self, event: ArpEvent) {
+        self.release_arp_note();
+        if let ArpEvent::Play(key, velocity) = event {
+            self.start_note(key, velocity);
+            self.arp_key = Some(key);
+        }
+    }
 }
 
-/// The settings for a voice start.
+/// The settings for the voice starts of one layer.
 struct StartContext<'a> {
     layer: usize,
     /// Tells if the tone mode is dual or split: the layers use separate voices.
@@ -173,6 +194,16 @@ fn release_slot(voices: &mut [Voice; VOICES], layer: usize, slot: usize) {
     voice.kit_release = true;
 }
 
+/// The note of a voice start.
+struct NoteStart {
+    /// The voice index in the allocator of the layer.
+    slot: usize,
+    key: u8,
+    velocity: f32,
+    /// Tells if the envelopes start again.
+    retrigger: bool,
+}
+
 /// Do one voice action.
 fn apply(voices: &mut [Voice; VOICES], action: VoiceAction, start: &StartContext, seed: &mut u32) {
     match action {
@@ -183,57 +214,74 @@ fn apply(voices: &mut [Voice; VOICES], action: VoiceAction, start: &StartContext
             retrigger,
             unison: position,
         } => {
-            let values = start.values;
+            let note = NoteStart {
+                slot,
+                key,
+                velocity,
+                retrigger,
+            };
             let voice = &mut voices[voice_index(start.layer, slot)];
-            // The unison voices spread from -1 to 1 in pitch and in the stereo field.
-            let spread = if start.unison > 1 {
-                2.0 * position as f32 / (start.unison - 1) as f32 - 1.0
-            } else {
-                0.0
-            };
-            voice.detune = spread * values[index::UNISON_DETUNE] / 100.0;
-            let side = if !start.layered {
-                0.0
-            } else if start.layer == 1 {
-                1.0
-            } else {
-                -1.0
-            };
-            let position = (0.5 * spread + side * values[index::LAYER_SPREAD]).clamp(-1.0, 1.0);
-            let angle = (0.5 * position + 1.0) * FRAC_PI_4;
-            voice.pan = (
-                angle.cos() * std::f32::consts::SQRT_2,
-                angle.sin() * std::f32::consts::SQRT_2,
-            );
-            if voice.active {
-                voice
-                    .glide
-                    .set_target(f32::from(key), values[index::GLIDE], start.sample_rate);
-            } else {
-                voice.glide.jump(f32::from(key));
-                voice.osc1.start();
-                voice.osc2.start();
-                voice.filter.reset();
-                voice.table.start();
-                voice.inserts_fresh = true;
-            }
-            voice.layer = start.layer;
-            voice.slot = slot;
-            voice.control_due = true;
-            voice.velocity = velocity;
-            voice.key = key;
-            if retrigger || !voice.active {
-                voice.pitch_env.gate_on();
-                voice.filter_env.gate_on();
-                voice.amp_env.gate_on();
-                voice.age = 0.0;
-                *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                voice.random = (*seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
-                voice.kit_start = true;
-                voice.kit_release = false;
-            }
-            voice.active = true;
+            place_voice(voice, position, start);
+            start_voice(voice, &note, start, seed);
         }
         VoiceAction::Release { voice } => release_slot(voices, start.layer, voice),
     }
+}
+
+/// Set the detune and the pan of `voice`, the unison voice `position` (from 0) of its note.
+fn place_voice(voice: &mut Voice, position: usize, start: &StartContext) {
+    let values = start.values;
+    // The unison voices spread from -1 to 1 in pitch and in the stereo field.
+    let spread = if start.unison > 1 {
+        2.0 * position as f32 / (start.unison - 1) as f32 - 1.0
+    } else {
+        0.0
+    };
+    voice.detune = spread * values[index::UNISON_DETUNE] / 100.0;
+    let side = if !start.layered {
+        0.0
+    } else if start.layer == 1 {
+        1.0
+    } else {
+        -1.0
+    };
+    let position = (0.5 * spread + side * values[index::LAYER_SPREAD]).clamp(-1.0, 1.0);
+    let angle = (0.5 * position + 1.0) * FRAC_PI_4;
+    voice.pan = (
+        angle.cos() * std::f32::consts::SQRT_2,
+        angle.sin() * std::f32::consts::SQRT_2,
+    );
+}
+
+/// Start `note` on `voice`. A voice that sounds glides to the key.
+fn start_voice(voice: &mut Voice, note: &NoteStart, start: &StartContext, seed: &mut u32) {
+    let key = f32::from(note.key);
+    if voice.active {
+        voice
+            .glide
+            .set_target(key, start.values[index::GLIDE], start.sample_rate);
+    } else {
+        voice.glide.jump(key);
+        voice.osc1.start();
+        voice.osc2.start();
+        voice.filter.reset();
+        voice.table.start();
+        voice.inserts_fresh = true;
+    }
+    voice.layer = start.layer;
+    voice.slot = note.slot;
+    voice.control_due = true;
+    voice.velocity = note.velocity;
+    voice.key = note.key;
+    if note.retrigger || !voice.active {
+        voice.pitch_env.gate_on();
+        voice.filter_env.gate_on();
+        voice.amp_env.gate_on();
+        voice.age = 0.0;
+        *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        voice.random = (*seed >> 8) as f32 / (1 << 23) as f32 - 1.0;
+        voice.kit_start = true;
+        voice.kit_release = false;
+    }
+    voice.active = true;
 }

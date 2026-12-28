@@ -2728,10 +2728,10 @@ job `engine-release` runs the other engine tests in a release build
 | `presets/`            | Factory presets of the synth plugins          |
 | `crates/sounder-synths/` | Shared code of the synth plugins           |
 | `crates/sounder-sketch/` | The Sketch synth plugin                    |
-| `crates/sounder-mono/` | The Mono synth plugin                        |
-| `crates/sounder-supernova/` | The Supernova synth plugin              |
-| `crates/sounder-fm6/` | The FM6 synth plugin (see its `NOTICE`)       |
-| `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`) |
+| `crates/sounder-mono/` | The Mono synth plugin. `src/`: `params.rs`, `presets.rs`, `kit_presets.rs`, `engine.rs` with `engine/{settings,notes,voice}.rs` (the settings of a block, the notes and the arpeggiator, the voice) |
+| `crates/sounder-supernova/` | The Supernova synth plugin. `src/`: `params.rs`, `presets.rs`, `kit_presets.rs`, `engine.rs` with `engine/{notes,control,render,voice}.rs` (the notes and the arpeggiator, the control update, the render of a block, one voice) and `engine/{effects,motion_sets,insert_lines}.rs` (the parts of the engine) |
+| `crates/sounder-fm6/` | The FM6 synth plugin (see its `NOTICE`). `src/`: `params.rs`, `state.rs` (the voice formats and the state), `patches.rs`, `designs.rs`, `engine.rs` with `engine/{notes,render,voice,envelopes,lfo,routing}.rs` |
+| `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`). `src/`: `params.rs`, `programs.rs`, `engine.rs` with `engine/{program,notes,voice,render}.rs` (the settings from the parameters, the start and the end of notes, one voice, the render with the Mod kit) |
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `crates/`             | Library crates of the workspace               |
 | `crates/sounder-test-dir/` | Folders for the tests that remove themselves (`TestDir`). `tests/code_rules.rs` checks the size of the files and the direction of the dependencies |
