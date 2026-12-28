@@ -1,5 +1,10 @@
 //! The project, the export and the paths.
 
+use sounder_io::export::{FileType, WavFormat};
+use sounder_io::mp3::Mp3Bitrate;
+
+use crate::project_io::ExportContent;
+
 use super::*;
 
 #[test]

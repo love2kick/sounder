@@ -15,6 +15,82 @@ fn console_paths_are_the_checked_paths() {
     assert_eq!(path, agent_dir().join("notes"));
 }
 
+/// Each console command with a file or a folder: the path goes through the check.
+#[test]
+fn console_paths_outside_the_folders_are_refused() {
+    let c = crate::controller::offline_controller();
+    let agent = Agent::new(Roots::default());
+    for line in [
+        "load PATH",
+        "addclip 1 1 PATH",
+        "loadslot 1 1 PATH",
+        "sample 1 PATH",
+        "chainsample 1 1 PATH",
+        "kit 1 PATH",
+        "savekit 1 PATH",
+        "exportmidi 1:1 PATH",
+        "exportsong PATH",
+        "importsyx 1 PATH",
+        "exportsyx 1 PATH",
+        "vstpreset 1 load PATH",
+        "vstpreset 1 save PATH",
+        "open PATH",
+        "save PATH",
+        "collect PATH",
+        "relink 1 PATH",
+        "export PATH",
+        "export stems 16 PATH",
+    ] {
+        let line = line.replace("PATH", "/outside/a.file");
+        let answer = agent.console_command(&c, &line);
+        let error = answer.expect_err(&line);
+        assert!(error.contains("does not let agents use"), "{line}: {error}");
+    }
+}
+
+#[test]
+fn console_lines_leave_the_transport_to_the_person() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    c.set_playing_for_tests(true);
+    let lines = [
+        "play",
+        "stop",
+        "goto 5",
+        "rec on",
+        "launch 1 1",
+        "scene",
+        "scene 1",
+        "playlines",
+        "stopclip all",
+        "arrangement",
+        "recslot 1:1",
+        "record 1 1",
+        "overdubclip 1:1",
+    ];
+    for line in lines {
+        let answer = agent.console_command(&c, line);
+        assert_eq!(answer, Err(PERSON_PLAYS.into()), "{line}");
+    }
+    for line in [
+        "pos",
+        "release 1 1",
+        "tempo 100",
+        "playlines off",
+        "loop on",
+    ] {
+        assert!(agent.console_command(&c, line).is_ok(), "{line}");
+    }
+    // Without a person the agent has the transport.
+    agent = agent.without_person();
+    for line in lines {
+        assert!(agent.console_command(&c, line).is_ok(), "{line}");
+    }
+    for line in ["quit", "exit", "rescan"] {
+        assert!(agent.console_command(&c, line).is_err(), "{line}");
+    }
+}
+
 #[test]
 fn huge_and_negative_numbers_are_refused() {
     let mut c = crate::controller::offline_controller();

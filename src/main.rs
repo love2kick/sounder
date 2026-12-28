@@ -108,7 +108,7 @@ fn run() -> anyhow::Result<()> {
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "Sounder starts");
 
     if cli.list_devices {
-        return console_app::print_devices();
+        return console::print_devices();
     }
 
     let (projects, audio_files): (Vec<PathBuf>, Vec<PathBuf>) = cli

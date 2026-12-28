@@ -1,11 +1,16 @@
+use sounder_core::time::TimeSignature;
+use sounder_model::SlotState;
+
+use super::session::{SESSION_COLUMN, cell, slot_mark};
+
+use super::*;
+
 #[test]
 fn voice_text_has_singular_and_plural() {
     assert_eq!(super::voices_text(1), "1 voice");
     assert_eq!(super::voices_text(0), "0 voices");
     assert_eq!(super::voices_text(4), "4 voices");
 }
-
-use super::*;
 
 #[test]
 fn cell_has_fixed_width() {

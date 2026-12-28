@@ -1,5 +1,10 @@
 //! MIDI, notes and the MIDI tools.
 
+use sounder_core::midi::{OffsetKind, Scale};
+use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_model::generate::ChordKind;
+use sounder_model::transform::ArpOrder;
+
 use super::*;
 
 #[test]

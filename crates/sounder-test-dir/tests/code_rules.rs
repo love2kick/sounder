@@ -36,8 +36,8 @@ const TABLE: &str = "one table of presets, no logic";
 
 /// The files over [`FILE_LIMIT`]: path, lines of code, reason. A number only gets smaller.
 const LARGE_FILES: &[(&str, usize, &str)] = &[
-    ("src/console.rs", 3397, TO_SPLIT),
-    ("src/console_app.rs", 2370, TO_SPLIT),
+    ("src/console.rs", 1344, TO_SPLIT),
+    ("src/console_app.rs", 1239, TO_SPLIT),
     ("src/controller/mixing.rs", 1464, TO_SPLIT),
     ("src/controller/mod.rs", 1782, TO_SPLIT),
     ("src/controller/project.rs", 1066, TO_SPLIT),
@@ -58,7 +58,6 @@ const LARGE_FILES: &[(&str, usize, &str)] = &[
     ("src/mcp/synth.rs", 1788, TO_SPLIT),
     ("src/mcp/tools.rs", 1404, TO_SPLIT),
     ("src/project_io.rs", 1474, TO_SPLIT),
-    ("src/views.rs", 864, TO_SPLIT),
 ];
 
 /// The files whose tests are over [`TEST_LIMIT`]: path, lines of code of the tests, reason.

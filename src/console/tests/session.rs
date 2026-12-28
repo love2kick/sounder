@@ -1,5 +1,7 @@
 //! Slots, scenes and follow actions.
 
+use sounder_model::{ClipRepeat, FollowKind};
+
 use super::*;
 
 #[test]
