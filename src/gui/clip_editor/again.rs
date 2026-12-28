@@ -84,7 +84,7 @@ pub(super) fn run(
             humanize_notes(&targets, timing, velocity, seed, length)
         }
     };
-    state.done = Some(command);
+    state.report.command = Some(command);
     if changed == targets {
         return Some(0);
     }
@@ -100,7 +100,7 @@ pub(super) fn run(
 impl ClipEditorUi {
     /// Give the last note command once, for "Again".
     pub fn take_done(&mut self) -> Option<NoteCommand> {
-        self.done.take()
+        self.report.command.take()
     }
 
     /// Open `clip` and give the action that runs `command` for it, or `None` if it

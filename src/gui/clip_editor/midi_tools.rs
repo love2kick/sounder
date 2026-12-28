@@ -1,14 +1,15 @@
-//! The MIDI tools of the piano roll: the items of the "Transform" menu, the
-//! clip operations.
+//! The MIDI tools of the piano roll: the items of the "Transform" menu with a value field,
+//! and the clip operations of the "…" menu.
 
 use eframe::egui::{self, ComboBox, DragValue, Ui};
-use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
+use sounder_core::time::TICKS_PER_QUARTER;
+use sounder_model::ProjectScale;
 use sounder_model::transform::ArpOrder;
-use sounder_model::{MidiClip, ProjectScale};
 
 use super::again::NoteCommand;
+use super::open_clip::OpenClip;
 use super::{ClipEditorUi, again};
-use crate::controller::{ClipRef, NoteTool};
+use crate::controller::NoteTool;
 use crate::gui::actions::{Action, MidiClipAction};
 use crate::gui::info::Hint;
 
@@ -24,6 +25,8 @@ pub(super) struct ToolSettings {
     spread: f64,
     humanize: (f64, u8, f64),
     velocity_range: i8,
+    /// The largest change of the "Humanize" item at the top of the menu: ticks and velocity.
+    pub(super) menu_humanize: (f64, u8),
 }
 
 impl Default for ToolSettings {
@@ -39,16 +42,17 @@ impl Default for ToolSettings {
             spread: 0.5,
             humanize: (20.0, 10, 0.1),
             velocity_range: -20,
+            menu_humanize: (20.0, 10),
         }
     }
 }
 
 /// The scale of the tools: the project scale, or C major without one.
 pub(super) fn tool_scale(state: &ClipEditorUi) -> ProjectScale {
-    if state.scale_on {
+    if state.scale.on {
         ProjectScale {
-            root: state.root,
-            scale: state.scale,
+            root: state.scale.root,
+            scale: state.scale.scale,
         }
     } else {
         crate::controller::DEFAULT_SCALE
@@ -59,14 +63,20 @@ pub(super) fn tool_scale(state: &ClipEditorUi) -> ProjectScale {
 pub(super) fn apply_tool(
     ui: &Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
+    clip: OpenClip<'_>,
     tool: NoteTool,
     actions: &mut Vec<Action>,
 ) {
     // Each use gives other random amounts.
     let seed = ui.input(|i| i.time.to_bits());
-    again::run(state, clip, midi, NoteCommand::Tool(tool), seed, actions);
+    again::run(
+        state,
+        clip.id,
+        clip.midi,
+        NoteCommand::Tool(tool),
+        seed,
+        actions,
+    );
 }
 
 /// A menu item: a button that closes the menu. Give `true` after a click.
@@ -78,16 +88,29 @@ fn item(ui: &mut Ui, text: &str, hint: &str) -> bool {
     clicked
 }
 
-/// The phase 36 items of the "Transform" menu: each with its value field.
+/// The items of the "Transform" menu with a value field, and the items of the project scale.
 pub(super) fn transform_items(
     ui: &mut Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
+    let settings = &mut state.tools;
+    // A click is on one item: at most one of the groups gives a tool.
+    let groups = [
+        order_items(ui),
+        time_items(ui, settings),
+        part_items(ui, settings),
+        velocity_items(ui, settings),
+    ];
+    if let Some(tool) = groups.into_iter().flatten().next() {
+        apply_tool(ui, state, clip, tool, actions);
+    }
+}
+
+/// The items that change the pitches and the order of the notes.
+fn order_items(ui: &mut Ui) -> Option<NoteTool> {
     let mut tool = None;
-    let s = &mut state.tools;
     ui.horizontal(|ui| {
         if item(
             ui,
@@ -114,6 +137,12 @@ pub(super) fn transform_items(
     if item(ui, "Reverse", "Play the notes from the last to the first") {
         tool = Some(NoteTool::Reverse);
     }
+    tool
+}
+
+/// The items that spread the notes in time.
+fn time_items(ui: &mut Ui, s: &mut ToolSettings) -> Option<NoteTool> {
+    let mut tool = None;
     ui.horizontal(|ui| {
         if item(
             ui,
@@ -166,6 +195,12 @@ pub(super) fn transform_items(
                 }
             });
     });
+    tool
+}
+
+/// The items that cut and join notes, and "Humanize".
+fn part_items(ui: &mut Ui, s: &mut ToolSettings) -> Option<NoteTool> {
+    let mut tool = None;
     ui.horizontal(|ui| {
         if item(ui, "Chop", "Cut each note into parts") {
             tool = Some(NoteTool::Chop(s.chop));
@@ -206,6 +241,12 @@ pub(super) fn transform_items(
                 .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
         );
     });
+    tool
+}
+
+/// The items that change the velocities.
+fn velocity_items(ui: &mut Ui, s: &mut ToolSettings) -> Option<NoteTool> {
+    let mut tool = None;
     ui.separator();
     ui.horizontal(|ui| {
         if item(
@@ -244,11 +285,10 @@ pub(super) fn transform_items(
         }
         ui.add(DragValue::new(&mut s.velocity_range).range(-127..=127));
     });
-    if let Some(tool) = tool {
-        apply_tool(ui, state, clip, midi, tool, actions);
-    }
+    tool
 }
 
+/// The name of an order of the arpeggio.
 fn arp_name(order: ArpOrder) -> &'static str {
     match order {
         ArpOrder::Up => "Up",
@@ -263,9 +303,7 @@ fn arp_name(order: ArpOrder) -> &'static str {
 pub(super) fn clip_items(
     ui: &mut Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
     if ui
@@ -276,28 +314,28 @@ pub(super) fn clip_items(
         .why("Loop to selection: select notes first")
         .clicked()
     {
-        loop_to_selection(state, clip, signature, actions);
+        loop_to_selection(state, clip, actions);
         ui.close();
     }
     if item(ui, "Crop to loop", "Remove the part before the loop start") {
-        actions.push(MidiClipAction::Crop(clip).into());
+        actions.push(MidiClipAction::Crop(clip.id).into());
     }
     if item(
         ui,
         "Duplicate loop",
         "Copy the loop after the clip end: the loop gets twice as long",
     ) {
-        actions.push(MidiClipAction::DuplicateLoop(clip).into());
+        actions.push(MidiClipAction::DuplicateLoop(clip.id).into());
     }
-    let bar = f64::from(signature.ticks_per_bar());
+    let bar = f64::from(clip.signature.ticks_per_bar());
     if item(
         ui,
         "Insert one bar at the marker",
         "Move the notes after the insert marker one bar later",
     ) {
-        actions.push(MidiClipAction::ShiftTime(clip, state.insert, bar).into());
+        actions.push(MidiClipAction::ShiftTime(clip.id, state.insert, bar).into());
     }
-    let can_delete = state.insert + bar <= midi.length();
+    let can_delete = state.insert + bar <= clip.midi.length();
     if ui
         .add_enabled(
             can_delete,
@@ -307,7 +345,7 @@ pub(super) fn clip_items(
         .hint("Remove the notes of one bar from the insert marker and move the later notes earlier")
         .clicked()
     {
-        actions.push(MidiClipAction::ShiftTime(clip, state.insert, -bar).into());
+        actions.push(MidiClipAction::ShiftTime(clip.id, state.insert, -bar).into());
         ui.close();
     }
 }
@@ -315,15 +353,14 @@ pub(super) fn clip_items(
 /// Set the clip loop to the range of the selected notes, on whole beats.
 pub(super) fn loop_to_selection(
     state: &ClipEditorUi,
-    clip: ClipRef,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
     let Some((start, end)) = sounder_model::transform::span(&state.selection) else {
         return;
     };
-    let beat = f64::from(signature.ticks_per_beat());
+    let beat = f64::from(clip.signature.ticks_per_beat());
     let start = (start / beat).floor() * beat;
     let end = ((end / beat).ceil() * beat).max(start + beat);
-    actions.push(MidiClipAction::Loop(clip, start, end).into());
+    actions.push(MidiClipAction::Loop(clip.id, start, end).into());
 }

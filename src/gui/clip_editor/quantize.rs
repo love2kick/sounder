@@ -1,38 +1,64 @@
 //! The quantization of the notes and its settings window.
 
 use eframe::egui::{self, Button, ComboBox, Slider, Ui};
-use sounder_core::time::TimeSignature;
-use sounder_model::{MidiClip, Quantization};
+use sounder_model::Quantization;
 
 use super::again::NoteCommand;
+use super::open_clip::OpenClip;
 use super::snap::grid_menu;
 use super::{ClipEditorUi, again};
-use crate::controller::{ClipRef, Controller};
+use crate::controller::Controller;
 use crate::gui::actions::{Action, TransportAction};
 use crate::gui::info::Hint;
+
+/// The settings of the quantization.
+pub(super) struct QuantizeUi {
+    /// The strength from 0 to 1.
+    strength: f32,
+    /// The swing from 0 to 1.
+    swing: f32,
+    /// Tells if the quantization also moves the note ends.
+    ends: bool,
+    /// Tells if the settings window is open.
+    pub(super) window: bool,
+    /// A quantize that the command palette asks for: it runs in the next frame.
+    pub(super) request: bool,
+}
+
+impl Default for QuantizeUi {
+    fn default() -> Self {
+        Self {
+            strength: 1.0,
+            swing: 0.0,
+            ends: false,
+            window: false,
+            request: false,
+        }
+    }
+}
 
 /// Quantize the selected notes, or all notes without a selection, with the
 /// settings of the toolbar.
 pub(super) fn quantize_selection(
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
-    let Some(step) = state.step(signature) else {
+    let Some(step) = state.step(clip.signature) else {
         return;
     };
     let command = NoteCommand::Quantize {
         step,
-        strength: state.strength,
-        swing: state.swing,
-        ends: state.ends,
+        strength: state.quantize.strength,
+        swing: state.quantize.swing,
+        ends: state.quantize.ends,
     };
-    state.message = Some(match again::run(state, clip, midi, command, 0, actions) {
-        None => "Quantize: the clip has no notes.".to_owned(),
-        Some(count) => quantize_text(count),
-    });
+    state.report.message = Some(
+        match again::run(state, clip.id, clip.midi, command, 0, actions) {
+            None => "Quantize: the clip has no notes.".to_owned(),
+            Some(count) => quantize_text(count),
+        },
+    );
 }
 
 /// Give the toast of a quantize: "Quantize: 12 notes moved" or "Quantize: no note moved".
@@ -45,18 +71,18 @@ fn quantize_text(count: usize) -> String {
 }
 
 /// The strength, swing and ends of the quantization.
-pub(super) fn quantize_controls(ui: &mut Ui, state: &mut ClipEditorUi) {
+pub(super) fn quantize_controls(ui: &mut Ui, quantize: &mut QuantizeUi) {
     let percent = |v: f64, _| format!("{:.0} %", v * 100.0);
-    let strength = Slider::new(&mut state.strength, 0.0..=1.0)
+    let strength = Slider::new(&mut quantize.strength, 0.0..=1.0)
         .custom_formatter(percent)
         .text("strength");
     sounder_ui::cell::slider_box(ui, strength, 5).hint("How far the notes move toward the grid");
-    let swing = Slider::new(&mut state.swing, 0.0..=1.0)
+    let swing = Slider::new(&mut quantize.swing, 0.0..=1.0)
         .custom_formatter(percent)
         .text("swing");
     sounder_ui::cell::slider_box(ui, swing, 5)
         .hint("Move each second grid step later, up to half a step");
-    ui.checkbox(&mut state.ends, "Note ends")
+    ui.checkbox(&mut quantize.ends, "Note ends")
         .hint("Also move the note ends to the grid");
 }
 
@@ -66,12 +92,10 @@ pub(super) fn quantize_window(
     ui: &Ui,
     controller: &Controller,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
-    let mut open = state.quantize_window;
+    let mut open = state.quantize.window;
     if !open {
         return;
     }
@@ -81,7 +105,7 @@ pub(super) fn quantize_window(
         .collapsible(false)
         .show(ui.ctx(), |ui| {
             grid_menu(ui, state, "quantize window grid");
-            quantize_controls(ui, state);
+            quantize_controls(ui, &mut state.quantize);
             ui.separator();
             ui.horizontal(|ui| {
                 ui.label("Also when you record");
@@ -105,16 +129,16 @@ pub(super) fn quantize_window(
             ui.separator();
             if ui
                 .add_enabled(
-                    state.step(signature).is_some() && !midi.notes().is_empty(),
+                    state.step(clip.signature).is_some() && !clip.midi.notes().is_empty(),
                     Button::new("Quantize now"),
                 )
                 .why("Quantize now: set a grid and add notes first")
                 .clicked()
             {
-                quantize_selection(state, clip, midi, signature, actions);
+                quantize_selection(state, clip, actions);
             }
         });
-    state.quantize_window = open;
+    state.quantize.window = open;
 }
 
 #[cfg(test)]

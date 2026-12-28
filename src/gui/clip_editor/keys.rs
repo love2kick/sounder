@@ -1,6 +1,6 @@
 //! The keys at the left of the notes and the note that the user hears.
 
-use eframe::egui::{self, Align2, FontId, Id, Pos2, Rect, Sense, Ui, Vec2};
+use eframe::egui::{self, Align2, FontId, Id, Painter, Pos2, Rect, Sense, Ui, Vec2};
 use sounder_dsp::param::note_name;
 use sounder_engine::TrackId;
 
@@ -37,6 +37,9 @@ pub(super) struct KeyColumn {
     pub(super) anchor: f32,
 }
 
+/// The pitch and the name of each pad of a drum track, and the pads that play now.
+pub(super) type Pads<'a> = (&'a [(u8, String)], [bool; sounder_dsp::drums::PADS]);
+
 /// Give the pitch and the name of each pad of a drum track, for example
 /// "1 Kick". Empty for the other tracks.
 pub(super) fn pad_names(controller: &Controller, track: TrackId) -> Vec<(u8, String)> {
@@ -57,17 +60,61 @@ pub(super) fn pad_names(controller: &Controller, track: TrackId) -> Vec<(u8, Str
 pub(super) fn keys(
     ui: &mut Ui,
     grid: &Grid,
-    (pads, lit): (&[(u8, String)], [bool; sounder_dsp::drums::PADS]),
+    pads: Pads<'_>,
     state: &mut ClipEditorUi,
     pressed: &mut Option<u8>,
 ) -> KeyColumn {
-    let width = state.margins[0];
+    let width = state.view.margins[0];
     let column = Rect::from_min_max(
         Pos2::new(grid.rect.left() - width, grid.rect.top()),
         Pos2::new(grid.rect.left(), grid.rect.bottom()),
     );
+    draw_keys(ui, grid, (column, width), pads);
+    let response = ui.interact(
+        column,
+        Id::unique("piano roll keys"),
+        Sense::click_and_drag(),
+    );
+    let zooming = ui.input(|i| i.modifiers.command && i.modifiers.alt);
+    if !zooming
+        && response.is_pointer_button_down_on()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let press = *state.drags.key.get_or_insert_with(|| KeyPress {
+            pitch: grid.pitch_at(pointer.y),
+            from: pointer.y,
+            scroll: state.view.pitch_scroll,
+        });
+        *pressed = Some(press.pitch);
+        if response.dragged() {
+            // The next frame keeps the scroll in the rows and shows it.
+            state.view.pitch_scroll = press.scroll - (pointer.y - press.from);
+            ui.ctx().request_repaint();
+        }
+    } else {
+        state.drags.key = None;
+    }
+    let response = response.hint(
+        "Press a key to hear it, drag to scroll. A click selects the notes of the pitch (Shift \
+         adds them). Ctrl+Alt and a drag up or down change the row height.",
+    );
+    let pointer = response.interact_pointer_pos();
+    KeyColumn {
+        select: pointer
+            .filter(|_| response.clicked())
+            .map(|pointer| grid.pitch_at(pointer.y)),
+        zoom: if zooming && response.dragged() {
+            response.drag_delta().y
+        } else {
+            0.0
+        },
+        anchor: pointer.map_or(grid.rect.center().y, |p| p.y),
+    }
+}
+
+/// Draw the keys of the rows that are in view in `column`, which is `width` points wide.
+fn draw_keys(ui: &mut Ui, grid: &Grid, (column, width): (Rect, f32), (pads, lit): Pads<'_>) {
     let painter = ui.painter_at(column);
-    let palette = Palette::of_ui(ui);
     let all_names = grid.row >= LABEL_ROW;
     let font = FontId::proportional((grid.row * 0.7).clamp(8.0, 11.0));
     for (row, &pitch) in grid.rows.pitches.iter().enumerate() {
@@ -80,22 +127,7 @@ pub(super) fn keys(
             Vec2::new(width - 1.0, grid.row - 1.0),
         );
         if let Some(pad) = pads.iter().position(|(note, _)| *note == pitch) {
-            let (fill, ink) = if lit[pad] {
-                (drums::LIT_COLOR, on_color(drums::LIT_COLOR))
-            } else {
-                (palette.pad, palette.pad_text)
-            };
-            painter.rect_filled(key, 1.0, fill);
-            let font = FontId::proportional((grid.row * 0.85).clamp(8.0, 12.0));
-            let mut names = ui.new_child(egui::UiBuilder::new());
-            names.set_clip_rect(key.intersect(painter.clip_rect()));
-            cut_text(
-                &names,
-                key.shrink2(Vec2::new(3.0, 0.0)),
-                &pads[pad].1,
-                (font, ink),
-                Align2::LEFT_CENTER,
-            );
+            draw_pad(ui, &painter, key, (&pads[pad].1, lit[pad]), grid.row);
             continue;
         }
         let black = is_black(pitch);
@@ -111,50 +143,27 @@ pub(super) fn keys(
             );
         }
     }
-    let response = ui.interact(
-        column,
-        Id::unique("piano roll keys"),
-        Sense::click_and_drag(),
-    );
-    let zooming = ui.input(|i| i.modifiers.command && i.modifiers.alt);
-    if !zooming
-        && response.is_pointer_button_down_on()
-        && let Some(pointer) = response.interact_pointer_pos()
-    {
-        let press = *state.key_press.get_or_insert_with(|| KeyPress {
-            pitch: grid.pitch_at(pointer.y),
-            from: pointer.y,
-            scroll: state.pitch_scroll,
-        });
-        *pressed = Some(press.pitch);
-        if response.dragged() {
-            // The next frame keeps the scroll in the rows and shows it.
-            state.pitch_scroll = press.scroll - (pointer.y - press.from);
-            ui.ctx().request_repaint();
-        }
+}
+
+/// Draw the key of a pad with its name. A pad that plays is `lit`.
+fn draw_pad(ui: &mut Ui, painter: &Painter, key: Rect, (name, lit): (&str, bool), row: f32) {
+    let palette = Palette::of_ui(ui);
+    let (fill, ink) = if lit {
+        (drums::LIT_COLOR, on_color(drums::LIT_COLOR))
     } else {
-        state.key_press = None;
-    }
-    let response = response.hint(
-        "Press a key to hear it, drag to scroll. A click selects the notes of the pitch (Shift \
-         adds them). Ctrl+Alt and a drag up or down change the row height.",
-    );
-    let zoom = if zooming && response.dragged() {
-        response.drag_delta().y
-    } else {
-        0.0
+        (palette.pad, palette.pad_text)
     };
-    KeyColumn {
-        select: response
-            .clicked()
-            .then(|| response.interact_pointer_pos())
-            .flatten()
-            .map(|pointer| grid.pitch_at(pointer.y)),
-        zoom,
-        anchor: response
-            .interact_pointer_pos()
-            .map_or(grid.rect.center().y, |p| p.y),
-    }
+    painter.rect_filled(key, 1.0, fill);
+    let font = FontId::proportional((row * 0.85).clamp(8.0, 12.0));
+    let mut names = ui.new_child(egui::UiBuilder::new());
+    names.set_clip_rect(key.intersect(painter.clip_rect()));
+    cut_text(
+        &names,
+        key.shrink2(Vec2::new(3.0, 0.0)),
+        name,
+        (font, ink),
+        Align2::LEFT_CENTER,
+    );
 }
 
 /// Start and end the note that the user hears: the pressed key or note.
@@ -172,7 +181,7 @@ pub(super) fn update_preview(
         actions.push(MidiAction::PreviewNote(track, pitch, 0).into());
     }
     if let Some((track, pitch)) = wanted {
-        actions.push(MidiAction::PreviewNote(track, pitch, state.new_velocity).into());
+        actions.push(MidiAction::PreviewNote(track, pitch, state.new_note.velocity).into());
         state.preview = wanted;
     }
 }

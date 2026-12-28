@@ -2,8 +2,40 @@
 
 use sounder_model::{AutomationOwner, AutomationTarget};
 
-use super::ClipEditorUi;
+use super::{ClipEditorUi, NoteCommand};
 use crate::controller::ClipRef;
+
+/// The pitch at the center of the view for a clip without notes (C4).
+const DEFAULT_PITCH: u8 = 60;
+
+/// What the window tells the editor about the keys.
+pub(super) struct Keyboard {
+    /// Tells if the last click of the user was in the editor: the editor gets the keys.
+    pub(super) focused: bool,
+    /// Tells if the computer keyboard piano is on: then the editor leaves the letter keys.
+    pub(super) piano: bool,
+    /// The middle of the first octave of the computer keyboard piano.
+    pub(super) pitch: u8,
+}
+
+impl Default for Keyboard {
+    fn default() -> Self {
+        Self {
+            focused: false,
+            piano: false,
+            pitch: DEFAULT_PITCH,
+        }
+    }
+}
+
+/// What the editor tells the window after an edit.
+#[derive(Default)]
+pub(super) struct Report {
+    /// A short result of the last edit for a toast, for example "Quantize: 12 notes moved".
+    pub(super) message: Option<String>,
+    /// The last note command, until the window takes it for "Again".
+    pub(super) command: Option<NoteCommand>,
+}
 
 /// A command of the clip editor that the command palette can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +64,7 @@ impl ClipEditorUi {
 
     /// Give the keys to the editor (`true`) or to the other views.
     pub fn set_focus(&mut self, focused: bool) {
-        self.focused = focused;
+        self.keyboard.focused = focused;
     }
 
     /// Show the envelope of `target` if the editor shows the clip `owner`.
@@ -45,21 +77,21 @@ impl ClipEditorUi {
             _ => false,
         };
         if shown {
-            self.envelope_target = target;
+            self.envelope.target = target;
         }
     }
 
     /// Tell the editor if the computer keyboard piano is on, and the note of
     /// its A key: a new clip shows the notes of the keys.
     pub fn set_piano(&mut self, on: bool, lowest: u8) {
-        self.piano = on;
-        self.keys_pitch = (lowest + 6).min(127);
+        self.keyboard.piano = on;
+        self.keyboard.pitch = (lowest + 6).min(127);
     }
 
     /// Tell if the editor shows a clip and has the keys. Then the global
     /// shortcuts leave [`OWN_KEYS`] to the editor.
     pub fn takes_keys(&self) -> bool {
-        self.focused && self.clip.is_some()
+        self.keyboard.focused && self.clip.is_some()
     }
 
     /// The clip in the editor, or `None`.
@@ -72,7 +104,7 @@ impl ClipEditorUi {
     pub fn tool(&self) -> Option<&'static str> {
         if self.clip.is_none() {
             None
-        } else if self.step_input {
+        } else if self.steps.on {
             Some("Step input")
         } else if self.draw {
             Some("Draw")
@@ -84,9 +116,9 @@ impl ClipEditorUi {
     /// Run a command of the command palette.
     pub fn run(&mut self, command: EditorCommand) {
         match command {
-            EditorCommand::Quantize => self.quantize_request = true,
-            EditorCommand::QuantizeSettings => self.quantize_window = true,
-            EditorCommand::StepInput => self.step_input = !self.step_input,
+            EditorCommand::Quantize => self.quantize.request = true,
+            EditorCommand::QuantizeSettings => self.quantize.window = true,
+            EditorCommand::StepInput => self.steps.on = !self.steps.on,
             EditorCommand::Draw => self.draw = !self.draw,
             EditorCommand::Generate => self.generate.open = true,
         }
@@ -94,7 +126,7 @@ impl ClipEditorUi {
 
     /// Give the result of the last edit once, for a toast.
     pub fn take_message(&mut self) -> Option<String> {
-        self.message.take()
+        self.report.message.take()
     }
 }
 

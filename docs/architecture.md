@@ -150,7 +150,7 @@ The text names the development phase that added or measured a function
 - `Controller::clip_play_position` gives the play position in the content of
   a clip from the session state of the track or the timeline position. The
   clip editor draws it.
-- The wheel of the piano roll (`handle_wheel`) asks for `contains_pointer`, not
+- The wheel of the piano roll (`NoteView::take_wheel`) asks for `contains_pointer`, not
   for `hovered`: egui gives the hover only to the interactive widget under the
   pointer (the notes, the keys, the lane) and to what is above it, not to the area
   behind it. `src/gui/clip_editor/pitch_view.rs` has the first view of a clip and
@@ -2464,7 +2464,7 @@ job `engine-release` runs the other engine tests in a release build
 | `src/cli.rs`          | Command line flags                            |
 | `src/controller/`     | Controller: project, engine handle, audio device changes (`mod.rs`), MIDI tracks, recording and MIDI learn (`midi.rs`), effect devices (`devices.rs`), timeline edits, undo, warp and arrangement recording (`timeline.rs`), note edits, automation lanes, override and automation recording (`automation.rs`), save, open, collect, relink, autosave, recovery and export (`project.rs`), scene edits, scene settings and slot edits (`scenes.rs`) |
 | `src/midi_io.rs`      | MIDI input queue, MIDI ports and the MIDI output thread |
-| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs` and `arrangement/`) with automation lanes, clip editor (`clip_editor.rs`: piano roll, lanes and clip envelopes, `clip_editor/tools.rs`: toolbar, menus and quantize settings, `clip_editor/edits.rs`: note edits), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
+| `src/gui/`            | Window: transport bar, Session view, Arrangement view (`arrangement.rs` and `arrangement/`) with automation lanes, clip editor (`clip_editor.rs` and `clip_editor/`), automation lane editor (`envelope.rs`), mixer, device panel (instrument and effects), MIDI window, computer keyboard, File menu and project windows (`file.rs`), status bar, actions |
 | `src/gui/app.rs`      | The state of the window (`SounderApp`) and the list of the steps of a frame (`ui`) |
 | `src/gui/app/`        | The parts of the window application. Steps of a frame: `steps.rs` (follow the engine, the agents, the project), `input.rs` (keys, piano, focus), `panels.rs` (bars, browser, view), `file_drop.rs` (drags and files), `overlays.rs` (windows over the panels), `window_actions.rs` with `window_actions/` (the actions), `frame_times.rs` (next frame). `frame.rs`: what the steps share. State: `track_selection.rs`, `toasts.rs`, `dialogs.rs` with `dialog_files.rs`, `windows.rs`, `rename_window.rs`, `song_window.rs`, `whats_new.rs`, `startup.rs`, `meters.rs`, `key_queue.rs`. Functions by subject: `selection.rs`, `edits.rs`, `edit_keys.rs`, `shortcut_keys.rs`, `playing.rs`, `changes.rs`, `choosers.rs`, `file_flow.rs`, `main_menus.rs`, `saved.rs`, `status_bar.rs`, `tabs_view.rs` |
 | `src/gui/text.rs`     | The label fonts and the width of a button     |
@@ -2603,9 +2603,16 @@ job `engine-release` runs the other engine tests in a release build
 | `src/gui/tools.rs`    | Windows of the mappings and of the undo history |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
 | `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |
-| `src/gui/clip_editor/pen.rs` | Notes that a drag or a long press draws in the piano roll |
-| `src/gui/clip_editor/pitch_view.rs` | First view, scroll limits and scroll bar of the piano roll |
-| `src/gui/clip_editor/midi_tools.rs` | Transform menu items, "Generate…" window, clip operations and step input of the piano roll |
+| `src/gui/clip_editor.rs` | The clip editor: its state in parts, the MIDI clip, the audio clip |
+| `src/gui/clip_editor/piano_roll.rs` | The places of the parts of the piano roll and the steps of its frame |
+| `src/gui/clip_editor/{open_clip,requests}.rs` | The clip of the frame; what the window, the menus and the command palette ask of the editor |
+| `src/gui/clip_editor/{note_view,pitch_view,snap,meter,scale_view,drags}.rs` | Parts of the state: zoom, scroll and "Follow", first view and scroll bar, the snap grid, the time signatures, the scale and the fold, the drags that run |
+| `src/gui/clip_editor/{note_area,note_widgets,note_drag,note_grid,note_paint}.rs` | The notes: the background with its clicks and boxes, the widget of each note, the drags, the places, the look |
+| `src/gui/clip_editor/{pen,draw_mode,step_input}.rs` | New notes: a drag or a long press, the draw mode, the step input |
+| `src/gui/clip_editor/{note_commands,edits,again,quantize,shortcuts}.rs` | The commands on the notes, their values for "Again", the quantization, the keys |
+| `src/gui/clip_editor/{tools,note_menu,midi_tools,generate}.rs` | The toolbar, the menus, the "Transform" items and clip operations, the "Generate…" window |
+| `src/gui/clip_editor/{ruler,keys,note_lane,value_lane,envelopes,ghosts}.rs` | The ruler with the loop brace, the key column, the choice and the edge of the lane, velocities and chances, the clip envelopes, the notes of the other clips |
+| `src/gui/clip_editor/{header,length_fields,titles}.rs` | The header strip, its number fields, the names of the clips |
 | `crates/sounder-model/src/transform.rs`, `generate.rs` | Note transformations and note generators (pure functions) |
 | `crates/sounder-engine/src/graph.rs` | The render graph and its nodes (`TrackNode`, `ReturnNode`); the parts are in `graph/` |
 | `crates/sounder-engine/src/graph/compile.rs`, `instrument.rs` | From the project model to the graph: chains, routing, levels, track nodes, instruments |

@@ -1,5 +1,5 @@
 use super::*;
-use eframe::egui::Vec2;
+use eframe::egui::{Rect, Vec2};
 
 use crate::gui::clip_editor::note_grid::Rows;
 use crate::gui::clip_editor::note_view::DEFAULT_ROW;

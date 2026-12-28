@@ -1,48 +1,39 @@
 //! The draw mode: a click adds a note, a drag paints notes on the grid.
 
 use eframe::egui::{self, Pos2, Stroke, StrokeKind, Ui};
-use sounder_core::time::TimeSignature;
 use sounder_model::{FULL_CHANCE, MidiClip, Note};
 
 use super::ClipEditorUi;
-use super::note_grid::Grid;
-use crate::controller::ClipRef;
-use crate::gui::actions::{Action, MidiClipAction};
+use super::note_area::NoteSheet;
+use crate::gui::actions::Action;
 use crate::gui::theme::Palette;
 
 /// Draw mode: a click adds a note with the last length, a drag paints notes
 /// on the grid along the row of the drag start. Shift and a drag draw one
 /// note from the drag start to the pointer. Ctrl+Alt and a click add a note
 /// without snap.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the view state and the clip context"
-)]
 pub(super) fn paint_notes(
     ui: &Ui,
     background: &egui::Response,
-    painter: &egui::Painter,
-    grid: &Grid,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    sheet: &NoteSheet<'_>,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
     actions: &mut Vec<Action>,
 ) {
-    let length = state.new_length(signature);
+    let (grid, clip) = (sheet.grid, sheet.clip);
+    let length = state.new_length(clip.signature);
     let (shift, free) = ui.input(|i| (i.modifiers.shift, i.modifiers.command && i.modifiers.alt));
     let note_at = |state: &ClipEditorUi, pointer: Pos2, pitch: u8| {
         let tick = grid.axis.tick_of(pointer.x);
         let start = if free {
             tick.round()
         } else {
-            state.cell_start(tick, signature)
+            state.cell_start(tick, clip.signature)
         };
         Note {
-            start: start.clamp(0.0, midi.length() - 1.0),
+            start: start.clamp(0.0, clip.midi.length() - 1.0),
             length,
             pitch,
-            velocity: state.new_velocity,
+            velocity: state.new_note.velocity,
             chance: FULL_CHANCE,
             ..Default::default()
         }
@@ -52,44 +43,62 @@ pub(super) fn paint_notes(
             .input(|i| i.pointer.press_origin())
             .or_else(|| background.interact_pointer_pos())
     {
-        state.painted = vec![note_at(state, pointer, grid.pitch_at(pointer.y))];
-        state.stretch = background.drag_started() && shift;
+        state.drags.painted = vec![note_at(state, pointer, grid.pitch_at(pointer.y))];
+        state.drags.long_note = background.drag_started() && shift;
     }
+    extend_painted(background, sheet, state, free);
+    for note in &state.drags.painted {
+        if let Some(rect) = grid.note_rect(note) {
+            let note = Palette::of_ui(ui).note;
+            sheet
+                .painter
+                .rect_stroke(rect, 2.0, Stroke::new(1.5, note), StrokeKind::Inside);
+        }
+    }
+    if (background.clicked() || background.drag_stopped()) && !state.drags.painted.is_empty() {
+        let painted = std::mem::take(&mut state.drags.painted);
+        if std::mem::take(&mut state.drags.long_note) {
+            state.new_note.length = Some(painted[0].length);
+        }
+        let mut notes = clip.midi.notes().to_vec();
+        notes.extend(painted.iter().copied());
+        state.selection = painted;
+        actions.push(clip.set_notes(notes, "Draw notes"));
+    }
+}
+
+/// Paint to the pointer of a drag, or make the long note longer. `free` paints without a snap.
+fn extend_painted(
+    background: &egui::Response,
+    sheet: &NoteSheet<'_>,
+    state: &mut ClipEditorUi,
+    free: bool,
+) {
+    let (grid, clip) = (sheet.grid, sheet.clip);
     if background.dragged()
         && let (Some(pointer), Some(first)) = (
             background.interact_pointer_pos(),
-            state.painted.first().copied(),
+            state.drags.painted.first().copied(),
         )
     {
-        if state.stretch {
+        if state.drags.long_note {
             // One note from the drag start to the pointer, at least one step long.
-            let step = state.snap_step(signature).unwrap_or(1.0);
+            let step = state.snap_step(clip.signature).unwrap_or(1.0);
             let end = (grid.drag_tick(pointer) / step).ceil() * step;
             let length = (end - first.start)
                 .max(step)
-                .min(midi.length() - first.start);
-            state.painted = vec![Note { length, ..first }];
+                .min(clip.midi.length() - first.start);
+            state.drags.painted = vec![Note { length, ..first }];
         } else {
-            let snap = state.snap_step(signature).filter(|_| !free);
-            let step = snap.unwrap_or_else(|| state.move_step(signature));
-            paint_to(&mut state.painted, midi, step, grid.drag_tick(pointer));
+            let snap = state.snap_step(clip.signature).filter(|_| !free);
+            let step = snap.unwrap_or_else(|| state.move_step(clip.signature));
+            paint_to(
+                &mut state.drags.painted,
+                clip.midi,
+                step,
+                grid.drag_tick(pointer),
+            );
         }
-    }
-    for note in &state.painted {
-        if let Some(rect) = grid.note_rect(note) {
-            let note = Palette::of_ui(ui).note;
-            painter.rect_stroke(rect, 2.0, Stroke::new(1.5, note), StrokeKind::Inside);
-        }
-    }
-    if (background.clicked() || background.drag_stopped()) && !state.painted.is_empty() {
-        let painted = std::mem::take(&mut state.painted);
-        if std::mem::take(&mut state.stretch) {
-            state.new_note_length = Some(painted[0].length);
-        }
-        let mut notes = midi.notes().to_vec();
-        notes.extend(painted.iter().copied());
-        state.selection = painted;
-        actions.push(MidiClipAction::SetNotes(clip, notes, "Draw notes".into()).into());
     }
 }
 

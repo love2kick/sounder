@@ -26,7 +26,7 @@ const SLACK: usize = 50;
 const FUNCTION_LIMIT: usize = 150;
 
 /// The number of functions over [`FUNCTION_LIMIT`]. It only gets smaller.
-const LONG_FUNCTIONS: usize = 39;
+const LONG_FUNCTIONS: usize = 34;
 
 /// The reason of a file that waits for its split.
 const TO_SPLIT: &str = "not split yet";

@@ -26,6 +26,25 @@ pub(super) enum Lane {
     Control(ControlKind),
 }
 
+/// The lane that shows and the values of its menu.
+pub(super) struct LaneChoice {
+    pub(super) shown: Lane,
+    /// The controller number of the "CC" choice.
+    cc: u8,
+    /// The key of the "Key pressure" choice (polyphonic aftertouch).
+    pressure_key: u8,
+}
+
+impl Default for LaneChoice {
+    fn default() -> Self {
+        Self {
+            shown: Lane::Velocity,
+            cc: 74,
+            pressure_key: 60,
+        }
+    }
+}
+
 /// The top edge of the lane under the notes: a drag changes the lane height.
 /// The new height goes to `lane_height` at the end of the drag.
 pub(super) fn lane_edge(
@@ -36,7 +55,7 @@ pub(super) fn lane_edge(
     lane_height: &mut f32,
 ) {
     let edge = Rect::from_min_max(
-        Pos2::new(grid.left() - state.margins[0], grid.bottom()),
+        Pos2::new(grid.left() - state.view.margins[0], grid.bottom()),
         Pos2::new(lane.right(), lane.top()),
     );
     let response = ui
@@ -52,11 +71,11 @@ pub(super) fn lane_edge(
     ui.painter()
         .hline(edge.x_range(), edge.center().y, Stroke::new(1.0, color));
     if response.dragged() {
-        let height = state.lane_drag.unwrap_or(lane.height()) - response.drag_delta().y;
-        state.lane_drag = Some(height.clamp(MIN_LANE_HEIGHT, MAX_LANE_HEIGHT));
+        let height = state.drags.lane_height.unwrap_or(lane.height()) - response.drag_delta().y;
+        state.drags.lane_height = Some(height.clamp(MIN_LANE_HEIGHT, MAX_LANE_HEIGHT));
     }
     if response.drag_stopped()
-        && let Some(height) = state.lane_drag.take()
+        && let Some(height) = state.drags.lane_height.take()
     {
         *lane_height = height;
     }
@@ -75,9 +94,9 @@ pub(super) fn lane_name(lane: Lane) -> String {
 }
 
 /// The lane choices: velocity, chance and the controllers.
-pub(super) fn lane_choices(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiClip) {
-    ui.selectable_value(&mut state.lane, Lane::Velocity, "Velocity");
-    ui.selectable_value(&mut state.lane, Lane::Chance, "Chance")
+pub(super) fn lane_choices(ui: &mut Ui, lane: &mut LaneChoice, midi: &MidiClip) {
+    ui.selectable_value(&mut lane.shown, Lane::Velocity, "Velocity");
+    ui.selectable_value(&mut lane.shown, Lane::Chance, "Chance")
         .hint("The chance that a note plays at each pass");
     let mut kinds = vec![ControlKind::PitchBend, ControlKind::Cc(1)];
     kinds.extend(MORE_LANES);
@@ -93,14 +112,14 @@ pub(super) fn lane_choices(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiCli
             ""
         };
         ui.selectable_value(
-            &mut state.lane,
+            &mut lane.shown,
             Lane::Control(kind),
             format!("{mark}{}", kind.name()),
         );
     }
     ui.horizontal(|ui| {
         ui.add(
-            egui::DragValue::new(&mut state.cc)
+            egui::DragValue::new(&mut lane.cc)
                 .range(0..=127)
                 .prefix("CC "),
         );
@@ -109,12 +128,12 @@ pub(super) fn lane_choices(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiCli
             .hint("Show the lane of this controller number")
             .clicked()
         {
-            state.lane = Lane::Control(ControlKind::Cc(state.cc));
+            lane.shown = Lane::Control(ControlKind::Cc(lane.cc));
         }
     });
     ui.horizontal(|ui| {
         ui.add(
-            egui::DragValue::new(&mut state.pressure_key)
+            egui::DragValue::new(&mut lane.pressure_key)
                 .range(0..=127)
                 .custom_formatter(|value, _| sounder_dsp::param::note_name(value.round() as u8)),
         );
@@ -123,29 +142,29 @@ pub(super) fn lane_choices(ui: &mut Ui, state: &mut ClipEditorUi, midi: &MidiCli
             .hint("Show the polyphonic aftertouch lane of this key")
             .clicked()
         {
-            state.lane = Lane::Control(ControlKind::PolyPressure(state.pressure_key));
+            lane.shown = Lane::Control(ControlKind::PolyPressure(lane.pressure_key));
         }
     });
 }
 
 /// The column of lane buttons left of the lane: "Vel", "Chance", "Bend",
 /// "Mod" and "CC…" (a menu with the other controllers).
-pub(super) fn lane_buttons(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &MidiClip) {
+pub(super) fn lane_buttons(ui: &mut Ui, rect: Rect, lane: &mut LaneChoice, midi: &MidiClip) {
     // A small padding: the names fit the narrow column. No minimum button
     // height: a button higher than its row goes below the lane, and the
     // detail area then grows a little in each frame.
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = Vec2::new(2.0, 0.0);
         ui.spacing_mut().interact_size.y = 0.0;
-        lane_button_column(ui, lane, state, midi);
+        lane_button_column(ui, rect, lane, midi);
     });
 }
 
 /// Show the buttons of [`lane_buttons`].
-fn lane_button_column(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &MidiClip) {
+fn lane_button_column(ui: &mut Ui, rect: Rect, lane: &mut LaneChoice, midi: &MidiClip) {
     let column = Rect::from_min_max(
-        egui::pos2(lane.left() - KEY_WIDTH + 2.0, lane.top() + 2.0),
-        egui::pos2(lane.left() - 2.0, lane.bottom() - 2.0),
+        egui::pos2(rect.left() - KEY_WIDTH + 2.0, rect.top() + 2.0),
+        egui::pos2(rect.left() - 2.0, rect.bottom() - 2.0),
     );
     let choices = [
         ("Vel", Lane::Velocity, "The note velocities"),
@@ -161,16 +180,16 @@ fn lane_button_column(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &
     let size = Vec2::new(column.width(), height - 1.0);
     for (index, (text, choice, hint)) in choices.into_iter().enumerate() {
         let rect = Rect::from_min_size(column.min + Vec2::new(0.0, index as f32 * height), size);
-        let button = Button::selectable(state.lane == choice, RichText::new(text).size(8.5))
+        let button = Button::selectable(lane.shown == choice, RichText::new(text).size(8.5))
             .frame_when_inactive(true)
             .truncate();
         if ui.put(rect, button).hint(hint).clicked() {
-            state.lane = choice;
+            lane.shown = choice;
         }
     }
-    let other = matches!(state.lane, Lane::Control(kind)
+    let other = matches!(lane.shown, Lane::Control(kind)
         if kind != ControlKind::PitchBend && kind != ControlKind::Cc(1));
-    let text = match state.lane {
+    let text = match lane.shown {
         Lane::Control(ControlKind::Cc(number)) if other => format!("CC{number}"),
         _ => "CC…".to_owned(),
     };
@@ -183,5 +202,5 @@ fn lane_button_column(ui: &mut Ui, lane: Rect, state: &mut ClipEditorUi, midi: &
                 .truncate(),
         )
         .hint("The other controllers: sustain, pressure and any CC number");
-    Popup::menu(&response).show(|ui| lane_choices(ui, state, midi));
+    Popup::menu(&response).show(|ui| lane_choices(ui, lane, midi));
 }

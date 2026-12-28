@@ -300,9 +300,11 @@ impl SounderApp {
             &mut content,
             controller,
             &mut self.editor,
-            &mut follow,
-            self.settings.saved().play_steps,
-            &mut lane_height,
+            clip_editor::EditorSettings {
+                follow: &mut follow,
+                play_steps: self.settings.saved().play_steps,
+                lane_height: &mut lane_height,
+            },
             actions,
         );
         ui.advance_cursor_after_rect(rect);

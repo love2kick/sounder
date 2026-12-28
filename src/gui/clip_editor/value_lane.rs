@@ -1,14 +1,13 @@
 //! The velocity and the chance lane under the notes.
 
-use eframe::egui::{Align2, FontId, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
-use sounder_model::{FULL_CHANCE, MidiClip, Note};
+use eframe::egui::{Align2, FontId, Id, Painter, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2};
+use sounder_model::{FULL_CHANCE, Note};
 
 use super::ClipEditorUi;
 use super::note_commands::replace_notes;
-use super::note_grid::Grid;
 use super::note_paint::play_line;
-use crate::controller::ClipRef;
-use crate::gui::actions::{Action, MidiClipAction};
+use super::open_clip::OpenClip;
+use crate::gui::actions::Action;
 use crate::gui::envelope::TimeAxis;
 use crate::gui::info::Hint;
 use crate::gui::theme::Palette;
@@ -128,56 +127,117 @@ fn line_notes(
     (targets, changed)
 }
 
+/// The velocity or the chance lane of a clip.
+pub(super) struct ValueLane<'a> {
+    pub(super) rect: Rect,
+    pub(super) axis: &'a TimeAxis,
+    pub(super) clip: OpenClip<'a>,
+    pub(super) field: NoteValue,
+}
+
+/// The notes that a line changes, and the same notes with their new values.
+type Changes = (Vec<Note>, Vec<Note>);
+
+impl ValueLane<'_> {
+    /// The value at the height `y`.
+    fn value_at(&self, y: f32) -> u8 {
+        let max = f32::from(self.field.max());
+        (((self.rect.bottom() - y) / self.rect.height()) * max)
+            .round()
+            .clamp(1.0, max) as u8
+    }
+
+    /// The height of `value`.
+    fn height_of(&self, value: f32) -> f32 {
+        self.rect.bottom() - self.rect.height() * value / f32::from(self.field.max())
+    }
+
+    /// The point of the start of a line drag.
+    fn start_of(&self, (tick, y): (f64, f32)) -> Pos2 {
+        Pos2::new(self.axis.x_of(tick), y)
+    }
+
+    /// The note with its start next to `x`.
+    fn note_at(&self, x: f32) -> Option<Note> {
+        (self.clip.midi.notes().iter())
+            .map(|n| (n, (self.axis.x_of(n.start) - x).abs()))
+            .filter(|(_, distance)| *distance < 8.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(n, _)| *n)
+    }
+
+    /// The changes of a line drag, or `None` for the other drags.
+    fn line_changes(&self, drag: Option<ValueDrag>, selection: &[Note]) -> Option<Changes> {
+        let Some(ValueDrag::Line { from, to, selected }) = drag else {
+            return None;
+        };
+        Some(line_notes(
+            self.clip.midi.notes(),
+            selection,
+            selected,
+            self.axis,
+            (self.start_of(from), to),
+            self.rect,
+            self.field,
+        ))
+    }
+}
+
 /// Draw the velocity or the chance lane. A drag on a bar sets the value of
 /// the note (and of the other selected notes). A drag on an empty place
 /// draws a line: the notes under the line get its value (Shift: only the
 /// selected notes).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the view state and the clip context"
-)]
 pub(super) fn value_lane(
     ui: &mut Ui,
-    rect: Rect,
-    grid: &Grid,
-    midi: &MidiClip,
+    lane: &ValueLane<'_>,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    field: NoteValue,
     actions: &mut Vec<Action>,
 ) {
-    let painter = ui.painter_at(rect);
+    let painter = ui.painter_at(lane.rect);
+    painter.rect_filled(lane.rect, 0.0, ui.visuals().faint_bg_color);
+    let drag = state.drags.value;
+    let line = lane.line_changes(drag, &state.selection);
+    draw_bars(ui, &painter, lane, (drag, line.as_ref()), &state.selection);
+    if let Some(ValueDrag::Line { from, to, .. }) = drag {
+        draw_line(ui, &painter, lane, lane.start_of(from), to);
+    }
+    play_line(ui, lane.rect, lane.axis, state.play);
+
+    let response = ui.interact(lane.rect, Id::unique("value lane"), Sense::click_and_drag());
+    follow_drag(ui, &response, lane, &mut state.drags.value);
+    if response.drag_stopped()
+        && let Some(drag) = state.drags.value.take()
+    {
+        finish_drag(lane, state, drag, line, actions);
+    }
+    response.hint_with(|| {
+        format!(
+            "{}: drag a bar to set the value of the note and of the selected notes. \
+         Drag on an empty place to draw a line (Shift: only the selected notes).",
+            lane.field.name()
+        )
+    });
+}
+
+/// Draw a bar for each note that is in view, with the values of the drag.
+fn draw_bars(
+    ui: &Ui,
+    painter: &Painter,
+    lane: &ValueLane<'_>,
+    (drag, line): (Option<ValueDrag>, Option<&Changes>),
+    selection: &[Note],
+) {
     let palette = Palette::of_ui(ui);
-    painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
-    let max = field.max();
-    let value_at = |y: f32| {
-        (((rect.bottom() - y) / rect.height()) * f32::from(max))
-            .round()
-            .clamp(1.0, f32::from(max)) as u8
-    };
-    let start_of = |(tick, y): (f64, f32)| Pos2::new(grid.axis.x_of(tick), y);
-    let drag = state.value_drag;
-    let line = match drag {
-        Some(ValueDrag::Line { from, to, selected }) => Some(line_notes(
-            midi.notes(),
-            &state.selection,
-            selected,
-            &grid.axis,
-            (start_of(from), to),
-            rect,
-            field,
-        )),
-        _ => None,
-    };
-    for note in midi.notes() {
-        let selected = state.selection.contains(note);
-        let x = grid.axis.x_of(note.start);
-        if !rect.x_range().contains(x) {
+    let field = lane.field;
+    for note in lane.clip.midi.notes() {
+        let selected = selection.contains(note);
+        let x = lane.axis.x_of(note.start);
+        if !lane.rect.x_range().contains(x) {
             continue;
         }
-        let value = match (drag, &line) {
+        let value = match (drag, line) {
             (Some(ValueDrag::Bar(anchor, value)), _)
-                if anchor == *note || (selected && state.selection.contains(&anchor)) =>
+                if anchor == *note || (selected && selection.contains(&anchor)) =>
             {
                 value
             }
@@ -187,23 +247,25 @@ pub(super) fn value_lane(
                 .map_or(field.get(note), |i| field.get(&changed[i])),
             _ => field.get(note),
         };
-        let top = rect.bottom() - rect.height() * f32::from(value) / f32::from(max);
+        let top = lane.height_of(f32::from(value));
         let color = if selected {
             palette.selected
         } else {
             palette.note
         };
         painter.line_segment(
-            [Pos2::new(x, rect.bottom()), Pos2::new(x, top)],
+            [Pos2::new(x, lane.rect.bottom()), Pos2::new(x, top)],
             Stroke::new(2.0, color),
         );
         painter.circle_filled(Pos2::new(x, top), 3.0, color);
         if field == NoteValue::Velocity && note.velocity_range != 0 {
             // The velocity range: a thin bar to the other end of the range.
             let other = (i32::from(value) + i32::from(note.velocity_range)).clamp(1, 127);
-            let other = rect.bottom() - rect.height() * other as f32 / f32::from(max);
             painter.line_segment(
-                [Pos2::new(x + 3.0, top), Pos2::new(x + 3.0, other)],
+                [
+                    Pos2::new(x + 3.0, top),
+                    Pos2::new(x + 3.0, lane.height_of(other as f32)),
+                ],
                 Stroke::new(1.5, color.gamma_multiply(0.6)),
             );
         }
@@ -217,88 +279,79 @@ pub(super) fn value_lane(
             );
         }
     }
-    if let Some(ValueDrag::Line { from, to, .. }) = drag {
-        painter.line_segment([start_of(from), to], Stroke::new(1.0, palette.strong));
-        painter.text(
-            to + Vec2::new(6.0, 0.0),
-            Align2::LEFT_CENTER,
-            field.text(value_at(to.y)),
-            FontId::proportional(11.0),
-            palette.strong,
-        );
-    }
-    play_line(ui, rect, &grid.axis, state.play);
+}
 
-    let response = ui.interact(rect, Id::unique("value lane"), Sense::click_and_drag());
+/// Draw the line of a line drag with the value at the pointer.
+fn draw_line(ui: &Ui, painter: &Painter, lane: &ValueLane<'_>, from: Pos2, to: Pos2) {
+    let strong = Palette::of_ui(ui).strong;
+    painter.line_segment([from, to], Stroke::new(1.0, strong));
+    painter.text(
+        to + Vec2::new(6.0, 0.0),
+        Align2::LEFT_CENTER,
+        lane.field.text(lane.value_at(to.y)),
+        FontId::proportional(11.0),
+        strong,
+    );
+}
+
+/// Start a drag on a bar or on a free place, and move it to the pointer.
+fn follow_drag(ui: &Ui, response: &Response, lane: &ValueLane<'_>, drag: &mut Option<ValueDrag>) {
     let pointer = response.interact_pointer_pos();
     if response.drag_started()
         && let Some(origin) = ui.input(|i| i.pointer.press_origin()).or(pointer)
     {
-        // The note with the start next to the pointer, else a line.
-        let nearest = midi
-            .notes()
-            .iter()
-            .map(|n| (n, (grid.axis.x_of(n.start) - origin.x).abs()))
-            .filter(|(_, distance)| *distance < 8.0)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(n, _)| *n);
-        let selected = ui.input(|i| i.modifiers.shift);
-        state.value_drag = Some(match nearest {
-            Some(note) => ValueDrag::Bar(note, value_at(origin.y)),
+        *drag = Some(match lane.note_at(origin.x) {
+            Some(note) => ValueDrag::Bar(note, lane.value_at(origin.y)),
             None => ValueDrag::Line {
-                from: (grid.axis.tick_of(origin.x), origin.y),
+                from: (lane.axis.tick_of(origin.x), origin.y),
                 to: origin,
-                selected,
+                selected: ui.input(|i| i.modifiers.shift),
             },
         });
     }
     if response.dragged()
-        && let (Some(drag), Some(pointer)) = (state.value_drag, pointer)
+        && let (Some(drag), Some(pointer)) = (drag, pointer)
     {
-        state.value_drag = Some(match drag {
-            ValueDrag::Bar(note, _) => ValueDrag::Bar(note, value_at(pointer.y)),
-            ValueDrag::Line { from, selected, .. } => ValueDrag::Line {
-                from,
-                to: pointer.clamp(rect.min, rect.max),
-                selected,
-            },
-        });
-    }
-    if response.drag_stopped()
-        && let Some(drag) = state.value_drag.take()
-    {
-        let (targets, changed) = match drag {
-            ValueDrag::Bar(anchor, value) => {
-                let targets = if state.selection.contains(&anchor) {
-                    state.selection.clone()
-                } else {
-                    vec![anchor]
-                };
-                if field == NoteValue::Velocity {
-                    state.new_velocity = value;
-                }
-                let changed = targets.iter().map(|n| field.set(*n, value)).collect();
-                (targets, changed)
-            }
-            ValueDrag::Line { .. } => line.unwrap_or_default(),
-        };
-        if targets != changed {
-            let notes = replace_notes(midi.notes(), &targets, &changed);
-            for (old, new) in targets.iter().zip(&changed) {
-                if let Some(place) = state.selection.iter_mut().find(|n| *n == old) {
-                    *place = *new;
-                }
-            }
-            actions.push(MidiClipAction::SetNotes(clip, notes, field.name().into()).into());
+        match drag {
+            ValueDrag::Bar(_, value) => *value = lane.value_at(pointer.y),
+            ValueDrag::Line { to, .. } => *to = pointer.clamp(lane.rect.min, lane.rect.max),
         }
     }
-    response.hint_with(|| {
-        format!(
-            "{}: drag a bar to set the value of the note and of the selected notes. \
-         Drag on an empty place to draw a line (Shift: only the selected notes).",
-            field.name()
-        )
-    });
+}
+
+/// Store the values of a finished drag. `line` has the changes of a line drag.
+fn finish_drag(
+    lane: &ValueLane<'_>,
+    state: &mut ClipEditorUi,
+    drag: ValueDrag,
+    line: Option<Changes>,
+    actions: &mut Vec<Action>,
+) {
+    let field = lane.field;
+    let (targets, changed) = match drag {
+        ValueDrag::Bar(anchor, value) => {
+            let targets = if state.selection.contains(&anchor) {
+                state.selection.clone()
+            } else {
+                vec![anchor]
+            };
+            if field == NoteValue::Velocity {
+                state.new_note.velocity = value;
+            }
+            let changed = targets.iter().map(|n| field.set(*n, value)).collect();
+            (targets, changed)
+        }
+        ValueDrag::Line { .. } => line.unwrap_or_default(),
+    };
+    if targets != changed {
+        let notes = replace_notes(lane.clip.midi.notes(), &targets, &changed);
+        for (old, new) in targets.iter().zip(&changed) {
+            if let Some(place) = state.selection.iter_mut().find(|n| *n == old) {
+                *place = *new;
+            }
+        }
+        actions.push(lane.clip.set_notes(notes, field.name()));
+    }
 }
 
 #[cfg(test)]

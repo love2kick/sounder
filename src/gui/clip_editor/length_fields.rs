@@ -4,7 +4,7 @@ use eframe::egui::{DragValue, Id, Response, Ui};
 use sounder_core::time::TimeSignature;
 use sounder_model::MidiClip;
 
-use super::ClipEditorUi;
+use super::drags::Drags;
 use crate::controller::ClipRef;
 use crate::gui::actions::{Action, MidiClipAction};
 use crate::gui::info::Hint;
@@ -34,7 +34,7 @@ pub(in crate::gui) fn drag_field(
 /// The length of a MIDI clip in bars and beats. The change applies at the end of the drag.
 pub(super) fn length_field(
     ui: &mut Ui,
-    state: &ClipEditorUi,
+    drags: &Drags,
     clip: ClipRef,
     midi: &MidiClip,
     signature: TimeSignature,
@@ -42,7 +42,7 @@ pub(super) fn length_field(
 ) {
     let beat = f64::from(signature.ticks_per_beat());
     let beats_per_bar = f64::from(signature.numerator());
-    let length = state.length_drag.unwrap_or(midi.length());
+    let length = drags.length.unwrap_or(midi.length());
     let max_beats = crate::controller::MAX_CLIP_BARS * beats_per_bar;
     let (response, new) = drag_field(ui, Id::unique("clip length"), length / beat, |beats| {
         DragValue::new(beats)
@@ -70,7 +70,7 @@ pub(super) fn length_field(
 /// ("1.1" is the clip start). The change applies at the end of the drag.
 pub(super) fn loop_start_field(
     ui: &mut Ui,
-    state: &ClipEditorUi,
+    drags: &Drags,
     clip: ClipRef,
     midi: &MidiClip,
     signature: TimeSignature,
@@ -78,7 +78,7 @@ pub(super) fn loop_start_field(
 ) {
     let beat = f64::from(signature.ticks_per_beat());
     let beats_per_bar = f64::from(signature.numerator());
-    let start = state.loop_start_drag.unwrap_or(midi.loop_start());
+    let start = drags.loop_start.unwrap_or(midi.loop_start());
     let last = ((midi.length() / beat).ceil() - 1.0).max(0.0);
     let (response, new) = drag_field(ui, Id::unique("clip loop start"), start / beat, |beats| {
         DragValue::new(beats)

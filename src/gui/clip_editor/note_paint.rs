@@ -11,6 +11,7 @@ use super::ClipEditorUi;
 use super::keys::LABEL_ROW;
 use super::meter::Meter;
 use super::note_grid::{Grid, is_black};
+use super::scale_view::ScaleView;
 use crate::gui::envelope::TimeAxis;
 use crate::gui::theme::Palette;
 
@@ -34,7 +35,7 @@ pub(super) fn play_line(ui: &Ui, rect: Rect, axis: &TimeAxis, play: Option<f64>)
 
 /// Draw the rows: the rows of the black keys are darker. With the scale, the
 /// rows of the scale notes are lighter and the rows of the root lighter still.
-pub(super) fn draw_rows(painter: &egui::Painter, grid: &Grid, state: &ClipEditorUi) {
+pub(super) fn draw_rows(painter: &egui::Painter, grid: &Grid, scale: &ScaleView) {
     let rect = grid.rect;
     let palette = Palette::of_ctx(painter.ctx());
     for (row, &pitch) in grid.rows.pitches.iter().enumerate() {
@@ -44,8 +45,8 @@ pub(super) fn draw_rows(painter: &egui::Painter, grid: &Grid, state: &ClipEditor
         }
         let row_rect =
             Rect::from_min_size(Pos2::new(rect.left(), y), Vec2::new(rect.width(), grid.row));
-        let fill = match state.in_scale(pitch) {
-            Some(true) if pitch % 12 == state.root % 12 => palette.ink(22),
+        let fill = match scale.contains(pitch) {
+            Some(true) if pitch % 12 == scale.root % 12 => palette.ink(22),
             Some(true) => palette.ink(10),
             Some(false) => Color32::from_black_alpha(60),
             None if is_black(pitch) => Color32::from_black_alpha(40),
@@ -89,7 +90,7 @@ pub(super) fn draw_note(
     }
     let stroke = if selected {
         palette.stroke(1.5, palette.selected)
-    } else if state.in_scale(note.pitch) == Some(false) {
+    } else if state.scale.contains(note.pitch) == Some(false) {
         Stroke::new(1.5, OUT_OF_SCALE)
     } else {
         Stroke::new(1.0, Color32::from_black_alpha(140))
@@ -99,12 +100,12 @@ pub(super) fn draw_note(
     } else {
         painter.rect_stroke(rect, 2.0, stroke, StrokeKind::Inside);
     }
-    if state.row >= LABEL_ROW && rect.width() >= LABEL_NOTE_WIDTH {
+    if state.view.row >= LABEL_ROW && rect.width() >= LABEL_NOTE_WIDTH {
         painter.text(
             rect.left_center() + Vec2::new(3.0, 0.0),
             Align2::LEFT_CENTER,
             note_name(note.pitch),
-            FontId::proportional((state.row * 0.62).min(12.0)),
+            FontId::proportional((state.view.row * 0.62).min(12.0)),
             ui.visuals().strong_text_color(),
         );
     }

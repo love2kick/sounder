@@ -1,13 +1,13 @@
 //! A drag on notes: move, copy, length, start and velocity.
 
-use eframe::egui::{Pos2, Rect};
-use sounder_model::{MidiClip, Note};
+use eframe::egui::Pos2;
+use sounder_model::Note;
 
 use super::ClipEditorUi;
 use super::note_commands::replace_notes;
 use super::note_grid::{Grid, Place};
-use crate::controller::ClipRef;
-use crate::gui::actions::{Action, MidiClipAction};
+use super::open_clip::OpenClip;
+use crate::gui::actions::Action;
 use crate::gui::edge_scroll::in_view;
 
 /// What a drag on a note changes.
@@ -86,18 +86,17 @@ pub(super) fn drag_change(
 /// Apply a finished drag of the selected notes: move, copy, length, start or velocity.
 pub(super) fn finish_drag(
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
+    clip: OpenClip<'_>,
     drag: NoteDrag,
     actions: &mut Vec<Action>,
 ) {
-    let moved = moved_notes(&state.selection, drag, midi.length());
+    let moved = moved_notes(&state.selection, drag, clip.midi.length());
     let notes = if drag.copy {
-        let mut notes = midi.notes().to_vec();
+        let mut notes = clip.midi.notes().to_vec();
         notes.extend_from_slice(&moved);
         notes
     } else {
-        replace_notes(midi.notes(), &state.selection, &moved)
+        replace_notes(clip.midi.notes(), &state.selection, &moved)
     };
     let label = match drag.kind {
         NoteDragKind::Move if drag.copy => "Copy notes",
@@ -109,14 +108,14 @@ pub(super) fn finish_drag(
     if let Some(first) = moved.first() {
         match drag.kind {
             NoteDragKind::Length | NoteDragKind::Start => {
-                state.new_note_length = Some(first.length);
+                state.new_note.length = Some(first.length);
             }
-            NoteDragKind::Velocity => state.new_velocity = first.velocity,
+            NoteDragKind::Velocity => state.new_note.velocity = first.velocity,
             NoteDragKind::Move => {}
         }
     }
     state.selection = moved;
-    actions.push(MidiClipAction::SetNotes(clip, notes, label.into()).into());
+    actions.push(clip.set_notes(notes, label));
 }
 
 /// Give the notes after a drag: moved in time and pitch, or with a new length.
@@ -148,17 +147,6 @@ pub(super) fn moved_notes(notes: &[Note], drag: NoteDrag, clip_length: f64) -> V
             },
         })
         .collect()
-}
-
-impl ClipEditorUi {
-    /// Tell if a move of notes in the view `rect` goes more in time than in pitch: with
-    /// Shift it keeps this axis.
-    pub(super) fn moves_in_time(&self, drag: NoteDrag, pointer: Pos2, rect: Rect) -> bool {
-        let x = f64::from(pointer.x - rect.left())
-            + (self.scroll - drag.origin.tick) * self.points_per_tick();
-        let y = pointer.y - rect.top() + self.pitch_scroll - drag.origin.y;
-        x.abs() >= f64::from(y.abs())
-    }
 }
 
 #[cfg(test)]

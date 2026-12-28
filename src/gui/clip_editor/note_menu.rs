@@ -1,15 +1,13 @@
 //! The right-click menus of the notes and the "Transform" menu.
 
 use eframe::egui::{self, Button, Ui};
-use sounder_core::time::TimeSignature;
-use sounder_model::MidiClip;
 
 use super::again::NoteCommand;
 use super::edits::NoteEdit;
 use super::note_commands::{apply_edit, delete_selection, duplicate_selection, paste};
+use super::open_clip::OpenClip;
 use super::quantize::quantize_selection;
 use super::{ClipEditorUi, again, midi_tools};
-use crate::controller::ClipRef;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 
@@ -26,8 +24,7 @@ fn item(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> bool {
 pub(super) fn transform_items(
     ui: &mut Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
     let mut edit = None;
@@ -40,17 +37,17 @@ pub(super) fn transform_items(
             .hint("Move the notes and change their velocities by chance")
             .clicked()
         {
-            humanize(ui, state, clip, midi, actions);
+            humanize(ui, state, clip, actions);
             ui.close();
         }
         ui.add(
-            egui::DragValue::new(&mut state.humanize.0)
+            egui::DragValue::new(&mut state.tools.menu_humanize.0)
                 .range(0.0..=240.0)
                 .suffix(" ticks"),
         )
         .hint("The largest time change of a humanize (960 ticks are a quarter note)");
         ui.add(
-            egui::DragValue::new(&mut state.humanize.1)
+            egui::DragValue::new(&mut state.tools.menu_humanize.1)
                 .range(0..=64)
                 .prefix("vel ±"),
         )
@@ -73,50 +70,47 @@ pub(super) fn transform_items(
         edit = Some(NoteEdit::Split(state.insert));
     }
     if let Some(edit) = edit {
-        apply_edit(state, clip, midi, edit, actions);
+        apply_edit(state, clip, edit, actions);
     }
     ui.separator();
-    midi_tools::transform_items(ui, state, clip, midi, actions);
+    midi_tools::transform_items(ui, state, clip, actions);
 }
 
 /// Humanize the selected notes, or all notes without a selection.
 pub(super) fn humanize(
     ui: &Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
     let seed = ui.input(|i| i.time.to_bits());
-    let (timing, velocity) = state.humanize;
+    let (timing, velocity) = state.tools.menu_humanize;
     let command = NoteCommand::Humanize { timing, velocity };
-    again::run(state, clip, midi, command, seed, actions);
+    again::run(state, clip.id, clip.midi, command, seed, actions);
 }
 
 /// The right-click menu of a note or of the selected notes.
 pub(super) fn note_menu(
     ui: &mut Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
     let mut edit = None;
     if item(ui, "Quantize (Ctrl+U)") {
-        quantize_selection(state, clip, midi, signature, actions);
+        quantize_selection(state, clip, actions);
     }
     if item(ui, "Quantize settings… (Ctrl+Shift+U)") {
-        state.quantize_window = true;
+        state.quantize.window = true;
     }
     if item(ui, "Legato") {
         edit = Some(NoteEdit::Legato);
     }
     if item(ui, "Duplicate (Ctrl+D)") {
-        duplicate_selection(state, clip, midi, signature, actions);
+        duplicate_selection(state, clip, actions);
     }
     if item(ui, "Delete (Delete)") {
-        delete_selection(state, clip, midi, actions);
+        delete_selection(state, clip, actions);
     }
     let muted = !state.selection.is_empty() && state.selection.iter().all(|n| n.muted);
     if item(
@@ -131,12 +125,24 @@ pub(super) fn note_menu(
             ui,
             state,
             clip,
-            midi,
             crate::controller::NoteTool::Mute(!muted),
             actions,
         );
     }
     ui.separator();
+    if let Some(value) = value_menus(ui) {
+        edit = Some(value);
+    }
+    ui.menu_button("Transform", |ui| transform_items(ui, state, clip, actions));
+    if let Some(edit) = edit {
+        apply_edit(state, clip, edit, actions);
+    }
+}
+
+/// The submenus with the velocities, the chances, the lengths and the octaves. Give the edit
+/// of a click.
+fn value_menus(ui: &mut Ui) -> Option<NoteEdit> {
+    let mut edit = None;
     ui.menu_button("Velocity", |ui| {
         for velocity in [127, 100, 80, 64, 40] {
             if item(ui, format!("Set {velocity}")) {
@@ -179,21 +185,14 @@ pub(super) fn note_menu(
             edit = Some(NoteEdit::Transpose(-12));
         }
     });
-    ui.menu_button("Transform", |ui| {
-        transform_items(ui, state, clip, midi, actions)
-    });
-    if let Some(edit) = edit {
-        apply_edit(state, clip, midi, edit, actions);
-    }
+    edit
 }
 
 /// The right-click menu of an empty place of the piano roll.
 pub(super) fn empty_menu(
     ui: &mut Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
     if ui
@@ -204,18 +203,18 @@ pub(super) fn empty_menu(
         .why("Paste: no notes are copied. Copy notes first (Ctrl+C)")
         .clicked()
     {
-        paste(state, clip, midi, actions);
+        paste(state, clip, actions);
         ui.close();
     }
     if item(ui, "Select all (Ctrl+A)") {
-        state.selection = midi.notes().to_vec();
+        state.selection = clip.midi.notes().to_vec();
     }
     if item(ui, "Quantize all notes") {
         state.selection.clear();
-        quantize_selection(state, clip, midi, signature, actions);
+        quantize_selection(state, clip, actions);
     }
     if item(ui, "Quantize settings… (Ctrl+Shift+U)") {
-        state.quantize_window = true;
+        state.quantize.window = true;
     }
     if item(ui, "Generate…") {
         state.generate.open = true;

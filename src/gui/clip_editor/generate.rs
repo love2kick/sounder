@@ -7,6 +7,7 @@ use sounder_model::{MidiClip, SlotClip, TimelineContent};
 
 use super::ClipEditorUi;
 use super::midi_tools::tool_scale;
+use super::open_clip::OpenClip;
 use crate::controller::{ClipRef, Controller, Generator};
 use crate::gui::actions::{Action, MidiClipAction};
 use crate::gui::info::Hint;
@@ -113,8 +114,7 @@ pub(super) fn generate_window(
     ui: &Ui,
     controller: &Controller,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
     let mut open = state.generate.open;
@@ -122,136 +122,26 @@ pub(super) fn generate_window(
         return;
     }
     let range = sounder_model::transform::span(&state.selection)
-        .unwrap_or((midi.loop_start(), midi.length()));
+        .unwrap_or((clip.midi.loop_start(), clip.midi.length()));
     let scale = tool_scale(state);
     let bar = f64::from(controller.settings().time_signature.ticks_per_bar());
-    let sources = chord_clips(controller, clip);
-    let g = &mut state.generate;
+    let sources = chord_clips(controller, clip.id);
+    let settings = &mut state.generate;
     egui::Window::new("Generate notes")
         .open(&mut open)
         .resizable(false)
         .collapsible(false)
         .show(ui.ctx(), |ui| {
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut g.kind, GeneratorKind::Rhythm, "Rhythm");
-                ui.selectable_value(&mut g.kind, GeneratorKind::Chords, "Chords");
-                ui.selectable_value(&mut g.kind, GeneratorKind::Melody, "Melody");
-                ui.selectable_value(&mut g.kind, GeneratorKind::Bass, "Bass");
-            });
+            let generator = settings.fields(ui, bar, &sources);
             ui.separator();
-            let generator = match g.kind {
-                GeneratorKind::Rhythm => {
-                    let e = &mut g.euclid;
-                    ui.horizontal(|ui| {
-                        ui.add(DragValue::new(&mut e.steps).range(1..=64).prefix("Steps "));
-                        ui.add(DragValue::new(&mut e.pulses).range(0..=64).prefix("Hits "));
-                        ui.add(DragValue::new(&mut e.rotation).range(0..=63).prefix("Rotate "));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(DragValue::new(&mut e.pitch).range(0..=127).prefix("Note "));
-                        ui.add(DragValue::new(&mut e.step).range(10.0..=3_840.0).suffix(" ticks"))
-                            .hint("The length of one step. 240 ticks are a 1/16 note.");
-                    });
-                    ui.weak("The hits spread as evenly as possible on the steps (Euclid).");
-                    Some(Generator::Euclid(*e))
-                }
-                GeneratorKind::Chords => {
-                    ui.horizontal(|ui| {
-                        ui.label("Degrees");
-                        ui.add(TextEdit::singleline(&mut g.degrees).desired_width(90.0))
-                            .hint("The scale degrees of the chords, for example 1,6,4,5");
-                        ComboBox::from_id_salt("chord kind")
-                            .selected_text(match g.chord_kind {
-                                ChordKind::Triad => "Triads",
-                                ChordKind::Seventh => "Sevenths",
-                            })
-                            .show_ui(ui, |ui| {
-                                ui.selectable_value(&mut g.chord_kind, ChordKind::Triad, "Triads");
-                                ui.selectable_value(&mut g.chord_kind, ChordKind::Seventh, "Sevenths");
-                            });
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(DragValue::new(&mut g.inversion).range(0..=3).prefix("Inversion "));
-                        ui.add(DragValue::new(&mut g.octave).range(1..=7).prefix("Octave "));
-                        ui.add(DragValue::new(&mut g.chord_bars).range(0.25..=4.0).speed(0.05).suffix(" bars"));
-                    });
-                    let degrees: Option<Vec<u8>> = g
-                        .degrees
-                        .split(',')
-                        .map(|d| d.trim().parse::<u8>().ok().filter(|d| (1..=28).contains(d)))
-                        .collect();
-                    match degrees {
-                        Some(degrees) if !degrees.is_empty() => Some(Generator::Chords(Chords {
-                            degrees,
-                            kind: g.chord_kind,
-                            inversion: g.inversion,
-                            octave: g.octave,
-                            length: g.chord_bars * bar,
-                        })),
-                        _ => {
-                            ui.colored_label(ui.visuals().warn_fg_color, "Type degrees from 1, for example 1,6,4,5.");
-                            None
-                        }
-                    }
-                }
-                GeneratorKind::Melody => {
-                    let m = &mut g.melody;
-                    ui.horizontal(|ui| {
-                        ui.add(DragValue::new(&mut m.step).range(10.0..=3_840.0).suffix(" ticks"));
-                        ui.add(DragValue::new(&mut m.low).range(0..=127).prefix("From "));
-                        ui.add(DragValue::new(&mut m.high).range(0..=127).prefix("to "));
-                    });
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            DragValue::new(&mut m.rests)
-                                .range(0.0..=0.9)
-                                .speed(0.01)
-                                .prefix("Rests ")
-                                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
-                        );
-                        ui.add(DragValue::new(&mut m.seed).prefix("Seed "));
-                        if ui.small_button("🎲").hint("Another seed").clicked() {
-                            m.seed = m.seed.wrapping_add(1);
-                        }
-                    });
-                    Some(Generator::Melody(*m))
-                }
-                GeneratorKind::Bass => {
-                    if g.bass_source.is_none_or(|s| !sources.iter().any(|(c, _)| *c == s)) {
-                        g.bass_source = sources.first().map(|(c, _)| *c);
-                    }
-                    let name = |c: Option<ClipRef>| {
-                        sources
-                            .iter()
-                            .find(|(s, _)| Some(*s) == c)
-                            .map_or("No chord clip", |(_, n)| n.as_str())
-                            .to_owned()
-                    };
-                    ComboBox::from_id_salt("bass source")
-                        .selected_text(name(g.bass_source))
-                        .show_ui(ui, |ui| {
-                            for (source, track) in &sources {
-                                ui.selectable_value(&mut g.bass_source, Some(*source), track);
-                            }
-                        })
-                        .response
-                        .hint("The clip with the chords: the same scene, or the same start on the timeline");
-                    ui.horizontal(|ui| {
-                        ui.add(DragValue::new(&mut g.bass_step).range(10.0..=3_840.0).suffix(" ticks"));
-                        ui.add(DragValue::new(&mut g.bass_octaves).range(0..=4).prefix("Octaves down "));
-                    });
-                    g.bass_source.map(|source| Generator::Bass {
-                        source,
-                        step: g.bass_step,
-                        octaves: g.bass_octaves,
-                    })
-                }
-            };
-            ui.separator();
-            ui.checkbox(&mut g.replace, "Replace the notes in the range");
+            ui.checkbox(&mut settings.replace, "Replace the notes in the range");
             ui.weak(format!(
                 "Range: {} · scale {}",
-                if state_has_selection(range, midi) { "the selection" } else { "the loop" },
+                if is_selection(range, clip.midi) {
+                    "the selection"
+                } else {
+                    "the loop"
+                },
                 scale.name()
             ));
             if ui
@@ -260,13 +150,191 @@ pub(super) fn generate_window(
                 .clicked()
                 && let Some(generator) = generator
             {
-                actions.push(MidiClipAction::Generate(clip, generator, range.0, range.1, g.replace).into());
+                let (from, to) = range;
+                actions.push(
+                    MidiClipAction::Generate(clip.id, generator, from, to, settings.replace).into(),
+                );
             }
         });
     state.generate.open = open;
 }
 
+impl GenerateUi {
+    /// Show the kinds and the fields of the chosen kind. Give the generator, or `None` if a
+    /// value is missing. `sources` has the clips with chords for a bass line.
+    fn fields(
+        &mut self,
+        ui: &mut Ui,
+        bar: f64,
+        sources: &[(ClipRef, String)],
+    ) -> Option<Generator> {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.kind, GeneratorKind::Rhythm, "Rhythm");
+            ui.selectable_value(&mut self.kind, GeneratorKind::Chords, "Chords");
+            ui.selectable_value(&mut self.kind, GeneratorKind::Melody, "Melody");
+            ui.selectable_value(&mut self.kind, GeneratorKind::Bass, "Bass");
+        });
+        ui.separator();
+        match self.kind {
+            GeneratorKind::Rhythm => Some(rhythm_fields(ui, &mut self.euclid)),
+            GeneratorKind::Chords => chord_fields(ui, self, bar),
+            GeneratorKind::Melody => Some(melody_fields(ui, &mut self.melody)),
+            GeneratorKind::Bass => bass_fields(ui, self, sources),
+        }
+    }
+}
+
+/// The fields of a rhythm.
+fn rhythm_fields(ui: &mut Ui, e: &mut Euclid) -> Generator {
+    ui.horizontal(|ui| {
+        ui.add(DragValue::new(&mut e.steps).range(1..=64).prefix("Steps "));
+        ui.add(DragValue::new(&mut e.pulses).range(0..=64).prefix("Hits "));
+        ui.add(
+            DragValue::new(&mut e.rotation)
+                .range(0..=63)
+                .prefix("Rotate "),
+        );
+    });
+    ui.horizontal(|ui| {
+        ui.add(DragValue::new(&mut e.pitch).range(0..=127).prefix("Note "));
+        ui.add(
+            DragValue::new(&mut e.step)
+                .range(10.0..=3_840.0)
+                .suffix(" ticks"),
+        )
+        .hint("The length of one step. 240 ticks are a 1/16 note.");
+    });
+    ui.weak("The hits spread as evenly as possible on the steps (Euclid).");
+    Generator::Euclid(*e)
+}
+
+/// The fields of a chord row. `bar` is the length of a bar in ticks.
+fn chord_fields(ui: &mut Ui, g: &mut GenerateUi, bar: f64) -> Option<Generator> {
+    ui.horizontal(|ui| {
+        ui.label("Degrees");
+        ui.add(TextEdit::singleline(&mut g.degrees).desired_width(90.0))
+            .hint("The scale degrees of the chords, for example 1,6,4,5");
+        ComboBox::from_id_salt("chord kind")
+            .selected_text(match g.chord_kind {
+                ChordKind::Triad => "Triads",
+                ChordKind::Seventh => "Sevenths",
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut g.chord_kind, ChordKind::Triad, "Triads");
+                ui.selectable_value(&mut g.chord_kind, ChordKind::Seventh, "Sevenths");
+            });
+    });
+    ui.horizontal(|ui| {
+        ui.add(
+            DragValue::new(&mut g.inversion)
+                .range(0..=3)
+                .prefix("Inversion "),
+        );
+        ui.add(DragValue::new(&mut g.octave).range(1..=7).prefix("Octave "));
+        ui.add(
+            DragValue::new(&mut g.chord_bars)
+                .range(0.25..=4.0)
+                .speed(0.05)
+                .suffix(" bars"),
+        );
+    });
+    let degrees: Option<Vec<u8>> = g
+        .degrees
+        .split(',')
+        .map(|d| d.trim().parse::<u8>().ok().filter(|d| (1..=28).contains(d)))
+        .collect();
+    match degrees {
+        Some(degrees) if !degrees.is_empty() => Some(Generator::Chords(Chords {
+            degrees,
+            kind: g.chord_kind,
+            inversion: g.inversion,
+            octave: g.octave,
+            length: g.chord_bars * bar,
+        })),
+        _ => {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                "Type degrees from 1, for example 1,6,4,5.",
+            );
+            None
+        }
+    }
+}
+
+/// The fields of a melody.
+fn melody_fields(ui: &mut Ui, m: &mut Melody) -> Generator {
+    ui.horizontal(|ui| {
+        ui.add(
+            DragValue::new(&mut m.step)
+                .range(10.0..=3_840.0)
+                .suffix(" ticks"),
+        );
+        ui.add(DragValue::new(&mut m.low).range(0..=127).prefix("From "));
+        ui.add(DragValue::new(&mut m.high).range(0..=127).prefix("to "));
+    });
+    ui.horizontal(|ui| {
+        ui.add(
+            DragValue::new(&mut m.rests)
+                .range(0.0..=0.9)
+                .speed(0.01)
+                .prefix("Rests ")
+                .custom_formatter(|v, _| format!("{:.0} %", v * 100.0)),
+        );
+        ui.add(DragValue::new(&mut m.seed).prefix("Seed "));
+        if ui.small_button("🎲").hint("Another seed").clicked() {
+            m.seed = m.seed.wrapping_add(1);
+        }
+    });
+    Generator::Melody(*m)
+}
+
+/// The fields of a bass line that follows the chords of one of the `sources`.
+fn bass_fields(
+    ui: &mut Ui,
+    g: &mut GenerateUi,
+    sources: &[(ClipRef, String)],
+) -> Option<Generator> {
+    if g.bass_source
+        .is_none_or(|s| !sources.iter().any(|(c, _)| *c == s))
+    {
+        g.bass_source = sources.first().map(|(c, _)| *c);
+    }
+    let name = |c: Option<ClipRef>| {
+        sources
+            .iter()
+            .find(|(s, _)| Some(*s) == c)
+            .map_or("No chord clip", |(_, n)| n.as_str())
+            .to_owned()
+    };
+    ComboBox::from_id_salt("bass source")
+        .selected_text(name(g.bass_source))
+        .show_ui(ui, |ui| {
+            for (source, track) in sources {
+                ui.selectable_value(&mut g.bass_source, Some(*source), track);
+            }
+        })
+        .response
+        .hint("The clip with the chords: the same scene, or the same start on the timeline");
+    ui.horizontal(|ui| {
+        ui.add(
+            DragValue::new(&mut g.bass_step)
+                .range(10.0..=3_840.0)
+                .suffix(" ticks"),
+        );
+        ui.add(
+            DragValue::new(&mut g.bass_octaves)
+                .range(0..=4)
+                .prefix("Octaves down "),
+        );
+    });
+    g.bass_source.map(|source| Generator::Bass {
+        source,
+        step: g.bass_step,
+        octaves: g.bass_octaves,
+    })
+}
+
 /// Tell if the range is not the loop range of the clip: it comes from the selection.
-fn state_has_selection(range: (f64, f64), midi: &MidiClip) -> bool {
+fn is_selection(range: (f64, f64), midi: &MidiClip) -> bool {
     range != (midi.loop_start(), midi.length())
 }

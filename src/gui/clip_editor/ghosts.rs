@@ -1,8 +1,11 @@
 //! The notes of the other clips in grey.
 
+use std::sync::Arc;
+
 use eframe::egui::Color32;
 use sounder_model::{MidiArrangementClip, MidiClip, Note, TimelineContent};
 
+use super::open_clip::OpenClip;
 use super::titles::clip_track;
 use crate::controller::{ClipRef, Controller};
 
@@ -41,7 +44,49 @@ fn place_ghosts(
 pub(super) type Ghost = (Note, ClipRef, bool);
 
 /// The key of the cached ghost notes: the clip, the project revision and the two ghost switches.
-pub(super) type GhostKey = (ClipRef, u64, bool, bool);
+type GhostKey = (ClipRef, u64, bool, bool);
+
+/// The notes of the other clips behind the notes.
+pub(super) struct Ghosts {
+    /// Tells if the notes of the other clips of the track show.
+    pub(super) on: bool,
+    /// Tells if the notes of the clips of the other tracks show.
+    pub(super) other_tracks: bool,
+    /// The notes of the last frame and what they depend on.
+    cache: Option<(GhostKey, Arc<Vec<Ghost>>)>,
+}
+
+impl Default for Ghosts {
+    fn default() -> Self {
+        Self {
+            on: true,
+            other_tracks: false,
+            cache: None,
+        }
+    }
+}
+
+impl Ghosts {
+    /// Give the notes of the clips that show with `clip`. They change only with the project.
+    pub(super) fn notes(&mut self, controller: &Controller, clip: OpenClip<'_>) -> Arc<Vec<Ghost>> {
+        let revision = controller.project().revision();
+        let key = (clip.id, revision, self.on, self.other_tracks);
+        if let Some((cached, ghosts)) = &self.cache
+            && *cached == key
+        {
+            return Arc::clone(ghosts);
+        }
+        let ghosts = Arc::new(ghost_notes(
+            controller,
+            clip.id,
+            clip.midi,
+            self.on,
+            self.other_tracks,
+        ));
+        self.cache = Some((key, Arc::clone(&ghosts)));
+        ghosts
+    }
+}
 
 /// Give the notes of the other MIDI clips, at their places in the content
 /// of `clip`. With `same_track`, the clips of the track of `clip`: a
@@ -49,7 +94,7 @@ pub(super) type GhostKey = (ClipRef, u64, bool, bool);
 /// overlaps, a slot clip the notes of the other slots of its track. With
 /// `other_tracks`, the clips of the other MIDI tracks: the timeline clips
 /// that overlap `clip`, or the slots of the same scene.
-pub(super) fn ghost_notes(
+fn ghost_notes(
     controller: &Controller,
     clip: ClipRef,
     midi: &MidiClip,

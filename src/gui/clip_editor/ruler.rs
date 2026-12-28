@@ -1,11 +1,12 @@
 //! The ruler above the notes: the bar numbers and the loop brace.
 
-use eframe::egui::{Align2, Color32, CursorIcon, Id, Pos2, Rect, Sense, Stroke, Ui, Vec2};
-use sounder_core::time::TimeSignature;
-use sounder_model::{MIN_CLIP_TICKS, MidiClip};
+use eframe::egui::{Align2, Color32, CursorIcon, Id, Painter, Pos2, Rect, Sense, Stroke, Ui, Vec2};
+use sounder_model::MIN_CLIP_TICKS;
 
 use super::ClipEditorUi;
-use crate::controller::ClipRef;
+use super::drags::Drags;
+use super::note_paint::play_line;
+use super::open_clip::OpenClip;
 use crate::gui::actions::{Action, MidiClipAction};
 use crate::gui::envelope::TimeAxis;
 use crate::gui::info::Hint;
@@ -18,46 +19,97 @@ pub(super) const RULER: f32 = 16.0;
 /// The color of the loop brace.
 const BRACE_COLOR: Color32 = Color32::from_rgb(230, 170, 70);
 
+/// The loop brace: its place in this frame and the grid of its drags.
+struct Brace<'a> {
+    /// The rectangle of the ruler.
+    rect: Rect,
+    axis: &'a TimeAxis,
+    clip: OpenClip<'a>,
+    /// The x positions of the loop start and of the clip end.
+    start: f32,
+    end: f32,
+    /// The step of the drags in ticks.
+    step: f64,
+}
+
+impl Brace<'_> {
+    /// The handle around `x`.
+    fn handle(&self, x: f32) -> Rect {
+        Rect::from_center_size(Pos2::new(x, self.rect.center().y), Vec2::new(10.0, RULER))
+    }
+
+    /// The tick on the grid at `x`. A drag past an edge acts on what the edge shows.
+    fn snap(&self, x: f32) -> f64 {
+        let tick = self.axis.tick_of(self.rect.x_range().clamp(x));
+        (tick / self.step).round() * self.step
+    }
+
+    /// Tell if a drag to `start` changes the loop start.
+    fn moves_start(&self, start: f64) -> bool {
+        (start - self.clip.midi.loop_start()).abs() > 1e-6
+    }
+}
+
 /// The ruler above the notes: the bar numbers and the loop brace from the
 /// clip start to the clip end. A drag of the brace end changes the clip length.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the view state and the clip context"
-)]
 pub(super) fn ruler(
     ui: &mut Ui,
     rect: Rect,
     axis: &TimeAxis,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
     actions: &mut Vec<Action>,
 ) {
     let painter = ui.painter_at(rect);
     painter.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+    draw_bars(ui, &painter, rect, axis, clip);
+    let length = state.drags.length.unwrap_or(clip.midi.length());
+    let loop_start = state.drags.loop_start.unwrap_or(clip.midi.loop_start());
+    let brace = Brace {
+        rect,
+        axis,
+        clip,
+        start: axis.x_of(loop_start),
+        end: axis.x_of(length),
+        step: state
+            .snap_step(clip.signature)
+            .unwrap_or(f64::from(clip.signature.ticks_per_beat())),
+    };
+    draw_brace(&painter, &brace, loop_start);
+    drag_loop(ui, &brace, &mut state.drags, actions);
+    if clip.midi.looped {
+        drag_loop_start(ui, &brace, &mut state.drags, actions);
+    }
+    drag_end(ui, &brace, &mut state.drags, actions);
+    play_line(ui, rect, axis, state.play);
+}
+
+/// Draw the bar lines and the bar numbers. In a far view they do not show.
+fn draw_bars(ui: &Ui, painter: &Painter, rect: Rect, axis: &TimeAxis, clip: OpenClip<'_>) {
     let palette = Palette::of_ui(ui);
-    let bar = f64::from(signature.ticks_per_bar());
+    let bar = f64::from(clip.signature.ticks_per_bar());
+    if bar * axis.points_per_tick < 16.0 {
+        return;
+    }
     let first = (axis.tick_of(rect.left()) / bar).floor().max(0.0) as u64;
     let last = (axis.tick_of(rect.right()) / bar).ceil() as u64;
-    if bar * axis.points_per_tick >= 16.0 {
-        for index in first..=last {
-            let x = axis.x_of(index as f64 * bar);
-            painter.vline(x, rect.y_range(), Stroke::new(1.0, palette.ink(40)));
-            painter.text(
-                Pos2::new(x + 3.0, rect.top() + 1.0),
-                Align2::LEFT_TOP,
-                format!("{}", index + 1),
-                label_font(ui.style()),
-                palette.text,
-            );
-        }
+    for index in first..=last {
+        let x = axis.x_of(index as f64 * bar);
+        painter.vline(x, rect.y_range(), Stroke::new(1.0, palette.ink(40)));
+        painter.text(
+            Pos2::new(x + 3.0, rect.top() + 1.0),
+            Align2::LEFT_TOP,
+            format!("{}", index + 1),
+            label_font(ui.style()),
+            palette.text,
+        );
     }
-    let length = state.length_drag.unwrap_or(midi.length());
-    let loop_start = state.loop_start_drag.unwrap_or(midi.loop_start());
-    let start = axis.x_of(loop_start);
-    let end = axis.x_of(length);
-    let color = if midi.looped {
+}
+
+/// Draw the brace and its handles. The brace of a clip without a loop is weak.
+fn draw_brace(painter: &Painter, brace: &Brace<'_>, loop_start: f64) {
+    let (rect, start, end) = (brace.rect, brace.start, brace.end);
+    let color = if brace.clip.midi.looped {
         BRACE_COLOR
     } else {
         BRACE_COLOR.gamma_multiply(0.4)
@@ -65,35 +117,32 @@ pub(super) fn ruler(
     // The part before the loop start plays one time: a thin line.
     if loop_start > 0.0 {
         painter.hline(
-            axis.x_of(0.0)..=start,
+            brace.axis.x_of(0.0)..=start,
             rect.bottom() - 3.0,
             Stroke::new(1.0, color.gamma_multiply(0.6)),
         );
     }
-    let brace = Rect::from_min_max(
+    let bar = Rect::from_min_max(
         Pos2::new(start, rect.bottom() - 5.0),
         Pos2::new(end, rect.bottom() - 1.0),
     );
-    painter.rect_filled(brace, 1.0, color);
-    let handle =
-        |x: f32| Rect::from_center_size(Pos2::new(x, rect.center().y), Vec2::new(10.0, RULER));
+    painter.rect_filled(bar, 1.0, color);
     for x in [start, end] {
         painter.rect_filled(
-            Rect::from_center_size(handle(x).center(), Vec2::new(4.0, RULER - 2.0)),
+            Rect::from_center_size(brace.handle(x).center(), Vec2::new(4.0, RULER - 2.0)),
             1.0,
             color,
         );
     }
-    let step = state
-        .step(signature)
-        .filter(|_| state.snap)
-        .unwrap_or(f64::from(signature.ticks_per_beat()));
-    // A drag past an edge acts on what the edge shows.
-    let snap = |x: f32| (axis.tick_of(rect.x_range().clamp(x)) / step).round() * step;
-    // The middle of the brace moves the loop, the handles move its ends.
+}
+
+/// The middle of the brace: a drag moves the loop.
+fn drag_loop(ui: &Ui, brace: &Brace<'_>, drags: &mut Drags, actions: &mut Vec<Action>) {
+    let (rect, midi) = (brace.rect, brace.clip.midi);
+    let left = brace.start + 6.0;
     let middle = Rect::from_min_max(
-        Pos2::new(start + 6.0, rect.top()),
-        Pos2::new((end - 6.0).max(start + 6.0), rect.bottom()),
+        Pos2::new(left, rect.top()),
+        Pos2::new((brace.end - 6.0).max(left), rect.bottom()),
     );
     let middle = ui
         .interact(middle, Id::unique("clip loop brace"), Sense::drag())
@@ -102,58 +151,66 @@ pub(super) fn ruler(
     if middle.drag_started()
         && let Some(origin) = ui.input(|i| i.pointer.press_origin())
     {
-        state.brace_origin = snap(origin.x);
+        drags.brace_origin = brace.snap(origin.x);
     }
     if middle.dragged()
         && let Some(pointer) = middle.interact_pointer_pos()
     {
         let span = midi.length() - midi.loop_start();
-        let moved = (snap(pointer.x) - state.brace_origin).max(-midi.loop_start());
-        state.loop_start_drag = Some(midi.loop_start() + moved);
-        state.length_drag = Some(midi.loop_start() + moved + span);
+        let moved = (brace.snap(pointer.x) - drags.brace_origin).max(-midi.loop_start());
+        drags.loop_start = Some(midi.loop_start() + moved);
+        drags.length = Some(midi.loop_start() + moved + span);
     }
     if middle.drag_stopped()
-        && let (Some(start), Some(end)) = (state.loop_start_drag.take(), state.length_drag.take())
-        && (start - midi.loop_start()).abs() > 1e-6
+        && let (Some(start), Some(end)) = (drags.loop_start.take(), drags.length.take())
+        && brace.moves_start(start)
     {
-        actions.push(MidiClipAction::Loop(clip, start, end).into());
+        actions.push(MidiClipAction::Loop(brace.clip.id, start, end).into());
     }
-    if midi.looped {
-        let response = ui
-            .interact(handle(start), Id::unique("clip loop start handle"), Sense::drag())
-            .on_hover_cursor(CursorIcon::ResizeHorizontal)
-            .hint("Drag to change the loop start. The clip plays from its start one time, then repeats the loop.");
-        if response.dragged()
-            && let Some(pointer) = response.interact_pointer_pos()
-        {
-            state.loop_start_drag =
-                Some(snap(pointer.x).clamp(0.0, (midi.length() - step).max(0.0)));
-        }
-        if response.drag_stopped()
-            && let Some(start) = state.loop_start_drag.take()
-            && (start - midi.loop_start()).abs() > 1e-6
-        {
-            actions.push(MidiClipAction::Loop(clip, start, midi.length()).into());
-        }
-    }
+}
+
+/// The handle of the loop start.
+fn drag_loop_start(ui: &Ui, brace: &Brace<'_>, drags: &mut Drags, actions: &mut Vec<Action>) {
+    let midi = brace.clip.midi;
     let response = ui
-        .interact(handle(end), Id::unique("clip end handle"), Sense::drag())
+        .interact(brace.handle(brace.start), Id::unique("clip loop start handle"), Sense::drag())
+        .on_hover_cursor(CursorIcon::ResizeHorizontal)
+        .hint("Drag to change the loop start. The clip plays from its start one time, then repeats the loop.");
+    if response.dragged()
+        && let Some(pointer) = response.interact_pointer_pos()
+    {
+        let last = (midi.length() - brace.step).max(0.0);
+        drags.loop_start = Some(brace.snap(pointer.x).clamp(0.0, last));
+    }
+    if response.drag_stopped()
+        && let Some(start) = drags.loop_start.take()
+        && brace.moves_start(start)
+    {
+        actions.push(MidiClipAction::Loop(brace.clip.id, start, midi.length()).into());
+    }
+}
+
+/// The handle of the clip end.
+fn drag_end(ui: &Ui, brace: &Brace<'_>, drags: &mut Drags, actions: &mut Vec<Action>) {
+    let midi = brace.clip.midi;
+    let response = ui
+        .interact(
+            brace.handle(brace.end),
+            Id::unique("clip end handle"),
+            Sense::drag(),
+        )
         .on_hover_cursor(CursorIcon::ResizeHorizontal)
         .hint("Drag to change the clip length. The notes after the end stay hidden in the clip.");
     if response.dragged()
         && let Some(pointer) = response.interact_pointer_pos()
     {
-        let tick = snap(pointer.x);
-        state.length_drag = Some(tick.max(midi.loop_start() + step).max(MIN_CLIP_TICKS));
+        let tick = brace.snap(pointer.x);
+        drags.length = Some(tick.max(midi.loop_start() + brace.step).max(MIN_CLIP_TICKS));
     }
     if response.drag_stopped()
-        && let Some(length) = state.length_drag.take()
+        && let Some(length) = drags.length.take()
         && (length - midi.length()).abs() > 1e-6
     {
-        actions.push(MidiClipAction::Length(clip, length).into());
-    }
-    let x = state.play.map(|play| axis.x_of(play));
-    if let Some(x) = x.filter(|x| rect.x_range().contains(*x)) {
-        painter.vline(x, rect.y_range(), Stroke::new(1.5, Palette::of_ui(ui).play));
+        actions.push(MidiClipAction::Length(brace.clip.id, length).into());
     }
 }

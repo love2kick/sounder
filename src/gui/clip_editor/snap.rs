@@ -4,6 +4,7 @@ use eframe::egui::{ComboBox, Ui};
 use sounder_core::time::{TICKS_PER_QUARTER, TimeSignature};
 
 use super::ClipEditorUi;
+use super::meter::Meter;
 use crate::gui::info::Hint;
 
 /// The smallest width of an "Auto" grid step in points.
@@ -110,6 +111,29 @@ impl EditGrid {
     }
 }
 
+/// The grid that the notes snap to.
+pub(super) struct SnapGrid {
+    /// Tells if positions and lengths snap to the grid.
+    pub(super) on: bool,
+    pub(super) grid: EditGrid,
+    /// Tells if the grid uses triplet steps.
+    pub(super) triplet: bool,
+    /// The bar lines of the clip: the time signatures of the tempo map over a
+    /// timeline clip, or one time signature for a slot clip.
+    pub(super) meter: Meter,
+}
+
+impl Default for SnapGrid {
+    fn default() -> Self {
+        Self {
+            on: true,
+            grid: EditGrid::Auto,
+            triplet: false,
+            meter: Meter::default(),
+        }
+    }
+}
+
 /// Give `tick` at the nearest step of `step` ticks, or at the nearest tick without a step.
 pub(super) fn snap_tick(tick: f64, step: Option<f64>) -> f64 {
     match step {
@@ -120,53 +144,54 @@ pub(super) fn snap_tick(tick: f64, step: Option<f64>) -> f64 {
 
 /// The grid menu: the grid steps, "Auto" and the triplet switch.
 pub(super) fn grid_menu(ui: &mut Ui, state: &mut ClipEditorUi, salt: &str) {
-    let before = (state.grid, state.triplet);
-    let points_per_tick = state.points_per_tick();
-    let auto = EditGrid::auto(points_per_tick, state.triplet);
-    let text = state.grid.label(auto, state.triplet);
+    let before = (state.snap.grid, state.snap.triplet);
+    let points_per_tick = state.view.points_per_tick();
+    let auto = EditGrid::auto(points_per_tick, state.snap.triplet);
+    let text = state.snap.grid.label(auto, state.snap.triplet);
     ComboBox::from_id_salt(salt)
         .selected_text(format!("Grid {text}"))
         .show_ui(ui, |ui| {
             for grid in EditGrid::ALL {
-                let label = grid.label(auto, state.triplet);
-                ui.selectable_value(&mut state.grid, grid, label);
+                let label = grid.label(auto, state.snap.triplet);
+                ui.selectable_value(&mut state.snap.grid, grid, label);
             }
             ui.separator();
-            ui.checkbox(&mut state.triplet, "Triplets")
+            ui.checkbox(&mut state.snap.triplet, "Triplets")
                 .hint("Three steps in the time of two");
         })
         .response
         .hint("The grid of the notes. \"Auto\" follows the zoom.");
-    if (state.grid, state.triplet) != before {
+    if (state.snap.grid, state.snap.triplet) != before {
         // A new grid gives new notes one grid step again.
-        state.new_note_length = None;
+        state.new_note.length = None;
     }
 }
 
 impl ClipEditorUi {
     /// The grid step in ticks, or `None` without a grid.
     pub(super) fn step(&self, signature: TimeSignature) -> Option<f64> {
-        self.grid
-            .ticks(signature, self.triplet, self.points_per_tick())
+        self.snap
+            .grid
+            .ticks(signature, self.snap.triplet, self.view.points_per_tick())
     }
 
     /// The snapped grid step in ticks: `None` without a grid or without snap.
     pub(super) fn snap_step(&self, signature: TimeSignature) -> Option<f64> {
-        self.step(signature).filter(|_| self.snap)
+        self.step(signature).filter(|_| self.snap.on)
     }
 
     /// Give `tick` on the grid (the nearest step) if the snap is on. The grid
     /// counts from the bar line of the time signature at `tick`.
     pub(super) fn snapped(&self, tick: f64, signature: TimeSignature) -> f64 {
-        if !self.snap {
+        if !self.snap.on {
             return tick.round();
         }
-        let (origin, signature) = self.meter.at(tick).unwrap_or((0.0, signature));
+        let (origin, signature) = self.snap.meter.at(tick).unwrap_or((0.0, signature));
         let Some(step) = self.step(signature) else {
             return tick.round();
         };
         let line = origin + snap_tick(tick - origin, Some(step));
-        match self.meter.next_change(tick) {
+        match self.snap.meter.next_change(tick) {
             Some(next) if line > next || next - tick < (tick - line).abs() => next,
             _ => line,
         }
@@ -174,7 +199,7 @@ impl ClipEditorUi {
 
     /// The first tick of the grid cell at `tick`, or `tick` without a snap.
     pub(super) fn cell_start(&self, tick: f64, signature: TimeSignature) -> f64 {
-        let (origin, signature) = self.meter.at(tick).unwrap_or((0.0, signature));
+        let (origin, signature) = self.snap.meter.at(tick).unwrap_or((0.0, signature));
         let start = match self.snap_step(signature) {
             Some(step) => origin + ((tick - origin) / step + 1e-6).floor() * step,
             None => tick.round(),
@@ -185,7 +210,8 @@ impl ClipEditorUi {
     /// The length of a new note: the last length that the user set, else one
     /// grid step, or a sixteenth note without a grid.
     pub(super) fn new_length(&self, signature: TimeSignature) -> f64 {
-        self.new_note_length
+        self.new_note
+            .length
             .unwrap_or_else(|| self.move_step(signature))
     }
 

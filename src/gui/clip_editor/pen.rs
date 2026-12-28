@@ -7,13 +7,11 @@
 //! release: one undo step and one new render graph.
 
 use eframe::egui::{Pos2, Response, Ui};
-use sounder_core::time::TimeSignature;
 use sounder_model::{FULL_CHANCE, MidiClip, Note};
 
 use super::ClipEditorUi;
+use super::note_area::NoteSheet;
 use super::note_commands::add_note;
-use super::note_grid::Grid;
-use crate::controller::ClipRef;
 use crate::gui::actions::Action;
 
 /// The seconds after which a press without a move draws a note.
@@ -77,42 +75,36 @@ fn free_range(midi: &MidiClip, pitch: u8, tick: f64) -> (f64, f64) {
 
 /// Start, move and end the note of the pen. Give `true` while the press on
 /// `background` belongs to the pen: then its release is not a click.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the view state and the clip context"
-)]
 pub(super) fn draw(
     ui: &Ui,
     background: &Response,
-    grid: &Grid,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    sheet: &NoteSheet<'_>,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
     pressed: &mut Option<u8>,
     actions: &mut Vec<Action>,
 ) -> bool {
-    if state.pen.is_none() {
-        state.pen = start(ui, background, grid, midi, signature, state);
+    let (grid, clip) = (sheet.grid, sheet.clip);
+    if state.drags.pen.is_none() {
+        state.drags.pen = start(ui, background, sheet, state);
     }
-    let Some(mut pen) = state.pen else {
+    let Some(mut pen) = state.drags.pen else {
         return false;
     };
     if let Some(pointer) = ui.input(|i| i.pointer.interact_pos()) {
         pen.drag_to(pointer.x, grid.drag_tick(pointer));
     }
-    state.pen = Some(pen);
+    state.drags.pen = Some(pen);
     if background.clicked() || background.drag_stopped() {
-        state.pen = None;
+        state.drags.pen = None;
         if pen.sized {
-            state.new_note_length = Some(pen.note.length);
+            state.new_note.length = Some(pen.note.length);
         }
-        add_note(state, clip, midi, pen.note, actions);
+        add_note(state, clip, pen.note, actions);
     } else if background.is_pointer_button_down_on() {
         *pressed = Some(pen.note.pitch);
     } else {
         // The press ended out of the sight of the editor.
-        state.pen = None;
+        state.drags.pen = None;
     }
     true
 }
@@ -121,12 +113,14 @@ pub(super) fn draw(
 fn start(
     ui: &Ui,
     background: &Response,
-    grid: &Grid,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    sheet: &NoteSheet<'_>,
     state: &ClipEditorUi,
 ) -> Option<Pen> {
-    if state.press_done || state.area_select.is_some() || !background.is_pointer_button_down_on() {
+    let (grid, clip) = (sheet.grid, sheet.clip);
+    if state.drags.press_done
+        || state.drags.select_box.is_some()
+        || !background.is_pointer_button_down_on()
+    {
         return None;
     }
     let (down, modifiers, origin, since, now) = ui.input(|i| {
@@ -148,23 +142,23 @@ fn start(
         return None;
     }
     let tick = grid.axis.tick_of(origin.x);
-    if tick >= midi.length() {
+    if tick >= clip.midi.length() {
         return None;
     }
-    let pitch = state.entry_pitch(grid.pitch_at(origin.y));
-    let step = state.snap_step(signature).filter(|_| !free);
+    let pitch = state.scale.entry_pitch(grid.pitch_at(origin.y));
+    let step = state.snap_step(clip.signature).filter(|_| !free);
     let cell = match step {
-        Some(_) => state.cell_start(tick, signature),
+        Some(_) => state.cell_start(tick, clip.signature),
         None => tick.round(),
     };
-    let (from, limit) = free_range(midi, pitch, tick);
+    let (from, limit) = free_range(clip.midi, pitch, tick);
     let start = cell.max(from);
     Some(Pen {
         note: Note {
             start,
-            length: state.new_length(signature).min(limit - start),
+            length: state.new_length(clip.signature).min(limit - start),
             pitch,
-            velocity: state.new_velocity,
+            velocity: state.new_note.velocity,
             chance: FULL_CHANCE,
             ..Default::default()
         },

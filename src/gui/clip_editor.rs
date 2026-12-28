@@ -51,6 +51,7 @@
 //! The edits apply when the mouse button is released. Each edit is one undo step.
 
 mod again;
+mod drags;
 mod draw_mode;
 mod edits;
 mod envelopes;
@@ -69,7 +70,10 @@ mod note_lane;
 mod note_menu;
 mod note_paint;
 mod note_view;
+mod note_widgets;
+mod open_clip;
 mod pen;
+mod piano_roll;
 mod pitch_view;
 mod quantize;
 mod requests;
@@ -84,48 +88,35 @@ mod titles;
 mod tools;
 mod value_lane;
 
-use std::collections::VecDeque;
-
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Ui, Vec2};
-use sounder_core::midi::Scale;
-use sounder_core::time::TICKS_PER_QUARTER;
-use sounder_engine::{ChannelTarget, TrackId};
-use sounder_model::{AutomationOwner, AutomationTarget, Note, SlotClip};
+use sounder_engine::TrackId;
+use sounder_model::{AutomationOwner, MidiClip, Note, SlotClip};
 
-use crate::controller::{ClipRef, Controller, TargetInfo};
+use crate::controller::{ClipRef, Controller};
 use crate::gui::actions::Action;
-use crate::gui::control_lane::{self, ControlDrag};
-use crate::gui::envelope::{LaneState, TimeAxis};
 use crate::gui::{audio_panel, devices, drums, line_light, warp_view};
 pub use again::NoteCommand;
-use envelopes::clip_envelopes;
+use drags::Drags;
+use envelopes::{ENVELOPE_HEIGHT, EnvelopeView, clip_envelopes};
 use generate::{GenerateUi, generate_window};
-use ghosts::{Ghost, GhostKey, ghost_notes};
+use ghosts::Ghosts;
 use header::header;
-use keys::{KeyPress, keys, pad_names, update_preview};
 pub(super) use length_fields::drag_field;
 use meter::Meter;
-use note_area::note_area;
-use note_commands::select_pitch;
-use note_drag::NoteDrag;
-use note_grid::{Grid, Place};
-use note_lane::{Lane, MAX_LANE_HEIGHT, MIN_LANE_HEIGHT, lane_buttons, lane_edge};
-use note_paint::play_line;
-use note_view::{
-    DEFAULT_ROW, DEFAULT_ZOOM, ViewPlace, drag_axes, fit_time, follow_play, handle_wheel,
-    scroll_at_edges, shows_play,
-};
-use quantize::{quantize_selection, quantize_window};
+use note_commands::NewNote;
+use note_lane::LaneChoice;
+use note_view::NoteView;
+use open_clip::OpenClip;
+use piano_roll::piano_roll;
+use quantize::{QuantizeUi, quantize_selection, quantize_window};
 pub use requests::EditorCommand;
-use ruler::{RULER, ruler};
-use scale_view::Fold;
+use requests::{Keyboard, Report};
+use scale_view::ScaleView;
 pub use shortcuts::OWN_KEYS;
-use shortcuts::shortcuts;
-use snap::{EditGrid, snap_tick};
-use step_input::step_input;
+use snap::SnapGrid;
+use step_input::{StepInput, step_input};
 pub use titles::{clip_label, title, track_clip};
 use titles::{clip_track, playing_clip, timeline_clip_length};
-use value_lane::{NoteValue, ValueDrag, value_lane};
 
 /// The width of the keyboard column in points.
 const KEY_WIDTH: f32 = 46.0;
@@ -133,242 +124,56 @@ const KEY_WIDTH: f32 = 46.0;
 /// The width of the keyboard column of a drum track: the names of the pads fit.
 const PAD_KEY_WIDTH: f32 = 96.0;
 
-/// The gap between the notes and the lane in points: the handle of the lane height.
-const LANE_GAP: f32 = 5.0;
-
-/// The height of the clip envelope editor in points.
-const ENVELOPE_HEIGHT: f32 = 110.0;
-
-/// The velocity of a new note before the user sets one.
-const NEW_VELOCITY: u8 = 100;
-
-/// The pitch at the center of the view for a clip without notes (C4).
-const DEFAULT_PITCH: u8 = 60;
-
 /// The state of the clip editor.
+#[derive(Default)]
 pub struct ClipEditorUi {
     /// The clip in the editor.
     clip: Option<ClipRef>,
-    /// The bar lines of the clip: the time signatures of the tempo map over a
-    /// timeline clip, or one time signature for a slot clip.
-    meter: Meter,
-    /// The clip of the last frame, to center the view on a new clip.
-    shown: Option<ClipRef>,
-    /// The zoom in points for one quarter note.
-    zoom: f32,
-    /// The tick at the left edge of the notes.
-    scroll: f64,
-    /// The vertical scroll in points: 0 shows pitch 127 at the top.
-    pitch_scroll: f32,
-    /// The zoom and the scroll of the last clips, the newest last.
-    views: VecDeque<(ClipRef, ViewPlace)>,
-    grid: EditGrid,
-    /// Tells if the grid uses triplet steps.
-    triplet: bool,
-    /// The height of one pitch row in points.
-    row: f32,
-    snap: bool,
-    /// The quantization strength from 0 to 1.
-    strength: f32,
-    /// Tells if the quantization also moves the note ends.
-    ends: bool,
+    /// The play position in the clip content in ticks in this frame, or `None`.
+    play: Option<f64>,
     selection: Vec<Note>,
-    drag: Option<NoteDrag>,
-    /// The start of a box selection.
-    area_select: Option<Place>,
-    /// The note that a press on a free place draws.
-    pen: Option<pen::Pen>,
-    /// Tells if Escape ended the work of this press: the rest of it does nothing.
-    press_done: bool,
-    /// A press on the keys.
-    key_press: Option<KeyPress>,
-    /// The place of the pointer in the handle of the scroll bar during a drag.
-    bar_grab: Option<f32>,
-    /// The width of the key column at the left of the notes in points, and of
-    /// the scroll bar at the right.
-    margins: [f32; 2],
-    /// A drag in the velocity or the chance lane.
-    value_drag: Option<ValueDrag>,
-    /// The lane height during a drag of its top edge.
-    lane_drag: Option<f32>,
-    /// Tells if the quantize settings window is open.
-    quantize_window: bool,
     /// The insert position for a paste, in ticks from the clip start.
     insert: f64,
     clipboard: Vec<Note>,
-    /// The note that plays for the user now (track, pitch).
-    preview: Option<(TrackId, u8)>,
-    /// The parameter of the clip envelope editor.
-    envelope_target: AutomationTarget,
-    /// The description of this parameter for a channel, and the project revision
-    /// that it is from.
-    envelope_info: Option<(u64, ChannelTarget, TargetInfo)>,
-    /// The clip of the envelope editor, to select an envelope with points for a new clip.
-    envelope_clip: Option<ClipRef>,
-    lanes: LaneState,
-    /// Tells if the scale rows are lighter, and the root note and the scale.
-    scale_on: bool,
-    root: u8,
-    scale: Scale,
-    fold: Fold,
-    /// The fold of the last frame: a new fold shows the notes again.
-    shown_fold: Fold,
-    /// The quantization swing from 0 to 1.
-    swing: f32,
     /// Tells if a click adds a note and a drag paints notes.
     draw: bool,
-    /// The notes of a paint drag in draw mode.
-    painted: Vec<Note>,
-    /// Tells if the paint drag draws one long note (Shift and a drag).
-    stretch: bool,
-    /// Tells if the notes of the other clips of the track show.
-    ghosts: bool,
-    lane: Lane,
-    /// The controller number of the "CC" lane choice.
-    cc: u8,
-    /// The key of the "Key pressure" lane choice (polyphonic aftertouch).
-    pressure_key: u8,
-    control_drag: Option<ControlDrag>,
-    /// The largest change of a humanize: ticks and velocity.
-    humanize: (f64, u8),
-    /// Tells if a clip on a drum track shows the piano roll instead of the step view.
-    drum_piano_roll: bool,
-    /// The view of an audio clip: the warp markers.
-    warp: warp_view::WarpView,
-    /// The play position in the clip content in ticks in this frame, or `None`.
-    play: Option<f64>,
-    /// The clip length during a drag of the loop brace end.
-    length_drag: Option<f64>,
-    /// The velocity of a new note: the last velocity that the user set.
-    new_velocity: u8,
-    /// The length of a new note: the last length that the user set, or
-    /// `None` for one grid step.
-    new_note_length: Option<f64>,
-    /// Tells if the clip envelope editor of a MIDI slot clip shows.
-    show_envelope: bool,
+    /// The note that plays for the user now (track, pitch).
+    preview: Option<(TrackId, u8)>,
     /// The clip name while the user types it.
     name_edit: Option<String>,
-    /// Tells if the last click of the user was in the editor: the editor gets the keys.
-    focused: bool,
-    /// Tells if the computer keyboard piano is on: then the editor leaves the letter keys.
-    piano: bool,
-    /// The middle of the first octave of the computer keyboard piano.
-    keys_pitch: u8,
+    /// Tells if a clip on a drum track shows the piano roll instead of the step view.
+    drum_piano_roll: bool,
+    view: NoteView,
+    snap: SnapGrid,
+    scale: ScaleView,
+    drags: Drags,
+    new_note: NewNote,
+    steps: StepInput,
+    quantize: QuantizeUi,
     /// The values of the transform tools.
     tools: midi_tools::ToolSettings,
     /// The "Generate…" window.
     generate: GenerateUi,
-    /// Tells if the step input is on.
-    step_input: bool,
-    /// The number of the last step event that the editor read.
-    step_seen: u64,
-    /// The keys that are down during the step input.
-    step_held: Vec<u8>,
-    /// The notes of the next step (pitch and velocity).
-    step_chord: Vec<(u8, u8)>,
-    /// The loop start during a drag of the loop brace.
-    loop_start_drag: Option<f64>,
-    /// The snapped tick of the press of a drag of the full loop brace.
-    brace_origin: f64,
-    /// Tells if "Follow" waits after a drag until the play position is in the view again.
-    follow_waits: bool,
-    /// Tells if the notes of the clips of the other tracks show in grey.
-    other_tracks: bool,
-    /// The ghost notes of the last frame and what they depend on: the clip,
-    /// the project revision and the two ghost switches.
-    ghost_cache: Option<(GhostKey, std::sync::Arc<Vec<Ghost>>)>,
-    /// Tells if new notes snap to the scale.
-    scale_snap: bool,
-    /// A quantize that the command palette asks for: it runs in the next frame.
-    quantize_request: bool,
-    /// A short result of the last edit for a toast, for example "Quantize: 12 notes moved".
-    message: Option<String>,
-    /// The last note command, until the window takes it for "Again".
-    done: Option<NoteCommand>,
+    lane: LaneChoice,
+    ghosts: Ghosts,
+    envelope: EnvelopeView,
+    /// The view of an audio clip: the warp markers.
+    warp: warp_view::WarpView,
+    keyboard: Keyboard,
+    report: Report,
     /// The rectangle of the notes in the last frame, for the window tests.
     #[cfg(test)]
     pub(super) notes_rect: Option<Rect>,
 }
 
-impl Default for ClipEditorUi {
-    fn default() -> Self {
-        Self {
-            clip: None,
-            meter: Meter::default(),
-            shown: None,
-            zoom: DEFAULT_ZOOM,
-            scroll: 0.0,
-            pitch_scroll: 0.0,
-            views: VecDeque::new(),
-            grid: EditGrid::Auto,
-            triplet: false,
-            row: DEFAULT_ROW,
-            snap: true,
-            strength: 1.0,
-            ends: false,
-            selection: Vec::new(),
-            drag: None,
-            area_select: None,
-            pen: None,
-            press_done: false,
-            key_press: None,
-            bar_grab: None,
-            margins: [KEY_WIDTH, 0.0],
-            value_drag: None,
-            lane_drag: None,
-            quantize_window: false,
-            insert: 0.0,
-            clipboard: Vec::new(),
-            preview: None,
-            envelope_target: AutomationTarget::Volume,
-            envelope_info: None,
-            envelope_clip: None,
-            lanes: LaneState::default(),
-            scale_on: false,
-            root: 0,
-            scale: Scale::Major,
-            fold: Fold::All,
-            shown_fold: Fold::All,
-            swing: 0.0,
-            draw: false,
-            painted: Vec::new(),
-            stretch: false,
-            ghosts: true,
-            lane: Lane::Velocity,
-            cc: 74,
-            pressure_key: 60,
-            control_drag: None,
-            humanize: (20.0, 10),
-            drum_piano_roll: false,
-            warp: warp_view::WarpView::default(),
-            play: None,
-            length_drag: None,
-            new_velocity: NEW_VELOCITY,
-            new_note_length: None,
-            show_envelope: false,
-            name_edit: None,
-            focused: false,
-            piano: false,
-            keys_pitch: DEFAULT_PITCH,
-            tools: midi_tools::ToolSettings::default(),
-            generate: GenerateUi::default(),
-            step_input: false,
-            step_seen: 0,
-            step_held: Vec::new(),
-            step_chord: Vec::new(),
-            loop_start_drag: None,
-            brace_origin: 0.0,
-            follow_waits: false,
-            other_tracks: false,
-            ghost_cache: None,
-            scale_snap: false,
-            quantize_request: false,
-            message: None,
-            done: None,
-            #[cfg(test)]
-            notes_rect: None,
-        }
-    }
+/// The settings of the window that the editor uses and changes.
+pub struct EditorSettings<'a> {
+    /// The "Follow" setting of the Arrangement view.
+    pub follow: &'a mut bool,
+    /// Tells if a click on a step of the step view plays the pad.
+    pub play_steps: bool,
+    /// The height of the lane under the notes in points: a drag of the lane edge changes it.
+    pub lane_height: &'a mut f32,
 }
 
 /// The text of the editor without a clip.
@@ -377,18 +182,11 @@ const EMPTY_TEXT: &str = "No clip. Click a clip name in a slot or on the timelin
      Ctrl+Shift+T adds a MIDI track. Ctrl+Shift+P finds any command.";
 
 /// Show the clip editor. Add the actions of the user to `actions`.
-///
-/// `follow` is the "Follow" setting of the Arrangement view. With
-/// `play_steps`, a click on a step of the step view plays the pad.
-/// `lane_height` is the height of the lane under the notes in points: a drag
-/// of the lane edge changes it.
 pub fn show(
     ui: &mut Ui,
     controller: &Controller,
     state: &mut ClipEditorUi,
-    follow: &mut bool,
-    play_steps: bool,
-    lane_height: &mut f32,
+    mut settings: EditorSettings<'_>,
     actions: &mut Vec<Action>,
 ) {
     let Some((clip, track)) = state
@@ -396,357 +194,208 @@ pub fn show(
         .and_then(|c| Some((c, clip_track(controller, c)?)))
     else {
         state.clip = None;
-        state.quantize_request = false;
+        state.quantize.request = false;
         ui.weak(EMPTY_TEXT);
         return;
     };
     state.play = controller.clip_play_position(clip);
-    header(ui, controller, state, clip, track, follow, actions);
+    header(
+        ui,
+        controller,
+        state,
+        (clip, track),
+        settings.follow,
+        actions,
+    );
     line_light::separator(ui);
-    let midi = controller.midi_clip(clip);
-    state.meter = match (clip, &midi) {
-        (ClipRef::Timeline(id), Some((_, midi))) => controller
+    let midi = controller.midi_clip(clip).map(|(_, midi)| midi);
+    state.snap.meter = clip_meter(controller, clip, midi.as_deref());
+    if let Some(midi) = &midi {
+        let signature = (state.snap.meter.at(0.0))
+            .map_or(controller.settings().time_signature, |(_, signature)| {
+                signature
+            });
+        let open = OpenClip {
+            id: clip,
+            track,
+            midi,
+            signature,
+        };
+        midi_editor(ui, controller, state, open, &mut settings, actions);
+    } else {
+        audio_editor(ui, controller, state, (clip, track), actions);
+    }
+}
+
+/// Give the time signatures over a timeline clip. A slot clip has none: it uses the time
+/// signature of the project.
+fn clip_meter(controller: &Controller, clip: ClipRef, midi: Option<&MidiClip>) -> Meter {
+    match (clip, midi) {
+        (ClipRef::Timeline(id), Some(midi)) => controller
             .project()
             .clip(id)
             .map(|(_, c)| Meter::of(&controller.tempo_timeline_48k(), c.start(), midi.length()))
             .unwrap_or_default(),
         _ => Meter::default(),
-    };
-    let signature = state
-        .meter
-        .at(0.0)
-        .map_or(controller.settings().time_signature, |m| m.1);
-    let slot = match clip {
-        ClipRef::Slot(track, scene) => controller.project().slot(track, scene),
-        ClipRef::Timeline(_) => None,
-    };
-    if midi.is_none() && slot.is_none() {
-        if let ClipRef::Timeline(id) = clip {
-            // The labelled panel of the clip at the left, the warp view at the
-            // right, the clip envelopes under the warp view.
-            let area = ui.available_rect_before_wrap();
-            let (panel, mut view) = split_panel(area);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
-                audio_panel::show(ui, controller, clip, actions);
-            });
-            let envelopes = state.show_envelope.then(|| {
-                let top = (view.bottom() - ENVELOPE_HEIGHT).max(view.top() + view.height() / 2.0);
-                let rect = Rect::from_min_max(Pos2::new(view.left(), top), view.max);
-                view.max.y = top;
-                rect
-            });
-            ui.scope_builder(egui::UiBuilder::new().max_rect(view), |ui| {
-                warp_view::show(ui, controller, &mut state.warp, id, actions);
-            });
-            if let Some(rect) = envelopes {
-                let length = timeline_clip_length(controller, id);
-                clip_envelopes(
-                    ui,
-                    controller,
-                    state,
-                    AutomationOwner::Clip(track, id),
-                    length,
-                    rect,
-                    actions,
-                );
-            }
-        }
-        return;
     }
+}
 
-    // The editor shows the project scale.
-    let project_scale = controller.project().song().scale;
-    state.scale_on = project_scale.is_some();
-    if let Some(scale) = project_scale {
-        state.root = scale.root;
-        state.scale = scale.scale;
+/// Show a MIDI clip: the tools, then the steps of a drum track, or the piano roll with the
+/// clip envelopes.
+fn midi_editor(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ClipEditorUi,
+    clip: OpenClip<'_>,
+    settings: &mut EditorSettings<'_>,
+    actions: &mut Vec<Action>,
+) {
+    state
+        .scale
+        .follow_project(controller.project().song().scale);
+    if std::mem::take(&mut state.quantize.request) {
+        quantize_selection(state, clip, actions);
     }
-    if let Some((_, midi)) = &midi {
-        if std::mem::take(&mut state.quantize_request) {
-            quantize_selection(state, clip, midi, signature, actions);
-        }
-        tools::toolbar(ui, state, clip, midi, signature, actions);
-        quantize_window(ui, controller, state, clip, midi, signature, actions);
-        generate_window(ui, controller, state, clip, midi, actions);
-        let step = state.new_length(signature);
-        step_input(controller, state, clip, track, midi, step, actions);
-        line_light::separator(ui);
-    }
-
-    if let Some((_, midi)) = &midi
-        && controller.pad_notes(track).is_some()
-    {
-        ui.horizontal(|ui| {
-            ui.selectable_value(&mut state.drum_piano_roll, false, "Steps");
-            ui.selectable_value(&mut state.drum_piano_roll, true, "Piano roll");
-            line_light::separator(ui);
-            devices::drum_owner(ui, controller, track);
-            playing_clip(ui, controller, clip, track, actions);
-        });
+    tools::toolbar(ui, state, clip, actions);
+    quantize_window(ui, controller, state, clip, actions);
+    generate_window(ui, controller, state, clip, actions);
+    step_input(controller, state, clip, actions);
+    line_light::separator(ui);
+    if controller.pad_notes(clip.track).is_some() {
+        drum_choice(ui, controller, state, clip, actions);
         if !state.drum_piano_roll {
             let view = drums::StepView {
-                clip,
-                track,
+                clip: clip.id,
+                track: clip.track,
                 play: state.play,
-                play_steps,
-                bar: f64::from(signature.ticks_per_bar()),
-                follow: *follow,
+                play_steps: settings.play_steps,
+                bar: f64::from(clip.signature.ticks_per_bar()),
+                follow: *settings.follow,
             };
-            drums::step_view(ui, controller, &view, midi, actions);
+            drums::step_view(ui, controller, &view, clip.midi, actions);
             return;
         }
     }
-
-    let mut area = ui.available_rect_before_wrap();
-    let pads = pad_names(controller, track);
-    state.margins = match (&midi, pads.is_empty()) {
-        (Some(_), true) => [KEY_WIDTH, pitch_view::BAR_WIDTH],
-        (Some(_), false) => [PAD_KEY_WIDTH, pitch_view::BAR_WIDTH],
-        (None, _) => [KEY_WIDTH, 0.0],
-    };
-    let [keys_width, bar_width] = state.margins;
-    if midi.is_none() {
-        // The audio clip of a slot: the labelled panel at the left, the clip
-        // envelopes at the right.
-        let (panel, rest) = split_panel(area);
-        ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
-            audio_panel::show(ui, controller, clip, actions);
-        });
-        area = rest;
-    }
-    let timeline = matches!(clip, ClipRef::Timeline(_));
-    let envelope_height = if (slot.is_some() && (midi.is_none() || state.show_envelope))
-        || (timeline && state.show_envelope)
-    {
+    let area = ui.available_rect_before_wrap();
+    let height = if state.envelope.shows {
         ENVELOPE_HEIGHT
     } else {
         0.0
     };
-    let notes_bottom = area.bottom() - envelope_height;
-    match &midi {
-        Some((_, midi)) => {
-            let ruler_rect = Rect::from_min_max(
-                Pos2::new(area.left() + keys_width, area.top()),
-                Pos2::new(area.right() - bar_width, area.top() + RULER),
-            );
-            // The lane takes at most half of the room under the ruler.
-            let room = notes_bottom - ruler_rect.bottom();
-            let height = state
-                .lane_drag
-                .unwrap_or(*lane_height)
-                .clamp(MIN_LANE_HEIGHT, MAX_LANE_HEIGHT)
-                .min(room / 2.0);
-            let grid_rect = Rect::from_min_max(
-                Pos2::new(ruler_rect.left(), ruler_rect.bottom()),
-                Pos2::new(ruler_rect.right(), notes_bottom - height - LANE_GAP),
-            );
-            let lane_rect = Rect::from_min_max(
-                Pos2::new(grid_rect.left(), grid_rect.bottom() + LANE_GAP),
-                Pos2::new(grid_rect.right(), notes_bottom),
-            );
-            #[cfg(test)]
-            {
-                state.notes_rect = Some(grid_rect);
-            }
-            let rows = state.rows(midi);
-            if state.shown != Some(clip) {
-                if let Some(old) = state.shown {
-                    state.remember_view(old);
-                }
-                if !state.restore_view(clip) {
-                    pitch_view::center(state, midi, &pads, &rows, grid_rect.height());
-                    fit_time(state, midi, grid_rect.width());
-                }
-                state.shown_fold = state.fold;
-                state.shown = Some(clip);
-                state.length_drag = None;
-                state.follow_waits = false;
-            }
-            if std::mem::replace(&mut state.shown_fold, state.fold) != state.fold {
-                pitch_view::center(state, midi, &pads, &rows, grid_rect.height());
-            }
-            state.selection.retain(|n| midi.notes().contains(n));
-            let response = ui.allocate_rect(
-                Rect::from_min_max(area.min, Pos2::new(area.right(), notes_bottom)),
-                Sense::hover(),
-            );
-            handle_wheel(ui, &response, state, grid_rect, rows.pitches.len());
-            pitch_view::clamp(state, rows.pitches.len(), grid_rect.height());
-            let axes = drag_axes(ui, state, grid_rect);
-            scroll_at_edges(
-                ui,
-                state,
-                axes,
-                grid_rect,
-                (midi.length(), rows.pitches.len()),
-            );
-            // The drop stays in the view, as in the Arrangement.
-            state.follow_waits = (state.follow_waits || axes.x)
-                && (state.play)
-                    .is_some_and(|play| !shows_play(state, play, midi.length(), grid_rect.width()));
-            let bar_rect = Rect::from_min_max(
-                grid_rect.right_top(),
-                Pos2::new(area.right(), grid_rect.bottom()),
-            );
-            pitch_view::bar(ui, bar_rect, state, rows.pitches.len());
-            // A page does not turn under a press: a note that the user draws
-            // would get longer.
-            if *follow
-                && !state.follow_waits
-                && !ui.input(|i| i.pointer.any_down() || i.pointer.any_released())
-                && let Some(play) = state.play
-            {
-                follow_play(state, play, midi.length(), grid_rect.width());
-            }
-            let grid = Grid {
-                rect: grid_rect,
-                axis: TimeAxis {
-                    left: grid_rect.left(),
-                    scroll: state.scroll,
-                    points_per_tick: f64::from(state.zoom) / f64::from(TICKS_PER_QUARTER),
-                },
-                pitch_scroll: state.pitch_scroll,
-                rows,
-                row: state.row,
-            };
-            ruler(
-                ui, ruler_rect, &grid.axis, midi, signature, state, clip, actions,
-            );
-            // The notes of all other clips change only with the project.
-            let key = (
-                clip,
-                controller.project().revision(),
-                state.ghosts,
-                state.other_tracks,
-            );
-            let ghosts = match &state.ghost_cache {
-                Some((cached, ghosts)) if *cached == key => std::sync::Arc::clone(ghosts),
-                _ => {
-                    let ghosts = std::sync::Arc::new(ghost_notes(
-                        controller,
-                        clip,
-                        midi,
-                        state.ghosts,
-                        state.other_tracks,
-                    ));
-                    state.ghost_cache = Some((key, std::sync::Arc::clone(&ghosts)));
-                    ghosts
-                }
-            };
-            lane_edge(ui, grid_rect, lane_rect, state, lane_height);
-            let mut pressed = None;
-            note_area(
-                ui,
-                &grid,
-                midi,
-                &ghosts,
-                signature,
-                state,
-                clip,
-                &mut pressed,
-                actions,
-            );
-            let lit = drums::lights(ui, controller, track);
-            let column = keys(ui, &grid, (&pads, lit), state, &mut pressed);
-            if let Some(pitch) = column.select {
-                select_pitch(state, midi, pitch, ui.input(|i| i.modifiers.shift));
-            }
-            if column.zoom != 0.0 {
-                let anchor = column.anchor - grid_rect.top();
-                let row = state.row + column.zoom * 0.1;
-                state.set_row(row, anchor, grid.rows.pitches.len(), grid_rect.height());
-            }
-            lane_buttons(ui, lane_rect, state, midi);
-            match state.lane {
-                Lane::Velocity => value_lane(
-                    ui,
-                    lane_rect,
-                    &grid,
-                    midi,
-                    state,
-                    clip,
-                    NoteValue::Velocity,
-                    actions,
-                ),
-                Lane::Chance => value_lane(
-                    ui,
-                    lane_rect,
-                    &grid,
-                    midi,
-                    state,
-                    clip,
-                    NoteValue::Chance,
-                    actions,
-                ),
-                Lane::Control(kind) => {
-                    let step = state.snap_step(signature);
-                    let snap = move |tick: f64| snap_tick(tick, step);
-                    control_lane::show(
-                        ui,
-                        lane_rect,
-                        &grid.axis,
-                        midi,
-                        kind,
-                        &snap,
-                        step,
-                        &mut state.control_drag,
-                        clip,
-                        actions,
-                    );
-                    play_line(ui, lane_rect, &grid.axis, state.play);
-                }
-            }
-            update_preview(state, track, pressed, actions);
-            shortcuts(ui, state, clip, midi, signature, actions);
-        }
-        None => {
-            ui.allocate_rect(
-                Rect::from_min_max(area.min, Pos2::new(area.right(), notes_bottom)),
-                Sense::hover(),
-            );
-            ui.painter().text(
-                area.left_top() + Vec2::new(8.0, 8.0),
-                Align2::LEFT_TOP,
-                "The clip envelopes of the slot are below.",
-                FontId::proportional(13.0),
-                ui.visuals().weak_text_color(),
-            );
-        }
+    let bottom = area.bottom() - height;
+    let notes = Rect::from_min_max(area.min, Pos2::new(area.right(), bottom));
+    piano_roll(ui, controller, state, clip, notes, settings, actions);
+    if state.envelope.shows {
+        let rect = Rect::from_min_max(Pos2::new(area.left(), bottom), area.max);
+        envelopes_of(ui, controller, state, (clip.id, clip.track), rect, actions);
     }
+}
 
-    if envelope_height > 0.0
-        && let ClipRef::Timeline(id) = clip
+/// The row over a clip of a drum track: the choice of the steps or the piano roll, the drum
+/// device and the clip that plays.
+fn drum_choice(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ClipEditorUi,
+    clip: OpenClip<'_>,
+    actions: &mut Vec<Action>,
+) {
+    ui.horizontal(|ui| {
+        ui.selectable_value(&mut state.drum_piano_roll, false, "Steps");
+        ui.selectable_value(&mut state.drum_piano_roll, true, "Piano roll");
+        line_light::separator(ui);
+        devices::drum_owner(ui, controller, clip.track);
+        playing_clip(ui, controller, clip.id, clip.track, actions);
+    });
+}
+
+/// Show an audio clip: its panel at the left. At the right, a timeline clip has the warp view
+/// and a slot clip has its envelopes.
+fn audio_editor(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ClipEditorUi,
+    (clip, track): (ClipRef, TrackId),
+    actions: &mut Vec<Action>,
+) {
+    let project = controller.project();
+    if let ClipRef::Slot(track, scene) = clip
+        && project.slot(track, scene).is_none()
     {
-        let rect = Rect::from_min_max(Pos2::new(area.left(), notes_bottom), area.max);
-        let length = timeline_clip_length(controller, id);
-        clip_envelopes(
-            ui,
-            controller,
-            state,
+        return;
+    }
+    let (panel, mut rest) = split_panel(ui.available_rect_before_wrap());
+    ui.scope_builder(egui::UiBuilder::new().max_rect(panel), |ui| {
+        audio_panel::show(ui, controller, clip, actions);
+    });
+    let envelopes = match clip {
+        ClipRef::Timeline(id) => {
+            let envelopes = state.envelope.shows.then(|| {
+                let top = (rest.bottom() - ENVELOPE_HEIGHT).max(rest.top() + rest.height() / 2.0);
+                let rect = Rect::from_min_max(Pos2::new(rest.left(), top), rest.max);
+                rest.max.y = top;
+                rect
+            });
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rest), |ui| {
+                warp_view::show(ui, controller, &mut state.warp, id, actions);
+            });
+            envelopes
+        }
+        ClipRef::Slot(..) => {
+            state.scale.follow_project(project.song().scale);
+            state.view.margins = [KEY_WIDTH, 0.0];
+            Some(slot_note(ui, rest))
+        }
+    };
+    if let Some(rect) = envelopes {
+        envelopes_of(ui, controller, state, (clip, track), rect, actions);
+    }
+}
+
+/// Show the text over the envelopes of an audio slot clip in `area`. Give the place of the
+/// envelopes.
+fn slot_note(ui: &mut Ui, area: Rect) -> Rect {
+    let bottom = area.bottom() - ENVELOPE_HEIGHT;
+    ui.allocate_rect(
+        Rect::from_min_max(area.min, Pos2::new(area.right(), bottom)),
+        Sense::hover(),
+    );
+    ui.painter().text(
+        area.left_top() + Vec2::new(8.0, 8.0),
+        Align2::LEFT_TOP,
+        "The clip envelopes of the slot are below.",
+        FontId::proportional(13.0),
+        ui.visuals().weak_text_color(),
+    );
+    Rect::from_min_max(Pos2::new(area.left(), bottom), area.max)
+}
+
+/// Show the clip envelopes of `clip` in `rect`.
+fn envelopes_of(
+    ui: &mut Ui,
+    controller: &Controller,
+    state: &mut ClipEditorUi,
+    (clip, track): (ClipRef, TrackId),
+    rect: Rect,
+    actions: &mut Vec<Action>,
+) {
+    let (owner, length) = match clip {
+        ClipRef::Timeline(id) => (
             AutomationOwner::Clip(track, id),
-            length,
-            rect,
-            actions,
-        );
-    }
-    if envelope_height > 0.0
-        && let (Some(slot), ClipRef::Slot(track, scene)) = (slot, clip)
-    {
-        let rect = Rect::from_min_max(Pos2::new(area.left(), notes_bottom), area.max);
-        let length = match &slot.clip {
-            SlotClip::Midi(clip) => clip.length(),
-            SlotClip::Audio(audio) => audio.content_ticks(controller.settings().tempo),
-        };
-        clip_envelopes(
-            ui,
-            controller,
-            state,
-            AutomationOwner::Slot(track, scene),
-            length,
-            rect,
-            actions,
-        );
-    }
+            timeline_clip_length(controller, id),
+        ),
+        ClipRef::Slot(track, scene) => {
+            let Some(slot) = controller.project().slot(track, scene) else {
+                return;
+            };
+            let length = match &slot.clip {
+                SlotClip::Midi(clip) => clip.length(),
+                SlotClip::Audio(audio) => audio.content_ticks(controller.settings().tempo),
+            };
+            (AutomationOwner::Slot(track, scene), length)
+        }
+    };
+    clip_envelopes(ui, controller, state, (owner, length), rect, actions);
 }
 
 /// Split `area` into the audio clip panel at the left and the rest.

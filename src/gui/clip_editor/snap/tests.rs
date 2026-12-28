@@ -6,7 +6,10 @@ use crate::gui::clip_editor::meter::Meter;
 #[test]
 fn a_grid_cell_starts_at_or_before_the_tick() {
     let state = ClipEditorUi {
-        grid: EditGrid::Sixteenth,
+        snap: SnapGrid {
+            grid: EditGrid::Sixteenth,
+            ..SnapGrid::default()
+        },
         ..Default::default()
     };
     let signature = TimeSignature::default();
@@ -25,8 +28,11 @@ fn snap_follows_time_signature_changes_over_a_timeline_clip() {
         &[(3_840.0, TimeSignature::new(3, 4).unwrap())],
     );
     let state = ClipEditorUi {
-        grid: EditGrid::Bar,
-        meter: Meter::of(&timeline, 1_920.0, 7_680.0),
+        snap: SnapGrid {
+            grid: EditGrid::Bar,
+            meter: Meter::of(&timeline, 1_920.0, 7_680.0),
+            ..SnapGrid::default()
+        },
         ..ClipEditorUi::default()
     };
     let signature = TimeSignature::default();
@@ -37,7 +43,10 @@ fn snap_follows_time_signature_changes_over_a_timeline_clip() {
     assert_eq!(state.snapped(7_000.0, signature), 7_680.0);
     // A slot clip has no meter: bars of the project time signature.
     let slot = ClipEditorUi {
-        grid: EditGrid::Bar,
+        snap: SnapGrid {
+            grid: EditGrid::Bar,
+            ..SnapGrid::default()
+        },
         ..ClipEditorUi::default()
     };
     assert_eq!(slot.snapped(4_500.0, signature), 3_840.0);
@@ -48,11 +57,11 @@ fn snap_follows_grid_and_switch() {
     let mut state = ClipEditorUi::default();
     let signature = TimeSignature::default();
     assert_eq!(state.snapped(130.0, signature), 240.0);
-    state.snap = false;
+    state.snap.on = false;
     assert_eq!(state.snapped(130.4, signature), 130.0);
-    state.grid = EditGrid::Off;
+    state.snap.grid = EditGrid::Off;
     assert_eq!(state.new_length(signature), 240.0);
-    state.new_note_length = Some(960.0);
+    state.new_note.length = Some(960.0);
     assert_eq!(state.new_length(signature), 960.0, "the last length wins");
 }
 

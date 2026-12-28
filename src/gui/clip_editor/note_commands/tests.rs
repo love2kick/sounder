@@ -1,7 +1,7 @@
 use super::*;
-use sounder_engine::TrackId;
 
-use crate::gui::clip_editor::test_access::note;
+use crate::gui::actions::MidiClipAction;
+use crate::gui::clip_editor::test_access::{note, open_clip};
 
 #[test]
 fn replace_notes_swaps_selected_notes() {
@@ -20,21 +20,10 @@ fn paste_after_the_clip_end_makes_no_edit() {
         ..Default::default()
     };
     let mut actions = Vec::new();
-    paste(
-        &mut state,
-        ClipRef::Slot(TrackId(1), 0),
-        &midi,
-        &mut actions,
-    );
+    paste(&mut state, open_clip(&midi), &mut actions);
     assert!(actions.is_empty(), "{actions:?}");
     state.selection = vec![note(900.0, 50.0, 60)];
-    duplicate_selection(
-        &mut state,
-        ClipRef::Slot(TrackId(1), 0),
-        &midi,
-        TimeSignature::default(),
-        &mut actions,
-    );
+    duplicate_selection(&mut state, open_clip(&midi), &mut actions);
     assert!(actions.is_empty(), "{actions:?}");
 }
 
@@ -48,24 +37,14 @@ fn a_pasted_note_over_the_end_is_selected_as_stored() {
         ..Default::default()
     };
     let mut actions = Vec::new();
-    paste(
-        &mut state,
-        ClipRef::Slot(TrackId(1), 0),
-        &midi,
-        &mut actions,
-    );
+    paste(&mut state, open_clip(&midi), &mut actions);
     let Some(Action::MidiClip(MidiClipAction::SetNotes(_, notes, _))) = actions.pop() else {
         panic!("no paste");
     };
     let stored = midi.with_notes(notes);
     assert_eq!(stored.notes(), state.selection);
     // Delete finds the note.
-    delete_selection(
-        &mut state,
-        ClipRef::Slot(TrackId(1), 0),
-        &stored,
-        &mut actions,
-    );
+    delete_selection(&mut state, open_clip(&stored), &mut actions);
     let Some(Action::MidiClip(MidiClipAction::SetNotes(_, notes, _))) = actions.pop() else {
         panic!("no delete");
     };
@@ -82,11 +61,6 @@ fn paste_moves_the_insert_position() {
         ..Default::default()
     };
     let mut actions = Vec::new();
-    paste(
-        &mut state,
-        ClipRef::Slot(TrackId(1), 0),
-        &midi,
-        &mut actions,
-    );
+    paste(&mut state, open_clip(&midi), &mut actions);
     assert_eq!(state.insert, 960.0 + 720.0);
 }

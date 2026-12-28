@@ -15,8 +15,8 @@ fn palette_commands_set_the_editor_state() {
     state.run(EditorCommand::Generate);
     assert!(state.generate.open);
     state.run(EditorCommand::QuantizeSettings);
-    assert!(state.quantize_window);
+    assert!(state.quantize.window);
     state.run(EditorCommand::Quantize);
-    assert!(state.quantize_request);
+    assert!(state.quantize.request);
     assert_eq!(state.clip(), Some(ClipRef::Slot(TrackId(1), 0)));
 }

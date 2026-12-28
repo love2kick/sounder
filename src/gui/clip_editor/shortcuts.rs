@@ -1,8 +1,7 @@
 //! The keys of the piano roll.
 
 use eframe::egui::{Key, Modifiers, Ui};
-use sounder_core::time::TimeSignature;
-use sounder_model::{MidiClip, Note};
+use sounder_model::Note;
 
 use super::edits::NoteEdit;
 use super::note_commands::{
@@ -10,11 +9,11 @@ use super::note_commands::{
 };
 use super::note_drag::{NoteDrag, NoteDragKind, moved_notes};
 use super::note_grid::Place;
+use super::open_clip::OpenClip;
 use super::quantize::quantize_selection;
 use super::step_input::{StepKeys, step_keys};
 use super::{ClipEditorUi, edits, midi_tools};
-use crate::controller::ClipRef;
-use crate::gui::actions::{Action, MidiClipAction};
+use crate::gui::actions::Action;
 
 /// The keys that the editor takes before the global shortcuts while it has
 /// the keys (see [`ClipEditorUi::takes_keys`]): Tab and Shift+Tab select notes.
@@ -38,162 +37,255 @@ const DIGITS: [(Key, u8); 10] = [
     (Key::Num9, 9),
 ];
 
+/// Tell if a key was pressed, and take it out of the input. The plain keys also match with
+/// Shift or Alt.
+fn take(ui: &Ui, modifiers: Modifiers, key: Key) -> bool {
+    ui.input_mut(|i| i.consume_key(modifiers, key))
+}
+
+/// The keys with Ctrl that were pressed in this frame.
+struct EditKeys {
+    quantize: bool,
+    all: bool,
+    copy: bool,
+    paste: bool,
+    duplicate: bool,
+    split: bool,
+    set_loop: bool,
+}
+
+impl EditKeys {
+    fn take(ui: &Ui) -> Self {
+        let take = |key| take(ui, Modifiers::COMMAND, key);
+        Self {
+            quantize: take(Key::U),
+            all: take(Key::A),
+            copy: take(Key::C),
+            paste: take(Key::V),
+            duplicate: take(Key::D),
+            split: take(Key::E),
+            set_loop: take(Key::L),
+        }
+    }
+}
+
+/// The keys without Ctrl that were pressed in this frame.
+struct PlainKeys {
+    delete: bool,
+    up: bool,
+    down: bool,
+    left: bool,
+    right: bool,
+    tab: bool,
+    escape: bool,
+    /// The digit of a velocity.
+    digit: Option<u8>,
+}
+
+impl PlainKeys {
+    fn take(ui: &Ui) -> Self {
+        let take = |key| take(ui, Modifiers::NONE, key);
+        Self {
+            delete: take(Key::Delete) | take(Key::Backspace),
+            up: take(Key::ArrowUp),
+            down: take(Key::ArrowDown),
+            left: take(Key::ArrowLeft),
+            right: take(Key::ArrowRight),
+            tab: take(Key::Tab),
+            escape: take(Key::Escape),
+            digit: (DIGITS.into_iter())
+                .find(|(key, _)| take(*key))
+                .map(|(_, digit)| digit),
+        }
+    }
+}
+
 /// The keys of the piano roll: delete, select all, copy, paste, duplicate,
 /// transpose, move, length, quantize, split, velocity digits, next note,
 /// draw mode and Esc.
+///
+/// The editor takes its keys out of the input: the Session and the
+/// Arrangement view do not use them again. Ctrl+Left and Ctrl+Right stay for the locators.
 pub(super) fn shortcuts(
     ui: &Ui,
     state: &mut ClipEditorUi,
-    clip: ClipRef,
-    midi: &MidiClip,
-    signature: TimeSignature,
+    clip: OpenClip<'_>,
     actions: &mut Vec<Action>,
 ) {
-    if !state.focused || ui.ctx().egui_wants_keyboard_input() {
+    if !state.keyboard.focused || ui.ctx().egui_wants_keyboard_input() {
         return;
     }
-    // The editor takes its keys out of the input: the Session and the
-    // Arrangement view do not use them again. The plain keys also match with
-    // Shift or Alt. Ctrl+Left and Ctrl+Right stay for the locators.
-    let take = |modifiers: Modifiers, key: Key| ui.input_mut(|i| i.consume_key(modifiers, key));
-    let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
     // The longer shortcuts first: Ctrl+U also matches Ctrl+Shift+U.
-    if take(Modifiers::COMMAND | Modifiers::SHIFT, Key::U) {
-        state.quantize_window = true;
+    window_keys(ui, state, clip);
+    let edit = EditKeys::take(ui);
+    if state.steps.on && step_input_keys(ui, state, clip, actions) {
+        return;
     }
-    // Ctrl+Shift+I adds a scene, thus the step input uses Ctrl+Shift+E.
-    if take(Modifiers::COMMAND | Modifiers::SHIFT, Key::E) {
-        state.step_input = !state.step_input;
-        if state.step_input && state.insert >= midi.length() {
+    let plain = PlainKeys::take(ui);
+    // Single-letter keys belong to the computer keyboard piano while it is on.
+    if !state.keyboard.piano && take(ui, Modifiers::NONE, Key::B) {
+        state.draw = !state.draw;
+    }
+    if plain.escape {
+        state.selection.clear();
+    }
+    if plain.tab {
+        select_next(state, clip, !ui.input(|i| i.modifiers.shift));
+    }
+    if run_edit_keys(state, clip, &edit, actions) || state.selection.is_empty() {
+        return;
+    }
+    change_selection(ui, state, clip, (&plain, edit.duplicate), actions);
+}
+
+/// Ctrl+Shift+U opens the quantize settings, Ctrl+Shift+E turns the step input on or off
+/// (Ctrl+Shift+I adds a scene).
+fn window_keys(ui: &Ui, state: &mut ClipEditorUi, clip: OpenClip<'_>) {
+    if take(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::U) {
+        state.quantize.window = true;
+    }
+    if take(ui, Modifiers::COMMAND | Modifiers::SHIFT, Key::E) {
+        state.steps.on = !state.steps.on;
+        if state.steps.on && state.insert >= clip.midi.length() {
             state.insert = 0.0;
         }
     }
-    let quantize = take(Modifiers::COMMAND, Key::U);
-    let all = take(Modifiers::COMMAND, Key::A);
-    let copy = take(Modifiers::COMMAND, Key::C);
-    let paste_key = take(Modifiers::COMMAND, Key::V);
-    let duplicate = take(Modifiers::COMMAND, Key::D);
-    let split = take(Modifiers::COMMAND, Key::E);
-    let loop_key = take(Modifiers::COMMAND, Key::L);
-    // During the step input, Right is a rest, Left moves back and Backspace
-    // goes back and removes the notes of the step. The chord that the step
-    // input selects does not take these keys.
-    if state.step_input {
-        let keys = StepKeys {
-            rest: take(Modifiers::NONE, Key::ArrowRight),
-            left: take(Modifiers::NONE, Key::ArrowLeft),
-            back: take(Modifiers::NONE, Key::Backspace),
-        };
-        if keys.rest || keys.left || keys.back {
-            let step = state.new_length(signature);
-            step_keys(state, clip, midi, step, keys, actions);
-            return;
-        }
+}
+
+/// During the step input, Right is a rest, Left moves back and Backspace goes back and removes
+/// the notes of the step. The chord that the step input selects does not take these keys. Give
+/// `true` after such a key.
+fn step_input_keys(
+    ui: &Ui,
+    state: &mut ClipEditorUi,
+    clip: OpenClip<'_>,
+    actions: &mut Vec<Action>,
+) -> bool {
+    let keys = StepKeys {
+        rest: take(ui, Modifiers::NONE, Key::ArrowRight),
+        left: take(ui, Modifiers::NONE, Key::ArrowLeft),
+        back: take(ui, Modifiers::NONE, Key::Backspace),
+    };
+    let pressed = keys.rest || keys.left || keys.back;
+    if pressed {
+        step_keys(state, clip, keys, actions);
     }
-    let delete = take(Modifiers::NONE, Key::Delete) | take(Modifiers::NONE, Key::Backspace);
-    let up = take(Modifiers::NONE, Key::ArrowUp);
-    let down = take(Modifiers::NONE, Key::ArrowDown);
-    let left = take(Modifiers::NONE, Key::ArrowLeft);
-    let right = take(Modifiers::NONE, Key::ArrowRight);
-    let tab = take(Modifiers::NONE, Key::Tab);
-    let escape = take(Modifiers::NONE, Key::Escape);
-    let digit = DIGITS
-        .into_iter()
-        .find(|(key, _)| take(Modifiers::NONE, *key))
-        .map(|(_, digit)| digit);
-    // Single-letter keys belong to the computer keyboard piano while it is on.
-    if !state.piano && take(Modifiers::NONE, Key::B) {
-        state.draw = !state.draw;
+    pressed
+}
+
+/// Select the note after the selected note, or the note before it.
+fn select_next(state: &mut ClipEditorUi, clip: OpenClip<'_>, forward: bool) {
+    let current = (state.selection.len() == 1).then(|| state.selection[0]);
+    if let Some(index) = edits::next_note(clip.midi.notes(), current.as_ref(), forward) {
+        let note = clip.midi.notes()[index];
+        state.selection = vec![note];
+        state.insert = note.start;
     }
-    if escape {
-        state.selection.clear();
+}
+
+/// Run the Ctrl keys that work without a selection too. Give `true` if the other keys of this
+/// frame do nothing.
+fn run_edit_keys(
+    state: &mut ClipEditorUi,
+    clip: OpenClip<'_>,
+    keys: &EditKeys,
+    actions: &mut Vec<Action>,
+) -> bool {
+    if keys.quantize {
+        quantize_selection(state, clip, actions);
+        return true;
     }
-    if tab {
-        let current = (state.selection.len() == 1).then(|| state.selection[0]);
-        if let Some(index) = edits::next_note(midi.notes(), current.as_ref(), !shift) {
-            let note = midi.notes()[index];
-            state.selection = vec![note];
-            state.insert = note.start;
-        }
+    if keys.all {
+        state.selection = clip.midi.notes().to_vec();
     }
-    if quantize {
-        quantize_selection(state, clip, midi, signature, actions);
-        return;
+    if keys.copy && !state.selection.is_empty() {
+        copy_selection(state);
     }
-    if all {
-        state.selection = midi.notes().to_vec();
+    if keys.paste {
+        paste(state, clip, actions);
     }
-    if copy && !state.selection.is_empty() {
-        let first = state
-            .selection
-            .iter()
-            .map(|n| n.start)
-            .fold(f64::MAX, f64::min);
-        state.clipboard = state
-            .selection
-            .iter()
-            .map(|n| Note {
-                start: n.start - first,
-                ..*n
-            })
-            .collect();
+    if keys.split {
+        apply_edit(state, clip, NoteEdit::Split(state.insert), actions);
+        return true;
     }
-    if paste_key {
-        paste(state, clip, midi, actions);
+    if keys.set_loop {
+        midi_tools::loop_to_selection(state, clip, actions);
+        return true;
     }
-    if split {
-        apply_edit(state, clip, midi, NoteEdit::Split(state.insert), actions);
-        return;
-    }
-    if loop_key {
-        midi_tools::loop_to_selection(state, clip, signature, actions);
-        return;
-    }
-    if state.selection.is_empty() {
-        return;
-    }
-    if let Some(digit) = digit {
+    false
+}
+
+/// Copy the selected notes, with the first one at tick 0.
+fn copy_selection(state: &mut ClipEditorUi) {
+    let first = state
+        .selection
+        .iter()
+        .map(|n| n.start)
+        .fold(f64::MAX, f64::min);
+    state.clipboard = state
+        .selection
+        .iter()
+        .map(|n| Note {
+            start: n.start - first,
+            ..*n
+        })
+        .collect();
+}
+
+/// Run the first of the keys that change the selected notes.
+fn change_selection(
+    ui: &Ui,
+    state: &mut ClipEditorUi,
+    clip: OpenClip<'_>,
+    (keys, duplicate): (&PlainKeys, bool),
+    actions: &mut Vec<Action>,
+) {
+    let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+    if let Some(digit) = keys.digit {
         let velocity = edits::digit_velocity(digit);
-        apply_edit(state, clip, midi, NoteEdit::Velocity(velocity), actions);
-        return;
-    }
-    if delete {
-        delete_selection(state, clip, midi, actions);
-        return;
-    }
-    if duplicate {
-        duplicate_selection(state, clip, midi, signature, actions);
-        return;
-    }
-    if up || down {
+        apply_edit(state, clip, NoteEdit::Velocity(velocity), actions);
+    } else if keys.delete {
+        delete_selection(state, clip, actions);
+    } else if duplicate {
+        duplicate_selection(state, clip, actions);
+    } else if keys.up || keys.down {
         let step = if shift { 12 } else { 1 };
-        let semitones = if up { step } else { -step };
-        apply_edit(state, clip, midi, NoteEdit::Transpose(semitones), actions);
-        return;
-    }
-    if left || right {
+        let semitones = if keys.up { step } else { -step };
+        apply_edit(state, clip, NoteEdit::Transpose(semitones), actions);
+    } else if keys.left || keys.right {
         let step = if shift && !alt {
-            f64::from(signature.ticks_per_bar())
+            f64::from(clip.signature.ticks_per_bar())
         } else {
-            state.move_step(signature)
+            state.move_step(clip.signature)
         };
-        let ticks = if right { step } else { -step };
+        let ticks = if keys.right { step } else { -step };
         let (kind, label) = if alt {
             (NoteDragKind::Length, "Change note length")
         } else {
             (NoteDragKind::Move, "Move notes")
         };
-        let drag = NoteDrag {
-            kind,
-            origin: Place::default(),
-            ticks,
-            pitch: 0,
-            velocity: 0,
-            copy: false,
-        };
-        let moved = moved_notes(&state.selection, drag, midi.length());
-        let notes = replace_notes(midi.notes(), &state.selection, &moved);
-        state.selection = moved;
-        actions.push(MidiClipAction::SetNotes(clip, notes, label.into()).into());
+        move_selection(state, clip, (kind, ticks), label, actions);
     }
+}
+
+/// Move the selected notes by `ticks`, or change their lengths.
+fn move_selection(
+    state: &mut ClipEditorUi,
+    clip: OpenClip<'_>,
+    (kind, ticks): (NoteDragKind, f64),
+    label: &str,
+    actions: &mut Vec<Action>,
+) {
+    let drag = NoteDrag {
+        kind,
+        origin: Place::default(),
+        ticks,
+        pitch: 0,
+        velocity: 0,
+        copy: false,
+    };
+    let moved = moved_notes(&state.selection, drag, clip.midi.length());
+    let notes = replace_notes(clip.midi.notes(), &state.selection, &moved);
+    state.selection = moved;
+    actions.push(clip.set_notes(notes, label));
 }
