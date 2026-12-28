@@ -181,7 +181,8 @@ fn run() -> anyhow::Result<()> {
             .start_audio()
             .context("cannot start the audio output")?;
     }
-    open_midi_ports(&mut controller, &settings);
+    let watches = window && !cli.no_audio && std::env::var_os("SOUNDER_SCREENSHOT").is_none();
+    open_midi_ports(&mut controller, &settings, watches);
     let template = project_io::default_template();
     let demo = !cli.no_demo && !cli.mcp;
     let start = match &project {
@@ -285,8 +286,13 @@ fn with_flags(saved: &Settings, cli: &cli::Cli) -> Settings {
 }
 
 /// Open the MIDI ports and the MIDI clock settings. A missing port is a warning, not an error.
-fn open_midi_ports(controller: &mut Controller, settings: &Settings) {
-    for port in &settings.midi_inputs {
+///
+/// With `watches`, the window looks for the input ports and opens them by itself.
+fn open_midi_ports(controller: &mut Controller, settings: &Settings, watches: bool) {
+    if watches {
+        controller.watch_midi_ports();
+    }
+    for port in settings.midi_inputs.iter().filter(|_| !watches) {
         if let Err(message) = controller.open_midi_input(port) {
             tracing::warn!(message, "Cannot open a MIDI input of the settings");
         }

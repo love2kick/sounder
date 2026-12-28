@@ -4521,6 +4521,8 @@ name = "sounder-io"
 version = "0.6.2"
 dependencies = [
  "assert_no_alloc",
+ "coremidi",
+ "coremidi-sys",
  "cpal",
  "flacenc",
  "hound",

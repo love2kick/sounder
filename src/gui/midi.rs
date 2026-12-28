@@ -7,8 +7,10 @@ use sounder_io::midi::MidiPort;
 
 use super::actions::{Action, MidiAction};
 use super::keyboard::ComputerKeyboard;
+use super::midi_ports;
 use super::tools::learn_text;
-use crate::controller::{Controller, midi_inputs, midi_outputs};
+use super::ui_driver::person_only;
+use crate::controller::Controller;
 use crate::gui::info::Hint;
 
 /// The MIDI ports, read when the window opens and on "Refresh".
@@ -17,21 +19,22 @@ pub struct MidiPorts {
     inputs: Vec<MidiPort>,
     outputs: Vec<MidiPort>,
     error: Option<String>,
+    /// The change of the ports that the lists show (see [`Controller::midi_ports_revision`]).
+    revision: u64,
 }
 
 impl MidiPorts {
     /// Read the ports from the system.
-    pub fn read() -> Self {
-        match (midi_inputs(), midi_outputs()) {
-            (Ok(inputs), Ok(outputs)) => Self {
-                inputs,
-                outputs,
-                error: None,
-            },
-            (Err(error), _) | (_, Err(error)) => Self {
-                error: Some(error),
-                ..Self::default()
-            },
+    pub fn read(controller: &Controller) -> Self {
+        let (lists, error) = match controller.midi_port_lists() {
+            Ok(lists) => (lists, None),
+            Err(error) => (Default::default(), Some(error)),
+        };
+        Self {
+            inputs: lists.inputs,
+            outputs: lists.outputs,
+            error,
+            revision: controller.midi_ports_revision(),
         }
     }
 }
@@ -95,10 +98,12 @@ pub fn scale_switch(ui: &mut Ui, controller: &Controller, on: &mut bool) -> bool
 }
 
 fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions: &mut Vec<Action>) {
+    if ports.revision != controller.midi_ports_revision() {
+        *ports = MidiPorts::read(controller);
+    }
     if let Some(error) = &ports.error {
         ui.colored_label(super::theme::Palette::of_ui(ui).error, error);
     }
-    let open_inputs = controller.midi_input_ports();
     let open_outputs = controller.midi_output_ports();
     let follow = controller.clock_follow();
     Grid::new("midi_devices").num_columns(2).show(ui, |ui| {
@@ -109,10 +114,15 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
             }
             for port in &ports.inputs {
                 ui.horizontal(|ui| {
-                    let open = open_inputs.iter().any(|p| p.id == port.id);
-                    if ui.selectable_label(open, &port.name).clicked() {
-                        actions.push(MidiAction::InputPort(port.id.clone(), !open).into());
-                    }
+                    midi_ports::light(ui, controller, port);
+                    let open = controller.midi_input_is_on(&port.id);
+                    // The settings keep the choice: agents do not change it.
+                    person_only(ui, |ui| {
+                        let label = ui.selectable_label(open, port.label());
+                        if midi_ports::port_hint(label, controller, &ports.inputs, port).clicked() {
+                            actions.push(MidiAction::InputPort(port.clone(), !open).into());
+                        }
+                    });
                     let following = follow == Some(port.name.as_str());
                     if ui
                         .selectable_label(following, "Follow clock")
@@ -134,7 +144,7 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
             for port in &ports.outputs {
                 ui.horizontal(|ui| {
                     let open = open_outputs.iter().any(|p| p.id == port.id);
-                    if ui.selectable_label(open, &port.name).clicked() {
+                    if ui.selectable_label(open, port.label()).clicked() {
                         actions.push(MidiAction::OutputPort(port.id.clone(), !open).into());
                     }
                     let clock = controller.clock_outputs().contains(&port.name);
@@ -152,9 +162,9 @@ fn devices(ui: &mut Ui, controller: &Controller, ports: &mut MidiPorts, actions:
     });
     ui.horizontal(|ui| {
         if ui.button("Refresh").clicked() {
-            *ports = MidiPorts::read();
+            *ports = MidiPorts::read(controller);
         }
-        ui.weak("Click a port to open or close it. Settings saves the ports for the next start.");
+        ui.weak("Click a port to open or close it. An input stays open or closed at the next start. Settings saves the outputs.");
     });
 }
 

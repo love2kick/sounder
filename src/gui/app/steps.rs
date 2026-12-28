@@ -44,6 +44,24 @@ impl SounderApp {
         for notice in controller.take_notices() {
             self.add_notice(notice);
         }
+        self.tell_midi_news(ctx, controller);
+    }
+
+    /// Show the news about the MIDI ports in the status bar and keep them in the log. The lights
+    /// of the ports need frames only while they show.
+    fn tell_midi_news(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+        controller.show_midi_lights(self.windows.midi || self.settings.shows_midi());
+        let news = controller.take_midi_news();
+        if news.is_empty() {
+            return;
+        }
+        self.tell(ctx, news.join(" "), false);
+        for text in news {
+            self.add_notice(Notice {
+                kind: NoticeKind::Log,
+                text,
+            });
+        }
     }
 
     /// Run the calls of the agents.
@@ -133,5 +151,6 @@ impl SounderApp {
         self.keep_candidates(controller);
         self.keep_monitor_choices(controller);
         self.keep_program_mappings(controller);
+        self.keep_midi_choices(controller);
     }
 }

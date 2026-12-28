@@ -78,6 +78,7 @@ mod menus;
 mod messages;
 mod midi;
 mod midi_panel;
+mod midi_ports;
 mod mixer;
 mod mod_card;
 mod mod_colors;

@@ -54,7 +54,7 @@ works inside.
 - **Audio**: import of WAV, FLAC, MP3, AAC, AIFF and ALAC files, warp
   (time-stretch) with modes, streaming of long files from disk, audio
   recording with takes.
-- **MIDI**: MIDI input and output, MIDI learn, computer key mappings, MIDI
+- **MIDI**: MIDI input and output, a new keyboard connects by itself, MIDI learn, computer key mappings, MIDI
   clock, MIDI file import and export, Mackie Control and Launchpad control
   surfaces.
 - **Projects**: project files with versions and migration, autosave and

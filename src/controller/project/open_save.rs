@@ -285,7 +285,9 @@ impl Controller {
         self.file.audio = AudioFiles::default();
         self.apply_transport(&transport);
         self.rebuild_graph();
-        self.check_route_ports();
+        if !self.routes_wait_for_ports() {
+            self.check_route_ports();
+        }
         self.tell_added_scenes(added_scenes);
         self.tell_moved_files(moved_files);
         let imports = files

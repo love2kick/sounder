@@ -23,6 +23,7 @@ use sounder_plugin::PluginFolders;
 use crate::browser::sort::SortOrder;
 use crate::browser::uses::Uses;
 use crate::candidates::MAX_CANDIDATES;
+use crate::midi_io::MidiChoices;
 use crate::monitor_choices::{DEFAULT_DIM, MonitorChoices};
 use crate::updates::UpdateChoices;
 
@@ -471,8 +472,11 @@ pub struct Settings {
     pub sample_rate: Option<u32>,
     /// The input device ID for audio recordings, or `None` for the default device.
     pub input_device: Option<String>,
-    /// The IDs of the MIDI input ports to open.
+    /// The IDs of the MIDI input ports that the person opened. The runs that do not look for
+    /// new ports open them (console, MCP, `--no-audio`).
     pub midi_inputs: Vec<String>,
+    /// The MIDI input ports that the window opens by itself and keeps closed.
+    pub midi_choices: MidiChoices,
     /// The IDs of the MIDI output ports to open.
     pub midi_outputs: Vec<String>,
     /// The names of the MIDI output ports that get the MIDI clock.
@@ -731,6 +735,7 @@ impl Default for Settings {
             sample_rate: None,
             input_device: None,
             midi_inputs: Vec::new(),
+            midi_choices: MidiChoices::default(),
             midi_outputs: Vec::new(),
             clock_outputs: Vec::new(),
             clock_follow: None,

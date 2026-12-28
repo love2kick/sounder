@@ -1,6 +1,7 @@
 //! The keys, the MIDI ports, MIDI learn and the key mappings.
 
 use sounder_engine::TrackId;
+use sounder_io::midi::MidiPort;
 
 use crate::controller::{Controller, LearnTarget};
 
@@ -16,8 +17,8 @@ pub enum MidiAction {
     /// Let the person hear the note of an edit (track, pitch, velocity), or end it (velocity 0).
     /// It is silent while the transport runs.
     HearEdit(TrackId, u8, u8),
-    /// Open (`true`) or close a MIDI input port by its ID.
-    InputPort(String, bool),
+    /// Open (`true`) or close a MIDI input port, and keep the choice.
+    InputPort(MidiPort, bool),
     /// Open (`true`) or close a MIDI output port by its ID.
     OutputPort(String, bool),
     /// Send the MIDI clock to an output port (by name), or stop it.
@@ -46,8 +47,7 @@ impl MidiAction {
         match self {
             Self::NoteOn(pitch, velocity) => controller.play_note(pitch, velocity),
             Self::NoteOff(pitch) => controller.release_note(pitch),
-            Self::InputPort(id, true) => controller.open_midi_input(&id)?,
-            Self::InputPort(id, false) => controller.close_midi_input(&id),
+            Self::InputPort(port, open) => controller.choose_midi_input(&port, open)?,
             Self::OutputPort(id, true) => controller.open_midi_output(&id)?,
             Self::OutputPort(id, false) => controller.close_midi_output(&id),
             Self::ClockOutput(port, on) => controller.set_clock_output(&port, on),

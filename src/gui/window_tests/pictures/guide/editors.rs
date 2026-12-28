@@ -4,6 +4,7 @@ use sounder_core::midi::Scale;
 use sounder_model::ProjectScale;
 
 use super::*;
+use crate::gui::window_tests::midi_ports::plug_in_keyboard;
 
 /// The size of a picture of the panel of one synth.
 const SYNTH: (f32, f32) = (1160.0, 570.0);
@@ -117,17 +118,40 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-midi-inputs",
+        Song::Neon,
+        VIEW,
+        1.75,
+        View::Arrangement,
+        |w| {
+            let midi = plug_in_keyboard(w);
+            w.state_mut().settings.open = true;
+            w.state_mut().settings.tab = settings::Tab::Midi;
+            // The light goes out by real time: a knob moves until the picture is there.
+            std::thread::spawn(move || {
+                for value in 0..400_u16 {
+                    midi.send("24:0", &[0xB0, 1, (value % 128) as u8]);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            });
+            live(w, 0.5);
+            top(window_area(w, "Settings"), 188.0)
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-midi-surfaces",
         Song::Neon,
         VIEW,
         1.75,
         View::Arrangement,
         |w| {
+            plug_in_keyboard(w);
             w.state_mut().settings.open = true;
             w.state_mut().settings.tab = settings::Tab::Midi;
             live(w, 0.3);
             pick(w, "+ Add a controller");
-            top(window_area(w, "Settings"), 246.0)
+            top(window_area(w, "Settings"), 310.0)
         },
     )
     .with(wide),

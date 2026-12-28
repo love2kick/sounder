@@ -57,11 +57,11 @@ pub fn print_midi_ports(controller: &Controller) -> Result<(), String> {
     let outputs = midi_outputs()?;
     say!("MIDI inputs:");
     for (index, port) in inputs.iter().enumerate() {
-        say!("{:>3}  {}", index + 1, port.name);
+        say!("{:>3}  {}", index + 1, port.label());
     }
     say!("MIDI outputs:");
     for (index, port) in outputs.iter().enumerate() {
-        say!("{:>3}  {}", index + 1, port.name);
+        say!("{:>3}  {}", index + 1, port.label());
     }
     let names = |ports: Vec<sounder_io::midi::MidiPort>| {
         let names: Vec<String> = ports.into_iter().map(|p| p.name).collect();

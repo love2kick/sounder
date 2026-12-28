@@ -10,8 +10,8 @@ use crate::gui::info::Hint;
 /// The names of the open MIDI ports and of the MIDI tracks, for the route menus.
 #[derive(Debug, Clone, Default)]
 pub struct PortNames {
-    /// The open input ports.
-    pub inputs: Vec<String>,
+    /// The open input ports, the devices first: the name, and the text of the menu.
+    pub inputs: Vec<(String, String)>,
     /// The open output ports.
     pub outputs: Vec<String>,
     /// The MIDI tracks (ID and name): a track can play the MIDI of another track.
@@ -21,11 +21,12 @@ pub struct PortNames {
 impl PortNames {
     /// Read the open ports of the controller.
     pub fn of(controller: &Controller) -> Self {
+        let mut inputs = controller.midi_input_ports();
+        inputs.sort_by_key(|port| port.kind);
         Self {
-            inputs: controller
-                .midi_input_ports()
+            inputs: inputs
                 .into_iter()
-                .map(|p| p.name)
+                .map(|p| (p.name.clone(), p.label()))
                 .collect(),
             outputs: controller
                 .midi_output_ports()
@@ -251,15 +252,16 @@ fn input_route(
             .truncate()
             .selected_text(small(port_text))
             .show_ui(ui, |ui| {
-                let names = std::iter::once(KEYBOARD_PORT_NAME)
-                    .chain(ports.inputs.iter().map(String::as_str));
-                let choices = std::iter::once(None).chain(names.map(Some));
-                for port in choices {
+                let inputs = ports.inputs.iter();
+                let choices = [
+                    (None, "All ports"),
+                    (Some(KEYBOARD_PORT_NAME), KEYBOARD_PORT_NAME),
+                ]
+                .into_iter()
+                .chain(inputs.map(|(name, label)| (Some(name.as_str()), label.as_str())));
+                for (port, label) in choices {
                     let selected = route.track.is_none() && route.port.as_deref() == port;
-                    if ui
-                        .selectable_label(selected, port.unwrap_or("All ports"))
-                        .clicked()
-                    {
+                    if ui.selectable_label(selected, label).clicked() {
                         let new = MidiInputRoute {
                             port: port.map(str::to_owned),
                             track: None,

@@ -194,6 +194,8 @@ impl SounderApp {
     /// Make the window for the project of `controller`.
     pub(super) fn new(mut controller: Controller, mut settings: SettingsUi) -> Self {
         *controller.candidates_mut() = Candidates::new(settings.saved().candidates.clone());
+        let ports = settings.saved();
+        controller.use_midi_choices(&ports.midi_inputs, &ports.midi_choices);
         controller.set_monitor_choices(settings.saved().monitor_choices());
         let mut agents = agents::AgentsUi::new(settings.saved());
         agents.show_panel = window_from_env("agent");

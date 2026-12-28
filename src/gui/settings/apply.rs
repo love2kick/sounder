@@ -15,8 +15,9 @@ impl SettingsUi {
         let mut errors = Vec::new();
         // The MIDI ports and the clock change only with their own settings:
         // a change of the theme does not stop the clock output.
-        let midi_changed = draft.midi_inputs != self.applied.midi_inputs
-            || draft.midi_outputs != self.applied.midi_outputs
+        let inputs_changed = draft.midi_inputs != self.applied.midi_inputs
+            || draft.midi_choices != self.applied.midi_choices;
+        let midi_changed = draft.midi_outputs != self.applied.midi_outputs
             || draft.clock_outputs != self.applied.clock_outputs
             || draft.clock_follow != self.applied.clock_follow;
         let surfaces_changed = draft.surfaces != self.applied.surfaces;
@@ -28,6 +29,9 @@ impl SettingsUi {
             sample_rate: draft.sample_rate,
         });
         controller.set_input_device(draft.input_device.clone());
+        if inputs_changed {
+            controller.change_midi_choices(&draft.midi_inputs, &draft.midi_choices);
+        }
         if midi_changed {
             errors.extend(apply_midi(controller, &draft));
         }

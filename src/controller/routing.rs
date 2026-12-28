@@ -71,6 +71,7 @@ impl Controller {
     /// Close a MIDI input port by its ID.
     pub fn close_midi_input(&mut self, id: &str) {
         self.midi.close_input(id);
+        self.rest_port(id);
         // A button that was down on this port has no release.
         self.learn.buttons.clear();
         self.rebuild_graph();

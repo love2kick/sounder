@@ -16,9 +16,18 @@
 //!   Control messages go only to the controller.
 //! - Clock, start, stop, continue and song position messages go to the
 //!   controller, which can follow an external clock.
+//! - `watch.rs` looks for new ports on its own thread, `choices.rs` tells which ports open by
+//!   themselves, `inputs.rs` opens them on their own threads.
 //! - The output thread sends the messages of the engine to the output ports at their times.
 
+mod activity;
+mod choices;
+mod inputs;
 mod learned;
+mod system;
+#[cfg(test)]
+pub mod test_system;
+mod watch;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -28,11 +37,17 @@ use std::time::Duration;
 
 use rtrb::{Consumer, Producer};
 use sounder_engine::{ALL_PORTS, EngineHandle, MidiClock, MidiMessage, TimedMidi};
-use sounder_io::midi::{MidiInputDevice, MidiOutputDevice, MidiPort};
+use sounder_io::midi::{MidiOutputDevice, MidiPort};
 use sounder_model::MidiSource;
 
+use activity::{Activity, Held};
+pub use choices::{MidiChoices, PortState};
+use inputs::{Inputs, Opened};
 pub use learned::{ControlEvent, LearnWait, clock_button};
 use learned::{Learned, TakenNotes, machine_button};
+use system::{ComputerMidi, InputCallback};
+pub use system::{MidiSystem, PortLists};
+pub use watch::PortWatch;
 
 /// The sleep time of the output thread between two checks of the queue.
 const OUTPUT_POLL: Duration = Duration::from_millis(1);
@@ -59,7 +74,10 @@ pub struct MidiIo {
     input_queue: Arc<Mutex<Option<Producer<TimedMidi>>>>,
     output_queue: Arc<Mutex<Option<Consumer<TimedMidi>>>>,
     outputs: Outputs,
-    inputs: Vec<Option<MidiInputDevice>>,
+    /// Lists and opens the input ports.
+    system: Arc<dyn MidiSystem>,
+    inputs: Inputs,
+    activity: Arc<Activity>,
     learned: Arc<Learned>,
     controls_tx: Sender<ControlEvent>,
     controls_rx: Receiver<ControlEvent>,
@@ -93,7 +111,9 @@ impl MidiIo {
             input_queue: Arc::default(),
             output_queue,
             outputs,
-            inputs: Vec::new(),
+            system: Arc::new(ComputerMidi),
+            inputs: Inputs::default(),
+            activity: Arc::default(),
             wake: sounder_core::wake::Wake::default(),
             learned: Arc::default(),
             controls_tx,
@@ -131,17 +151,47 @@ impl MidiIo {
         push_input(&self.input_queue, self.clock.now(), KEYBOARD_PORT, message);
     }
 
-    /// Open a MIDI input port by its ID. A port that is already open stays open.
+    /// Open a MIDI input port by its ID and wait for the driver. A port that is already open or
+    /// opens now stays as it is.
     ///
     /// # Errors
     ///
     /// Gives a message if the port cannot be opened or all places are used.
     pub fn open_input(&mut self, id: &str) -> Result<(), String> {
-        if self.input_ports().iter().any(|p| p.id == id) {
+        if self.inputs.want(id) {
             return Ok(());
         }
-        let index = free_place(&self.inputs)?;
-        let port = index as u8;
+        let index = self.inputs.free_place()?;
+        let held = Held::default();
+        let input = (self.system).open_input(id, self.input_callback(index as u8, held.clone()))?;
+        self.inputs.put(index, input, held);
+        Ok(())
+    }
+
+    /// Open a MIDI input port on its own thread. [`MidiIo::finish_inputs`] gives the result.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if all places are used or no thread starts.
+    pub fn start_input(&mut self, port: &MidiPort) -> Result<(), String> {
+        if self.inputs.want(&port.id) {
+            return Ok(());
+        }
+        let index = self.inputs.free_place()?;
+        let held = Held::default();
+        let callback = self.input_callback(index as u8, held.clone());
+        let (system, wake) = (Arc::clone(&self.system), self.wake.clone());
+        self.inputs
+            .start(index, port, system, (callback, held), wake)
+    }
+
+    /// Give the input ports that opened on their threads since the last call, and the errors.
+    pub fn finish_inputs(&mut self) -> Vec<Opened> {
+        self.inputs.finish()
+    }
+
+    /// Make the function that gets the messages of the input port with the index `port`.
+    fn input_callback(&self, port: u8, held: Held) -> InputCallback {
         let (queue, controls, sync, learned, clock, wake) = (
             self.input_queue.clone(),
             self.controls_tx.clone(),
@@ -150,9 +200,20 @@ impl MidiIo {
             self.clock,
             self.wake.clone(),
         );
+        let activity = Arc::clone(&self.activity);
         let mut taken = TakenNotes::default();
-        let device = MidiInputDevice::open(id, move |bytes| {
+        Box::new(move |bytes| {
             let time = clock.now();
+            if activity.message(port, bytes, time) {
+                wake.wake();
+            }
+            let to_tracks = |message| {
+                held.follow(message);
+                if activity.to_tracks(port, message) {
+                    wake.wake();
+                }
+                push_input(&queue, time, port, message);
+            };
             // The receivers are gone only when Sounder stops.
             let send_control = |(source, value)| {
                 let _ = controls.send(ControlEvent {
@@ -180,7 +241,7 @@ impl MidiIo {
                 } => {
                     send_control((MidiSource::Control(channel, controller), value));
                     if !learned.takes_control(channel, controller) {
-                        push_input(&queue, time, port, message);
+                        to_tracks(message);
                     }
                 }
                 MidiMessage::Clock
@@ -191,21 +252,93 @@ impl MidiIo {
                     let _ = sync.send((time, port, message));
                     wake.wake();
                 }
-                _ => push_input(&queue, time, port, message),
+                _ => to_tracks(message),
             }
         })
-        .map_err(|error| error.to_string())?;
-        place(&mut self.inputs, index, device);
-        Ok(())
     }
 
-    /// Close a MIDI input port by its ID. A port that is not open does nothing.
+    /// Close a MIDI input port by its ID and end its notes. A port that is not open does nothing.
     pub fn close_input(&mut self, id: &str) {
-        for place in &mut self.inputs {
-            if place.as_ref().is_some_and(|d| d.port().id == id) {
-                *place = None;
+        self.end_input(id, false);
+    }
+
+    /// Close an input port whose device is gone, and end its notes.
+    pub fn lose_input(&mut self, id: &str) {
+        self.end_input(id, true);
+    }
+
+    fn end_input(&mut self, id: &str, gone: bool) {
+        for (index, ends) in self.inputs.close(id, gone) {
+            for message in ends {
+                push_input(&self.input_queue, self.clock.now(), index as u8, message);
             }
+            self.activity.forget(index);
         }
+    }
+
+    /// Start the thread that looks for new ports.
+    pub fn watch_ports(&self) -> Option<PortWatch> {
+        PortWatch::start(Arc::clone(&self.system), self.wake.clone())
+    }
+
+    /// Read the lists of ports now.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the system has no MIDI support.
+    pub fn read_ports(&self) -> Result<PortLists, String> {
+        self.system.scanner()()
+    }
+
+    /// The IDs of the input ports that are open or open now.
+    pub fn busy_inputs(&self) -> Vec<String> {
+        self.inputs.busy()
+    }
+
+    /// Tell if an input port opens on its thread now.
+    pub fn is_opening(&self) -> bool {
+        self.inputs.is_opening()
+    }
+
+    /// Tell the input threads if the window shows the lights of the ports.
+    pub fn show_lights(&self, shown: bool) {
+        self.activity.shown.store(shown, Ordering::Relaxed);
+    }
+
+    /// Give the rest of the light time of an input port, or `None` for a dark light.
+    pub fn light(&self, id: &str) -> Option<Duration> {
+        let (index, _) = self.inputs.open().find(|(_, port)| port.id == id)?;
+        self.activity
+            .light(index, self.clock.now())
+            .map(Duration::from_nanos)
+    }
+
+    /// Tell the input threads if a note is news because no track plays it.
+    pub fn want_note(&self, wanted: bool) {
+        self.activity.wants_note.store(wanted, Ordering::Relaxed);
+    }
+
+    /// Give the port of a wanted note since the last call.
+    pub fn take_note(&self) -> Option<MidiPort> {
+        let index = usize::from(self.activity.take_note()?);
+        let mut open = self.inputs.open();
+        open.find(|(other, _)| *other == index)
+            .map(|(_, port)| port.clone())
+    }
+
+    /// Give the messages of the input ports to the queue of a test.
+    #[cfg(test)]
+    pub fn set_input_queue(&self, queue: Producer<TimedMidi>) {
+        *self
+            .input_queue
+            .lock()
+            .expect("no test stops with the lock") = Some(queue);
+    }
+
+    /// Use the ports of a test in place of the ports of the computer.
+    #[cfg(test)]
+    pub fn set_system(&mut self, system: Arc<dyn MidiSystem>) {
+        self.system = system;
     }
 
     /// Open a MIDI output port by its ID. A port that is already open stays open.
@@ -240,11 +373,7 @@ impl MidiIo {
 
     /// The open input ports.
     pub fn input_ports(&self) -> Vec<MidiPort> {
-        self.inputs
-            .iter()
-            .flatten()
-            .map(|d| d.port().clone())
-            .collect()
+        self.inputs.open().map(|(_, port)| port.clone()).collect()
     }
 
     /// The open output ports.
@@ -257,11 +386,7 @@ impl MidiIo {
 
     /// The names of the input ports by index: an empty name for an empty place.
     pub fn input_names(&self) -> Vec<String> {
-        names(
-            self.inputs
-                .iter()
-                .map(|d| d.as_ref().map(MidiInputDevice::port)),
-        )
+        self.inputs.names()
     }
 
     /// The names of the output ports by index: an empty name for an empty place.

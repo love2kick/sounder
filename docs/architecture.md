@@ -16,6 +16,7 @@ The text names the development phase that added or measured a function
 - [Crates](#crates)
 - [User interface](#user-interface)
 - [Session in the audio thread](#session-in-the-audio-thread)
+- [MIDI input ports](#midi-input-ports)
 - [MIDI in the engine](#midi-in-the-engine)
 - [Time model](#time-model)
 - [Render graph](#render-graph)
@@ -58,6 +59,8 @@ The text names the development phase that added or measured a function
 | Import threads | Decode and convert audio files. One thread for each file. |
 | Dialog thread  | Shows the file dialog. The dialog blocks, so it has its own thread. |
 | MIDI input thread | The driver thread of `midir` (one for each open input port). Adds a timestamp and the port index to each message and puts it into the MIDI input queue. Sends the controller messages (CC) and the clock messages to the UI thread. |
+| MIDI port thread | Reads the lists of MIDI ports two times a second on Linux, else one time (`src/midi_io/watch.rs`), only in a window with sound. Sends a list to the UI thread after a change. |
+| MIDI open threads | One short thread for each input port that opens by itself or that a person opens in the window: a driver that hangs does not stop the window. |
 | MIDI output thread | Sends the MIDI messages of the engine to the open output ports at their times. |
 | Plugin scan thread | Searches the plugin folders. Starts one scan process for each new plugin file. The window opens before it ends. |
 | Scan processes | `sounder --clap-scan <FILE>`: loads one plugin file (CLAP or VST3), writes its plugin list and stops. |
@@ -333,6 +336,31 @@ The text names the development phase that added or measured a function
   (`ClipPlayer::skip_silent_frames`, `sounder-engine/src/clip/waiting.rs`).
 - Read-ahead of tracks with latency (`TrackContext::ahead`) uses the new tempo after the
   next tempo change of the song or the grid.
+
+## MIDI input ports
+
+A window with sound looks for new MIDI input ports (`Controller::watch_midi_ports`). The console,
+MCP, `--no-audio`, an export, a screenshot and the tests do not: they open only the ports that they
+get told.
+
+- **The kind of a port** (`sounder-io`, `midi/kind.rs`). `midir` gives an ID and a name. On ALSA the ID
+  has the client number: 16 to 127 are sound cards, from 128 on programs, below 16 the system.
+  On Windows the ID is the device interface: `usb`, `pci`, `hdaudio` and `bth…` are devices, `root` is a
+  virtual cable, all others (also `swd#midisrv`, the MIDI service) are unknown. On macOS a source
+  without a device belongs to a program, and the driver tells USB and Bluetooth devices from the
+  IAC cable and the network. Only `PortKind::Hardware` connects by itself.
+- **The rules** (`MidiChoices::to_open`). The ports that the person opened, then the first port of each
+  device that has no open port, no port that the person closed and no port of a control surface.
+- **The names.** The settings keep `MidiPort::key`, a name without the number of the system: ALSA gives
+  a device another number at another start. `midi_inputs` keeps the IDs for the runs without the
+  search. A settings file without `midi_choices` is of an older version: `MidiChoices::adopt` keeps
+  the other devices closed if one device was open.
+- **A device that goes away.** The controller closes its port, so a new connection opens later, and
+  sends the ends of the notes and the pedals that were down (`Held`).
+- **The lights** (`Activity`): the driver thread writes the time of the last message into an atomic value.
+  It wakes the window only while the lights show, or for a note that no track plays.
+- A test gives the controller a `TestMidi` (`src/midi_io/test_system.rs`) in place of the computer. No test
+  opens a port of the computer.
 
 ## MIDI in the engine
 
@@ -668,7 +696,7 @@ Phase 82 made the window cheap while nothing moves:
   signal (`sounder_core::wake::Wake`, one atomic counter) brings the news at
   once: the engine counts a transport start or stop and, while the transport
   stops, a meter over -100 dB, a sounding instrument and a session, scene or
-  recording change. The MIDI input counts the controller and clock messages.
+  recording change. The MIDI input counts the controller and clock messages, and all messages while the lights of the ports show.
   The watch thread of the window (`src/gui/wake_watch.rs`) reads the counter
   15 times a second and asks for a frame after a change. The stopped window
   costs 0.0 to 0.3 % of a core (it was 1.4 to 2.0 %).
@@ -2544,6 +2572,8 @@ Start, files and settings of the program, in `src/`.
 | `src/choices.rs`, `src/monitor_choices.rs` | An instrument or effect to add; the monitor choices of the settings |
 | `src/midi_io.rs` | MIDI input queue, MIDI ports and the MIDI output thread |
 | `src/program_folder.rs` | Finds the folders that come with the program: next to it, in the macOS bundle, in the source tree. Finds a factory sound again after its old folder is gone |
+| `src/midi_io/system.rs`, `watch.rs`, `inputs.rs` | The ports of the computer behind a trait, the thread that looks for new ports, the open input ports |
+| `src/midi_io/choices.rs`, `activity.rs` | Which input ports open by themselves; the lights of the ports and the notes that are down |
 | `src/midi_io/learned.rs` | Which MIDI messages go only to MIDI learn |
 | `src/demo.rs` | Finds the demo folder |
 | `src/project_io/` | Autosave lock, backups, collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
@@ -2615,6 +2645,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/midi_tools.rs` | Note tools and generators of a clip, the clip loop, crop, duplicate loop, insert and delete time, the project scale |
 | `src/controller/control.rs` | Key mappings, tap tempo, tempo nudge, steps in the undo history |
 | `src/controller/learn_input.rs` | From a message of a MIDI device to the targets of MIDI learn: presses, new connections |
+| `src/controller/midi_ports.rs` | The MIDI input ports that open by themselves, the choices of the person, the hint about notes without a track |
 | `src/controller/program_buttons.rs` | The program buttons with a MIDI connection or a key: their mappings and presses |
 | `src/controller/monitor.rs` | "Dim", "Mono", the reference and the listening time |
 | `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
@@ -2684,6 +2715,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/monitor.rs` | The buttons "Dim", "Mono" and "Ref", the listening time and the window "Reference" |
 | `src/gui/notes.rs` | The button, the field and the window of the text notes |
 | `src/gui/tools.rs` | Windows of the mappings and of the undo history |
+| `src/gui/midi_ports.rs` | The light and the hint of a MIDI input port, for the Settings and the MIDI window |
 | `src/gui/program_buttons.rs` | MIDI learn and keys of the program buttons: right-click menus, table in the window "Mappings" |
 | `src/gui/agents.rs` | The window side of the MCP server: start and stop, tool calls each frame, agent log, screenshots |
 | `src/gui/ui_driver.rs` | The window tools of agents (`ui_find`, `ui_click`, `ui_drag`, `ui_key`): an `egui` plugin that reads the AccessKit tree and adds mouse and key events. `person_only`: the controls that an agent cannot use |
@@ -2870,6 +2902,7 @@ The device panel and the panels of the devices.
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
 | `crates/sounder-engine/src/pad_sound.rs` | The offline render of one drum pad with its chain |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
+| `crates/sounder-io/src/midi.rs`, `midi/` | MIDI ports with `midir`: the lists, the connections, what is behind a port (a device, a program or the system) |
 | `crates/sounder-io/src/realtime.rs`, `realtime/` | Real-time priority: Linux (kernel, RTKit) with the `SIGXCPU` handler, Windows, macOS |
 
 ### Devices and DSP

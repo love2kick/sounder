@@ -4,26 +4,64 @@
 use eframe::egui::{self, ComboBox, Grid, Ui};
 use sounder_io::midi::MidiPort;
 
-use super::SettingsUi;
+use super::{SettingsUi, Tab};
 use crate::controller::Controller;
 use crate::gui::info::Hint;
+use crate::gui::midi_ports;
 use crate::settings::{Settings, SurfaceKind, SurfaceSetting};
 
 impl SettingsUi {
-    pub(super) fn midi_section(&mut self, ui: &mut Ui) {
-        ui.strong("MIDI");
-        let draft = &mut self.draft;
-        Grid::new("settings-midi").num_columns(2).show(ui, |ui| {
-            ui.label("MIDI inputs");
-            ui.vertical(|ui| {
-                if self.midi_inputs.is_empty() {
-                    ui.weak("No MIDI input ports.");
-                }
-                for port in &self.midi_inputs {
-                    toggle_id(ui, &mut draft.midi_inputs, &port.id, &port.name);
+    /// Tell if the lights of the MIDI input ports show.
+    pub fn shows_midi(&self) -> bool {
+        self.open && self.tab == Tab::Midi
+    }
+
+    /// Read the MIDI ports of the computer for the lists.
+    pub(super) fn read_midi_ports(&mut self, controller: &Controller) {
+        let lists = controller.midi_port_lists().unwrap_or_default();
+        self.midi_inputs = lists.inputs;
+        self.midi_outputs = lists.outputs;
+        self.midi_revision = controller.midi_ports_revision();
+    }
+
+    /// Show the input ports with their lights. A click opens or closes a port at once.
+    fn input_ports(&mut self, ui: &mut Ui, controller: &mut Controller) {
+        if self.midi_inputs.is_empty() {
+            ui.weak("No MIDI input ports.");
+        }
+        let mut choice = None;
+        for port in &self.midi_inputs {
+            ui.horizontal(|ui| {
+                midi_ports::light(ui, controller, port);
+                let mut on = controller.midi_input_is_on(&port.id);
+                let check = ui.checkbox(&mut on, port.label());
+                if midi_ports::port_hint(check, controller, &self.midi_inputs, port).changed() {
+                    choice = Some((port.clone(), on));
                 }
             });
+        }
+        if let Some((port, on)) = choice {
+            let result = controller.choose_midi_input(&port, on);
+            self.message = Some((false, "Applied and saved.".to_owned()));
+            self.report(result);
+        }
+        ui.checkbox(
+            &mut self.draft.midi_choices.connect_new,
+            "Connect a new MIDI device by itself",
+        )
+        .hint(
+            "On: a keyboard plays when you plug it in. A port that you closed stays closed. The \
+             ports of the system and of other programs never connect by themselves.",
+        );
+    }
+
+    pub(super) fn midi_section(&mut self, ui: &mut Ui, controller: &mut Controller) {
+        ui.strong("MIDI");
+        Grid::new("settings-midi").num_columns(2).show(ui, |ui| {
+            ui.label("MIDI inputs");
+            ui.vertical(|ui| self.input_ports(ui, controller));
             ui.end_row();
+            let draft = &mut self.draft;
             ui.label("MIDI outputs");
             ui.vertical(|ui| {
                 if self.midi_outputs.is_empty() {
@@ -31,7 +69,7 @@ impl SettingsUi {
                 }
                 for port in &self.midi_outputs {
                     ui.horizontal(|ui| {
-                        toggle_id(ui, &mut draft.midi_outputs, &port.id, &port.name);
+                        toggle_id(ui, &mut draft.midi_outputs, &port.id, &port.label());
                         toggle_id(ui, &mut draft.clock_outputs, &port.name, "Clock")
                             .hint("Send the MIDI clock, start, stop and the song position");
                     });
@@ -53,7 +91,7 @@ impl SettingsUi {
                         ui.selectable_value(
                             &mut draft.clock_follow,
                             Some(port.name.clone()),
-                            &port.name,
+                            port.label(),
                         );
                     }
                 });
@@ -132,6 +170,7 @@ impl SettingsUi {
     pub(super) fn reset_midi(&mut self, new: Settings) {
         let draft = &mut self.draft;
         draft.midi_inputs = new.midi_inputs;
+        draft.midi_choices = new.midi_choices;
         draft.midi_outputs = new.midi_outputs;
         draft.clock_outputs = new.clock_outputs;
         draft.clock_follow = new.clock_follow;
@@ -152,21 +191,13 @@ fn toggle_id(ui: &mut Ui, list: &mut Vec<String>, value: &str, label: &str) -> e
     response
 }
 
-/// Open and close the MIDI ports and set the MIDI clock as in `settings`. Give the errors.
+/// Open and close the MIDI output ports and set the MIDI clock as in `settings`. Give the errors.
 pub(super) fn apply_midi(controller: &mut Controller, settings: &Settings) -> Vec<String> {
     let mut errors = Vec::new();
-    for port in controller.midi_input_ports() {
-        if !settings.midi_inputs.contains(&port.id) {
-            controller.close_midi_input(&port.id);
-        }
-    }
     for port in controller.midi_output_ports() {
         if !settings.midi_outputs.contains(&port.id) {
             controller.close_midi_output(&port.id);
         }
-    }
-    for id in &settings.midi_inputs {
-        errors.extend(controller.open_midi_input(id).err());
     }
     for id in &settings.midi_outputs {
         errors.extend(controller.open_midi_output(id).err());
@@ -199,7 +230,7 @@ fn port_combo(ui: &mut Ui, id: (&str, usize), label: &str, ports: &[MidiPort], v
         .selected_text(text)
         .show_ui(ui, |ui| {
             for port in ports {
-                ui.selectable_value(value, port.id.clone(), &port.name);
+                ui.selectable_value(value, port.id.clone(), port.label());
             }
         });
 }

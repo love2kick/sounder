@@ -71,6 +71,7 @@ mod load;
 mod message_style;
 mod midi;
 mod midi_files;
+mod midi_ports;
 mod midi_record;
 mod midi_tools;
 mod mixing;
@@ -218,6 +219,8 @@ pub struct Controller {
     tempo_cache: std::sync::Mutex<Option<(TempoKey, Arc<sounder_core::time::TempoTimeline>)>>,
     notices: Vec<Notice>,
     midi: MidiIo,
+    /// The search for new MIDI ports and the choices of the person.
+    ports: midi_ports::Ports,
     /// The MIDI recordings in progress and the overdub.
     record: midi_record::RecordState,
     /// The position of the last jump, for the start marker of the window.
@@ -315,6 +318,7 @@ impl Controller {
             notices: Vec::new(),
             agents: agent_marks::Agents::default(),
             midi: MidiIo::new(),
+            ports: midi_ports::Ports::default(),
             record: midi_record::RecordState::default(),
             located: None,
             keys: keys::KeysState::default(),
@@ -366,6 +370,7 @@ impl Controller {
         self.check_heavy(Instant::now());
         self.spectrum_tick();
         self.handle_plugins();
+        self.midi_ports_tick();
         self.handle_controls();
         self.surfaces_tick();
         self.handle_sync();

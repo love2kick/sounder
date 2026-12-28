@@ -24,6 +24,12 @@ fn save_and_load_round_trip() {
         sample_rate: Some(44_100),
         input_device: Some("alsa:hw:1".into()),
         midi_inputs: vec!["in-1".into(), "in-2".into()],
+        midi_choices: MidiChoices {
+            connect_new: false,
+            opened: vec!["Keys".into()],
+            closed: vec!["Pads".into()],
+            adopted: true,
+        },
         midi_outputs: vec!["out-1".into()],
         clock_outputs: vec!["Synth".into()],
         clock_follow: Some("Drum machine".into()),
@@ -484,4 +490,14 @@ fn an_unknown_program_mapping_does_not_lose_the_other_settings() {
             ("F10", program(ProgramButton::Record)),
         ]
     );
+}
+
+#[test]
+fn an_older_file_keeps_its_midi_ports_and_connects_new_devices() {
+    let path = temp_file("midi-before-239.ron");
+    fs::write(&path, "(midi_inputs: [\"24:0\"], midi_outputs: [\"24:0\"])").unwrap();
+    let settings = Settings::load(&path).unwrap();
+    assert_eq!(settings.midi_inputs, ["24:0"]);
+    assert_eq!(settings.midi_choices, MidiChoices::default());
+    assert!(settings.midi_choices.connect_new && !settings.midi_choices.adopted);
 }

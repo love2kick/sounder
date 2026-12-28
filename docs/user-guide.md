@@ -2842,7 +2842,44 @@ Each MIDI track has these MIDI settings (instrument box of the device panel, and
 ![The MIDI settings of a track](images/guide-midi-routes.png)
 *A click on the line "In: …" opens the MIDI settings of the track.*
 
-Open more than one MIDI port in the MIDI window or in the Settings. A click
+#### Connect a MIDI keyboard
+
+Plug in the keyboard, select a MIDI track with an instrument and play. Sounder connects a new
+MIDI device by itself, at the start and while it runs. The status bar tells the name. If you
+unplug the device and plug it in again, Sounder connects it again. If notes come in and no
+track plays them, a message tells one time what to do.
+
+![The MIDI inputs in the settings](images/guide-midi-inputs.png)
+*Settings → MIDI. The devices are first. The ports of the system are at the end.*
+
+Settings → MIDI and the MIDI window (File → MIDI…) show all input ports:
+
+- The light of a port is on for a short time when notes or controller values come in. Only an
+  open port has a light that works.
+- A click opens or closes a port. Sounder keeps this choice: a port that you close stays closed
+  until you open it, and a port that you open opens again at each start.
+- "Connect a new MIDI device by itself" (Settings) turns the automatic connection off. Then only
+  the ports that you opened connect.
+
+These ports do not connect by themselves. A click opens a port:
+
+- The ports of the system ("System: …", for example "Midi Through") and of other programs
+  ("Program: …"). They are not a keyboard, and they can send the notes of Sounder back.
+  One exception: a Bluetooth keyboard on Linux is a "Program: …" port. Open it one time.
+- The second port of a device. A device can send each note on two ports.
+- The ports of a control surface. Do not open them: its faders and buttons would send notes to the tracks.
+- A port for which the system does not tell if it is a device. The status bar tells the name of a new one.
+  This can occur with the MIDI service of new Windows versions and with some drivers on macOS.
+
+On Windows, some drivers let only one program use a port. If another program needs the keyboard,
+close its port in Sounder.
+
+An export, the console, the MCP server and a start with `--no-audio` connect no new device. The console,
+the MCP server and `--no-audio` open the ports that you opened by hand.
+
+#### Ports, clock and controllers
+
+You can open more than one MIDI port in the MIDI window or in the Settings. A click
 on a port name opens or closes it. "Clock" sends the MIDI clock, start, stop
 and the song position to an output port. "Follow clock" makes Sounder follow
 the tempo, start, stop and song position of one input port. After a start
@@ -2872,8 +2909,8 @@ connections, but not those of the [buttons of the program](#buttons-of-the-progr
 
 Sounder drives a Mackie Control surface and a Launchpad. Add them in
 Settings → MIDI: "+ Add a controller", then select the protocol, the
-input port ("In") and the output port ("Out"). Do not also select these ports
-in "MIDI inputs". "Test" lights all lights for two seconds.
+input port ("In") and the output port ("Out"). Do not also open these ports
+in "MIDI inputs": Sounder does not connect them by itself. "Test" lights all lights for two seconds.
 
 ![A controller in the MIDI settings](images/guide-midi-surfaces.png)
 *A new controller in Settings → MIDI. Select its ports.*
@@ -7282,7 +7319,8 @@ Tab "MIDI":
 
 | Setting                  | Function                                                       |
 |--------------------------|----------------------------------------------------------------|
-| MIDI input, MIDI output  | The MIDI ports. The MIDI window can also change them.          |
+| MIDI inputs, MIDI outputs | The MIDI ports, the devices first. The MIDI window can also change them. The light of an input is on when MIDI comes in. |
+| Connect a new MIDI device by itself | On (default): a keyboard plays when you plug it in. See [Connect a MIDI keyboard](#connect-a-midi-keyboard). |
 | Follow the clock of      | The MIDI input with the external clock.                        |
 | Controllers              | The control surfaces with their protocol and ports. |
 

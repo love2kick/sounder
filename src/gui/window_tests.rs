@@ -80,6 +80,7 @@ mod lfo_panel;
 mod line_light;
 mod lines;
 mod midi_panel;
+mod midi_ports;
 mod mixer;
 mod mixer_input;
 mod mixer_strips;

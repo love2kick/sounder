@@ -58,7 +58,7 @@ impl SounderApp {
             }
             FileRequest::SaveTemplate => self.file.template_name = Some(String::new()),
             FileRequest::LoadFiles => self.dialog.open(ctx, DialogTarget::Tracks),
-            FileRequest::MidiWindow => self.toggle_midi_window(),
+            FileRequest::MidiWindow => self.toggle_midi_window(controller),
             FileRequest::Versions => {
                 self.file.versions = Some(file::Versions {
                     saves: controller.versions(),
@@ -69,10 +69,10 @@ impl SounderApp {
     }
 
     /// Open or close the MIDI window. Opening reads the ports again.
-    fn toggle_midi_window(&mut self) {
+    fn toggle_midi_window(&mut self, controller: &Controller) {
         self.windows.midi = !self.windows.midi;
         if self.windows.midi {
-            self.midi_ports = MidiPorts::read();
+            self.midi_ports = MidiPorts::read(controller);
         }
     }
 

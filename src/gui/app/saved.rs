@@ -58,6 +58,18 @@ impl SounderApp {
         }
     }
 
+    /// Keep the MIDI input ports that the person opened and closed in the settings.
+    pub(super) fn keep_midi_choices(&mut self, controller: &Controller) {
+        let (ids, choices) = controller.midi_choices();
+        let saved = self.settings.saved();
+        if saved.midi_inputs != ids || saved.midi_choices != *choices {
+            self.update_settings(|s| {
+                s.midi_inputs = ids.to_vec();
+                s.midi_choices = choices.clone();
+            });
+        }
+    }
+
     /// Put changed candidates into the settings: a person, an agent or the console
     /// changed them.
     pub(super) fn keep_candidates(&mut self, controller: &Controller) {

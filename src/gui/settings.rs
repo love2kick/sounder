@@ -24,7 +24,7 @@ use sounder_io::audio::{self as audio_io, DeviceInfo};
 use sounder_io::midi::MidiPort;
 
 use self::folders::{FolderFor, FolderPicker};
-use crate::controller::{Controller, midi_inputs, midi_outputs};
+use crate::controller::Controller;
 use crate::gui::info::Hint;
 use crate::settings::Settings;
 
@@ -104,6 +104,8 @@ pub struct SettingsUi {
     inputs: Vec<DeviceInfo>,
     midi_inputs: Vec<MidiPort>,
     midi_outputs: Vec<MidiPort>,
+    /// The change of the ports that the lists show (see [`Controller::midi_ports_revision`]).
+    midi_revision: u64,
     /// The text for the cache folder field.
     cache_text: String,
     /// The last message of the window: an error or a confirmation.
@@ -138,6 +140,7 @@ impl SettingsUi {
             inputs: Vec::new(),
             midi_inputs: Vec::new(),
             midi_outputs: Vec::new(),
+            midi_revision: 0,
             cache_text: String::new(),
             message: None,
             folder_text: String::new(),
@@ -179,15 +182,10 @@ impl SettingsUi {
         }
         self.outputs = audio_io::output_devices().unwrap_or_default();
         self.inputs = audio_io::input_devices().unwrap_or_default();
-        self.midi_inputs = midi_inputs().unwrap_or_default();
-        self.midi_outputs = midi_outputs().unwrap_or_default();
+        self.read_midi_ports(controller);
         self.draft = self.saved.clone();
-        // The MIDI window can change the ports: show the ports that are open now.
-        self.draft.midi_inputs = controller
-            .midi_input_ports()
-            .into_iter()
-            .map(|p| p.id)
-            .collect();
+        // The MIDI window can change the outputs: show the ports that are open now. The input
+        // ports come from the controller in each frame.
         self.draft.midi_outputs = controller
             .midi_output_ports()
             .into_iter()
@@ -212,6 +210,9 @@ impl SettingsUi {
         agent_state: &(bool, String),
     ) {
         self.take_folder(controller);
+        if self.open && self.midi_revision != controller.midi_ports_revision() {
+            self.read_midi_ports(controller);
+        }
         let mut open = self.open;
         let screen = ctx.content_rect().size() - vec2(40.0, 80.0);
         egui::Window::new("Settings")
@@ -258,7 +259,7 @@ impl SettingsUi {
                 self.processing_section(ui);
             }
             Tab::Midi => {
-                self.midi_section(ui);
+                self.midi_section(ui, controller);
                 ui.separator();
                 self.controller_section(ui, controller);
             }

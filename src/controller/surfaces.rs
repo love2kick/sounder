@@ -222,6 +222,7 @@ impl Controller {
     /// A surface with the same setting stays open with its bank and its
     /// lights. A surface that did not open is tried again.
     pub fn set_surfaces(&mut self, settings: &[SurfaceSetting]) -> Vec<String> {
+        self.keep_surface_inputs(settings);
         self.surfaces
             .list
             .retain(|s| s.setting.as_ref().is_some_and(|s| settings.contains(s)));
