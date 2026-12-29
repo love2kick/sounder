@@ -46,7 +46,11 @@ FONTS
 The window uses the default fonts of egui (crate epaint_default_fonts, see
 below): Ubuntu Light (Ubuntu font license), Hack (MIT and Bitstream Vera
 license), Noto Emoji (SIL Open Font License 1.1) and emoji-icon-font (MIT). The
-license texts are at the end of this file. Sounder has no other font files.
+license texts are at the end of this file.
+
+SounderSymbols.ttf in the program has the symbols of the buttons. The script
+scripts/make-symbol-font.py of the Sounder repository takes their shapes from the Noto
+fonts (Copyright 2013-2018 Google Inc., SIL Open Font License 1.1).
 
 SOUNDS
 

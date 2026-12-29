@@ -2808,7 +2808,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/line_light.rs` | The lines of the window that move with the music |
 | `src/gui/text.rs` | The label fonts and the width of a button |
 | `src/gui/theme.rs` | The color tokens of the views (`Palette`) for the dark, light and high contrast themes |
-| `src/gui/fonts.rs` | The symbol fonts of Windows (Segoe UI Symbol, Segoe MDL2 Assets), which the system has |
+| `src/gui/fonts.rs` | The font with the symbols of the buttons (`assets/fonts/SounderSymbols.ttf`), the same on each system |
 | `src/gui/time_axis.rs` | The arithmetic of a time axis: ticks, points, zoom and scroll |
 | `src/gui/envelope.rs`, `envelope/{paint,menu,points}.rs` | The editor of an automation lane, for the Arrangement view and the clip editor: its drags and its curve; the scale and the labels, the menu, a point |
 | `src/gui/track_controls.rs` | The track control kit of the Session, Arrangement and Mixer views: the arm, mute and solo buttons (one hint text, one color set, Ctrl+click solo), the small volume and pan sliders of the Session mixer row |
@@ -3108,6 +3108,7 @@ The device panel and the panels of the devices.
 | `scripts/macos-app.sh` | Makes `Sounder.app` from the package folder |
 | `scripts/install-desktop.sh` | Installs the package for the user (Linux): the copy, the menu entry, the update and the removal |
 | `scripts/make-icon.py` | Makes all files of the program icon |
+| `scripts/make-symbol-font.py`, `assets/fonts/` | The font with the symbols of the buttons: shapes of the Noto fonts (SIL Open Font License 1.1) |
 | `assets/icon/` | The program icon: SVG, PNG, `.ico`, `.icns` |
 | `assets/linux/`, `assets/macos/` | Menu entry and file type for Linux, `Info.plist` for macOS |
 | `scripts/build-plugins.sh` | Build the synth plugins into `target/<profile>/plugins` |

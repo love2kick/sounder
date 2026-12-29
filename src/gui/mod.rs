@@ -194,7 +194,7 @@ pub fn run(
     let settings = SettingsUi::new(saved, settings_path);
     main_loop::run(options, move |context| {
         settings::apply_look(&context.egui_ctx, settings.saved());
-        fonts::add_symbol_fonts(&context.egui_ctx);
+        fonts::add_symbol_font(&context.egui_ctx);
         settings::apply_interface(&context.egui_ctx, settings.saved());
         let ctx = context.egui_ctx.clone();
         crate::stop_watch::start(move || ctx.request_repaint());

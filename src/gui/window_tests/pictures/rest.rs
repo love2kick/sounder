@@ -78,6 +78,7 @@ fn window_of(size: Vec2) -> Window {
     saved.show_browser = false;
     let builder = Harness::builder().with_size(size).with_step_dt(1.0 / 30.0);
     let harness = build_window(builder, controller, saved, View::Session);
+    crate::gui::fonts::add_symbol_font(&harness.ctx);
     harness.ctx.add_font_provider(system_fonts());
     harness
 }

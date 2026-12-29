@@ -888,7 +888,7 @@ consolidate, audio = Err("The audio output does not run. Try again later.")
 slice_clip = Ok(TrackId(10))
   message: Track 10: 4 slices of loop_1wav.
   imports 4
-  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project fd09a3f1
+  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project ca18d6f5
   engine: graph, SetKeys, graph [97ba54b1]
   undo ok: graph x5, SetKeys [a29dd3ae]
   redo ok: graph, SetKeys, graph x4 [db87032d]
@@ -896,7 +896,7 @@ slice_clip = Ok(TrackId(10))
 slice_clip, transients = Ok(TrackId(10))
   message: Track 10: 4 slices of loop_1wav.
   imports 4
-  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project d4c66491
+  step "Add MIDI track", "Load sample", "Load sample", "Load sample", "Load sample", project 9fe60175
   engine: graph, SetKeys, graph [97ba54b1]
   undo ok: graph x5, SetKeys [a29dd3ae]
   redo ok: graph, SetKeys, graph x4 [db87032d]

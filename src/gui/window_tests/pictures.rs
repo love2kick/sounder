@@ -207,7 +207,8 @@ fn open(picture: &Picture) -> Window {
         .with_pixels_per_point(picture.scale)
         .with_step_dt(1.0 / 30.0);
     let mut harness = build_window(builder, controller, saved, picture.view);
-    // `eframe` adds the fonts of the system: they have the symbols of the buttons.
+    crate::gui::fonts::add_symbol_font(&harness.ctx);
+    // `eframe` adds the fonts of the system.
     harness.ctx.add_font_provider(system_fonts());
     live(&mut harness, 0.5);
     harness
