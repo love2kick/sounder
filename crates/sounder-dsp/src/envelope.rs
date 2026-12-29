@@ -36,6 +36,8 @@ pub struct Adsr {
     sustain: f32,
     release_coefficient: f32,
     kill_coefficient: f32,
+    /// Tells if the release is the fast one of [`Adsr::kill`]. It ends with the next note.
+    is_killed: bool,
 }
 
 impl Adsr {
@@ -50,12 +52,14 @@ impl Adsr {
             sustain: 1.0,
             release_coefficient: 0.0,
             kill_coefficient: curve_coefficient(KILL_SECONDS, sample_rate),
+            is_killed: false,
         };
         envelope.set(attack, decay, sustain, release);
         envelope
     }
 
-    /// Change the times (seconds) and the sustain level. A running stage continues with the new values.
+    /// Change the times (seconds) and the sustain level. A running stage continues with
+    /// the new values, only the fast release of [`Adsr::kill`] keeps its time.
     pub fn set(&mut self, attack: f32, decay: f32, sustain: f32, release: f32) {
         self.attack_step = 1.0 / (attack.max(1e-4) * self.sample_rate);
         self.decay_coefficient = curve_coefficient(decay, self.sample_rate);
@@ -66,6 +70,7 @@ impl Adsr {
     /// Start the attack from the current level. Thus a new note in a used voice has no click.
     pub fn gate_on(&mut self) {
         self.stage = Stage::Attack;
+        self.is_killed = false;
     }
 
     /// Start the release.
@@ -75,11 +80,12 @@ impl Adsr {
         }
     }
 
-    /// Start a fast release (3 ms), for a voice that a new note takes.
+    /// Start a fast release (3 ms), for a voice that a new note takes. The next note has the
+    /// release time of [`Adsr::set`] again.
     pub fn kill(&mut self) {
         if self.stage != Stage::Idle {
             self.stage = Stage::Release;
-            self.release_coefficient = self.kill_coefficient;
+            self.is_killed = true;
         }
     }
 
@@ -87,6 +93,7 @@ impl Adsr {
     pub fn reset(&mut self) {
         self.stage = Stage::Idle;
         self.level = 0.0;
+        self.is_killed = false;
     }
 
     /// The current stage.
@@ -124,7 +131,11 @@ impl Adsr {
             }
             Stage::Sustain => self.level = self.sustain,
             Stage::Release => {
-                self.level *= self.release_coefficient;
+                self.level *= if self.is_killed {
+                    self.kill_coefficient
+                } else {
+                    self.release_coefficient
+                };
                 if self.level < SILENCE {
                     self.level = 0.0;
                     self.stage = Stage::Idle;
@@ -262,6 +273,27 @@ mod tests {
         envelope.gate_on();
         let after = envelope.next_level();
         assert!(after >= before && after - before < 0.01);
+    }
+
+    #[test]
+    fn a_note_after_a_kill_has_its_own_release_time() {
+        let release = |killed: bool| {
+            let mut envelope = Adsr::new(RATE, 0.001, 0.1, 1.0, 0.3);
+            if killed {
+                envelope.gate_on();
+                run(&mut envelope, 1_000);
+                envelope.kill();
+                // New times during the fast release do not make it slow.
+                envelope.set(0.001, 0.1, 1.0, 0.3);
+                run(&mut envelope, 480);
+                assert!(envelope.is_idle());
+            }
+            envelope.gate_on();
+            run(&mut envelope, 1_000);
+            envelope.gate_off();
+            run(&mut envelope, 4_800)
+        };
+        assert_eq!(release(true), release(false));
     }
 
     #[test]
