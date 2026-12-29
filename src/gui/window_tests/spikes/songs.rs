@@ -131,6 +131,7 @@ fn make(controller: &mut Controller) {
     for id in [
         sounder_supernova::ID,
         sounder_mono::ID,
+        sounder_mdrc::ID,
         sounder_fm6::ID,
         sounder_sketch::ID,
         sounder_workstation::ID,

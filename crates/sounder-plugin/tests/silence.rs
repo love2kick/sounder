@@ -61,6 +61,7 @@ fn host() -> PluginHost {
     describe!(
         sounder_sketch::Sketch => c"/sounder-tests/sketch.clap",
         sounder_mono::Mono => c"/sounder-tests/mono.clap",
+        sounder_mdrc::Mdrc => c"/sounder-tests/mdrc.clap",
         sounder_supernova::Supernova => c"/sounder-tests/supernova.clap",
         sounder_fm6::Fm6 => c"/sounder-tests/fm6.clap",
         sounder_workstation::Workstation => c"/sounder-tests/workstation.clap"
@@ -68,6 +69,7 @@ fn host() -> PluginHost {
     let mut host = PluginHost::new(Catalog::from_plugins(plugins));
     insert::<sounder_sketch::Sketch>(&mut host, c"/sounder-tests/sketch.clap");
     insert::<sounder_mono::Mono>(&mut host, c"/sounder-tests/mono.clap");
+    insert::<sounder_mdrc::Mdrc>(&mut host, c"/sounder-tests/mdrc.clap");
     insert::<sounder_supernova::Supernova>(&mut host, c"/sounder-tests/supernova.clap");
     insert::<sounder_fm6::Fm6>(&mut host, c"/sounder-tests/fm6.clap");
     insert::<sounder_workstation::Workstation>(&mut host, c"/sounder-tests/workstation.clap");
@@ -278,7 +280,7 @@ fn play(id: &str, changes: Changes<'_>, skips: bool) -> (Vec<f32>, Duration) {
 
 /// The instruments of the tests: ID and parameter changes. The LFOs run free
 /// and move the sound, so a lost LFO phase changes the notes.
-const CASES: [(&str, Changes<'static>); 11] = [
+const CASES: [(&str, Changes<'static>); 13] = [
     ("", &[]),
     (
         sounder_sketch::ID,
@@ -308,6 +310,17 @@ const CASES: [(&str, Changes<'static>); 11] = [
             ("LFO 1 to cutoff", 3.0),
             ("LFO 1 shape", 5.0),
             ("Arp mode", 1.0),
+        ],
+    ),
+    (sounder_mdrc::ID, &[("Vibrato depth", 30.0)]),
+    (
+        sounder_mdrc::ID,
+        &[
+            ("Osc 1 ring", 1.0),
+            ("Osc 1 wave", 1.0),
+            ("Osc 2 wave", 8.0),
+            ("Osc 3 semitones", 5.0),
+            ("Hard restart", 1.0),
         ],
     ),
     (

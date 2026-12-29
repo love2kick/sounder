@@ -135,7 +135,8 @@ Each call that changes the project is one undo step "Agent: <tool>".
 ## 5. Synth programming
 
 The Sounder synths are Synth v2 (`instrument: "synth"`), Sketch, Mono,
-Supernova, FM6, Workstation (`plugin:org.sounder.<name>`) and Sounder Patch
+Supernova, FM6, Workstation (`plugin:org.sounder.<name>`), MDRC
+(`plugin:org.sounder.chip`) and Sounder Patch
 (`instrument: "patch"` in `track_add`, or the key `instrument:patch`).
 
 - `synth_patch_read` (`track`, or `device` for a Sounder Patch effect)

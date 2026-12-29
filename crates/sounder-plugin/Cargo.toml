@@ -100,6 +100,7 @@ tracing-subscriber.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
+sounder-mdrc.workspace = true
 sounder-mono.workspace = true
 sounder-supernova.workspace = true
 sounder-fm6.workspace = true

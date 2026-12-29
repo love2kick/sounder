@@ -70,6 +70,17 @@ impl RateConverter {
         self.place = 0;
     }
 
+    /// Take the last input samples and the place of `other`, so the sound continues.
+    ///
+    /// The samples keep their number and not their time. At the two clocks of the chip this moves
+    /// 0.5 ms of the sound by 4 %.
+    pub(crate) fn take_over(&mut self, other: &Self) {
+        for (side, old) in self.history.iter_mut().zip(other.history.iter()) {
+            side[..TAPS].copy_from_slice(&old[..TAPS]);
+        }
+        self.place = other.place;
+    }
+
     /// Give the number of input samples that the next `frames` output frames need.
     pub fn input_len(&self, frames: usize) -> usize {
         ((self.place + self.step * frames as u64) >> FRACTION_BITS) as usize

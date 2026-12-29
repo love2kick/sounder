@@ -4,10 +4,11 @@ use sounder_plugin::PluginHost;
 
 use super::*;
 
-/// The five Sounder synths: ID and name.
-const SYNTHS: [(&str, &str); 5] = [
+/// The Sounder synths: ID and name.
+const SYNTHS: [(&str, &str); 6] = [
     (sounder_sketch::ID, "Sketch"),
     (sounder_mono::ID, "Mono"),
+    (sounder_mdrc::ID, "MDRC"),
     (sounder_supernova::ID, "Supernova"),
     (sounder_fm6::ID, "FM6"),
     (sounder_workstation::ID, "Workstation"),
@@ -299,4 +300,50 @@ fn another_project_forgets_the_automated_values_of_the_plugins() {
     assert!(!controller.plugin_links.sync(param, 0.5));
     controller.new_project();
     assert!(controller.plugin_links.sync(param, 0.5));
+}
+
+/// The values of MDRC are the same after a save and an open, and a turned knob makes no new
+/// graph: the notes go on.
+#[test]
+fn an_mdrc_track_saves_and_loads_and_its_knobs_make_no_new_graph() {
+    use crate::controller::{InstrumentChoice, NewTrack, offline_controller};
+    use sounder_mdrc::index;
+
+    register_builtin_synths();
+    let dir = sounder_test_dir::TestDir::new("mdrc-project");
+    let controller = || {
+        let mut controller = offline_controller();
+        controller
+            .plugins
+            .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
+        controller
+    };
+    let mut first = controller();
+    let choice = InstrumentChoice::Plugin(sounder_mdrc::ID.into());
+    let track = first.add_track(NewTrack::Midi(Some(choice)), None).unwrap();
+    let owner = Owner::Instrument(track);
+    let graphs = first.rebuilds.len();
+    let changes = [
+        (index::OSC[0] + index::WAVE, 8.0),
+        (index::CUTOFF, 0.25),
+        (index::VOICE_MODE, 3.0),
+        (index::CHIP, 1.0),
+        (index::HARD_RESTART, 2.0),
+        (index::TABLE_START, 1.0),
+        (index::LEVEL, -12.5),
+    ];
+    for (at, value) in changes {
+        first.set_instrument_param(track, at, value).unwrap();
+    }
+    assert_eq!(first.rebuilds.len(), graphs, "no new graph");
+    let values = first.plugin_params_mut(owner).unwrap().clone();
+    let path = first.save_project(Some(dir.join("song"))).unwrap();
+
+    let mut second = controller();
+    second.open_project(&path).unwrap();
+    assert_eq!(second.plugin_params_mut(owner).unwrap(), &values);
+    for (at, value) in changes {
+        assert_eq!(values[at], value);
+    }
+    assert_eq!(second.plugin_ref(owner).unwrap().id, sounder_mdrc::ID);
 }

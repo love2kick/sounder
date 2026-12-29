@@ -269,6 +269,8 @@ pub fn device_name(plugin_id: &str) -> String {
         }
         None => match plugin_id.rsplit('.').next() {
             Some("fm6") => "FM6".to_owned(),
+            // The ID of MDRC has no name of the synth.
+            Some("chip") => "MDRC".to_owned(),
             Some(other) => {
                 let mut name = other.to_owned();
                 if let Some(first) = name.get_mut(..1) {

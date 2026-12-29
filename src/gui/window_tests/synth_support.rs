@@ -172,6 +172,7 @@ pub(super) fn each_synth(
         sounder_fm6::ID,
         sounder_workstation::ID,
         sounder_sketch::ID,
+        sounder_mdrc::ID,
     ] {
         let track = plugin_track(harness, id);
         check(harness, track, id);

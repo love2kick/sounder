@@ -47,8 +47,8 @@ day for the number of the latest version ([user guide](docs/user-guide.md#check-
 - MIDI and audio clips, recording, a piano roll, a step sequencer and warp
   (time-stretch).
 - Built-in instruments: Synth v2, a sampler, a drum machine with kits, and
-  five Sounder synths (Sketch, Mono, Supernova, FM6, Workstation). Sounder
-  Patch is a modular patch system.
+  six Sounder synths (Sketch, Mono, MDRC, Supernova, FM6, Workstation).
+  Sounder Patch is a modular patch system.
 - Built-in effects (EQ, dynamics, distortion, filters, delays, reverbs, a
   vocoder), MIDI effects, modulators and racks.
 - CLAP and VST3 plugin host.
@@ -65,7 +65,7 @@ plugins of other makers: install them yourself.*
 
 | ![The panel of the Supernova synth](docs/images/features-supernova.png) | ![The Mixer view with channel strips](docs/images/features-mixer.png) |
 |---|---|
-| *Supernova, one of the five Sounder synths.* | *The Mixer view with the meters of the song.* |
+| *Supernova, one of the six Sounder synths.* | *The Mixer view with the meters of the song.* |
 
 The full list, with pictures, is in [docs/features.md](docs/features.md).
 
@@ -96,7 +96,7 @@ cargo run --release -- --console                 # text commands in the console
 cargo run --release -- song.sounder --export mix.wav   # render to WAV and stop, no audio device
 ```
 
-The five Sounder synths are part of the program. After `cargo run` they are
+The six Sounder synths are part of the program. After `cargo run` they are
 in the browser under "Instruments → Sounder synths". No extra build step is
 necessary.
 

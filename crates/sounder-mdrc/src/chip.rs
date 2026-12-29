@@ -139,6 +139,31 @@ impl Chip {
         state.registers = registers;
     }
 
+    /// Move the phases of all voices to `phase`, of 24 bits, before the next sample.
+    ///
+    /// A note on a silent chip starts here, so ring modulation and sync are the same in each note.
+    pub fn set_phases(&mut self, phase: u32) {
+        self.phases = [phase & 0xFF_FFFF; VOICES];
+    }
+
+    /// Move the noise of a voice, 0 to 2, to its start. The phase continues.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `voice` is more than 2.
+    pub fn restart_noise(&mut self, voice: usize) {
+        self.voices[voice].noise = Noise::new();
+    }
+
+    /// Tell if the envelope of a voice, 0 to 2, is at 0 and stays there until its gate opens.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `voice` is more than 2.
+    pub fn is_voice_silent(&self, voice: usize) -> bool {
+        self.voices[voice].envelope.is_closed()
+    }
+
     /// Tell if all envelopes are at 0 and stay there until a gate opens.
     ///
     /// The filter can still ring, see [`is_resting`](Self::is_resting).

@@ -206,6 +206,23 @@ pub const SKETCH: SynthSkin = SynthSkin {
     home: None,
 };
 
+/// The skin of MDRC: the chip.
+pub const MDRC: SynthSkin = SynthSkin {
+    name: "MDRC",
+    code: "MD",
+    accent: (hex(0xE0705A), hex(0xA83E2A)),
+    panel: PanelStyle {
+        fill: Some((hex(0x1F2421), hex(0xE9EDE6))),
+        frames: true,
+        ..PLAIN
+    },
+    knob: KnobStyle::Slim,
+    density: 0.9,
+    tabs: Tabs::Row,
+    header: Header::Full,
+    home: None,
+};
+
 /// The skin of the first built-in synth: the vintage.
 const CLASSIC: SynthSkin = SynthSkin {
     name: "Synth (classic)",
@@ -233,13 +250,14 @@ pub const PATCH: SynthSkin = SynthSkin {
 };
 
 /// All skins, in the order of the Settings window.
-pub const ALL: [&SynthSkin; 8] = [
+pub const ALL: [&SynthSkin; 9] = [
     &SYNTH_V2,
     &SUPERNOVA,
     &MONO,
     &FM6,
     &WORKSTATION,
     &SKETCH,
+    &MDRC,
     &CLASSIC,
     &PATCH,
 ];
@@ -321,6 +339,7 @@ fn plugin_skin(plugin_id: &str) -> Option<&'static SynthSkin> {
         sounder_fm6::ID => Some(&FM6),
         sounder_workstation::ID => Some(&WORKSTATION),
         sounder_sketch::ID => Some(&SKETCH),
+        sounder_mdrc::ID => Some(&MDRC),
         _ => None,
     }
 }
@@ -622,6 +641,7 @@ mod tests {
             sounder_fm6::ID,
             sounder_workstation::ID,
             sounder_sketch::ID,
+            sounder_mdrc::ID,
         ] {
             assert!(plugin_skin(id).is_some(), "{id} has a skin");
             assert!(

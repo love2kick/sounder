@@ -89,6 +89,7 @@ fn all_owners() -> Vec<(Controller, Owner)> {
     let plugins = [
         sounder_supernova::ID,
         sounder_mono::ID,
+        sounder_mdrc::ID,
         sounder_fm6::ID,
         sounder_workstation::ID,
         SINE_ID,

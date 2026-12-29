@@ -37,7 +37,7 @@ The root crate `sounder` is the program. The library crates are in `crates/`.
 | `sounder-ui` | Shared widgets: knobs, graphs, spectrum. |
 | `sounder-synths` | Shared code of the Sounder synths: CLAP glue, parameters, state, voices, test harness (`testing`). |
 | `sounder-sketch`, `sounder-mono`, `sounder-supernova`, `sounder-fm6`, `sounder-workstation` | The Sounder synths (libraries). The program links them as built-in plugins. |
-| `sounder-mdrc` | MDRC: a synth with the sound of a home computer chip. It has the chip with its filter and output, without notes and a plugin. The program does not use it yet. |
+| `sounder-mdrc` | MDRC: a synth with the sound of a home computer chip. It has the chip and the instrument. The program links it as a built-in plugin. |
 | `sounder-<synth>-clap` | The `.clap` file of each synth for other hosts. Only `export_synth!`. |
 | `sounder-test-dir` | Folders for the tests that remove themselves (`TestDir`), and the tests of the code structure (`tests/code_rules.rs`) and of the paths in the documents (`tests/doc_paths.rs`). Only a dev-dependency. |
 | `sounder-test-plugins` | CLAP and VST3 test plugins for the tests. |

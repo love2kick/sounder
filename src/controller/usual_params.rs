@@ -148,6 +148,11 @@ pub fn plugin(id: &str) -> Option<Usual> {
             ("Resonance", "edge"),
             ("Brute factor", "dirt"),
         ],
+        sounder_mdrc::ID => &[
+            ("Cutoff", "brightness"),
+            ("Resonance", "edge"),
+            ("Vibrato depth", "shake"),
+        ],
         sounder_supernova::ID => &[
             ("Cutoff", "brightness"),
             ("Resonance", "edge"),
@@ -208,6 +213,7 @@ mod tests {
         let synths = [
             (sounder_sketch::ID, &sounder_sketch::PARAMS[..]),
             (sounder_mono::ID, &sounder_mono::PARAMS[..]),
+            (sounder_mdrc::ID, &sounder_mdrc::PARAMS[..]),
             (sounder_supernova::ID, &sounder_supernova::PARAMS[..]),
             (sounder_fm6::ID, &sounder_fm6::PARAMS[..]),
             (sounder_workstation::ID, &sounder_workstation::PARAMS[..]),

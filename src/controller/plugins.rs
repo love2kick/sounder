@@ -289,6 +289,7 @@ pub fn register_builtin_synths() {
     builtin::register(vec![
         BuiltinPlugin::new::<SynthEntry<sounder_sketch::Sketch>>(path("Sketch")),
         BuiltinPlugin::new::<SynthEntry<sounder_mono::Mono>>(path("Mono")),
+        BuiltinPlugin::new::<SynthEntry<sounder_mdrc::Mdrc>>(path("MDRC")),
         BuiltinPlugin::new::<SynthEntry<sounder_supernova::Supernova>>(path("Supernova")),
         BuiltinPlugin::new::<SynthEntry<sounder_fm6::Fm6>>(path("FM6")),
         BuiltinPlugin::new::<SynthEntry<sounder_workstation::Workstation>>(path("Workstation")),

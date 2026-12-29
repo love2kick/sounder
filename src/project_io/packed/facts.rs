@@ -13,9 +13,10 @@ use super::AUDIO_FOLDER;
 use super::private_paths::{PrivatePaths, has_private_path};
 
 /// The synths of Sounder: each Sounder has them.
-const OWN_PLUGINS: [&str; 5] = [
+const OWN_PLUGINS: [&str; 6] = [
     sounder_sketch::ID,
     sounder_mono::ID,
+    sounder_mdrc::ID,
     sounder_supernova::ID,
     sounder_fm6::ID,
     sounder_workstation::ID,

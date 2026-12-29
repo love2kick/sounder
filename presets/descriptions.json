@@ -3031,6 +3031,78 @@
       "vocoder"
     ]
   },
+  "org.sounder.chip/Clay Bass": {
+    "description": "MDRC. A dark, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
+    "tags": [
+      "bass",
+      "dark",
+      "tonal",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Gravel Drum": {
+    "description": "MDRC. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "drums",
+      "warm",
+      "tonal",
+      "short",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Init": {
+    "description": "MDRC. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 160 ms, mono.",
+    "tags": [
+      "init",
+      "bright",
+      "tonal",
+      "sustained",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Quick Bead": {
+    "description": "MDRC. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "warm",
+      "tonal",
+      "short",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Ring Lantern": {
+    "description": "MDRC. A bright, tonal sound with a sharp attack that fades while the key is down, a long tail of 1.0 s, mono.",
+    "tags": [
+      "bright",
+      "tonal",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Slow Kiln": {
+    "description": "MDRC. A warm, tonal sound with a soft attack that holds while the key is down, a long tail of 1.4 s, mono.",
+    "tags": [
+      "warm",
+      "tonal",
+      "sustained",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Square Comet": {
+    "description": "MDRC. A bright, tonal sound with a sharp attack that fades while the key is down, a short tail of 170 ms, mono.",
+    "tags": [
+      "bright",
+      "tonal",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Torn Sync": {
+    "description": "MDRC. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 170 ms, mono.",
+    "tags": [
+      "bright",
+      "tonal",
+      "sustained",
+      "mdrc"
+    ]
+  },
   "org.sounder.fm6/Brass Band": {
     "description": "FM6. A warm, tonal sound with a sharp attack that holds while the key is down, almost no tail, mono.",
     "tags": [

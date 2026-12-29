@@ -162,11 +162,12 @@ fn the_preset_check_finds_clips_quiet_sounds_and_wrong_pitches() {
 const CHECK_BEATS: f64 = 4.0;
 
 /// The synth folders of the preset check.
-const CHECKED: [&str; 7] = [
+const CHECKED: [&str; 8] = [
     "builtin.synth2",
     "builtin.patch",
     "org.sounder.supernova",
     "org.sounder.mono",
+    sounder_mdrc::ID,
     "org.sounder.fm6",
     "org.sounder.workstation",
     "org.sounder.sketch",

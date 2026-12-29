@@ -52,6 +52,7 @@ pub fn all_params() -> Vec<(String, &'static ParamInfo)> {
     let synths = [
         (sounder_sketch::ID, &sounder_sketch::PARAMS[..]),
         (sounder_mono::ID, &sounder_mono::PARAMS[..]),
+        (sounder_mdrc::ID, &sounder_mdrc::PARAMS[..]),
         (sounder_supernova::ID, &sounder_supernova::PARAMS[..]),
         (sounder_fm6::ID, &sounder_fm6::PARAMS[..]),
         (sounder_workstation::ID, &sounder_workstation::PARAMS[..]),

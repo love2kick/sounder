@@ -127,6 +127,7 @@ sounder-plugin.workspace = true
 sounder-ui.workspace = true
 sounder-fm6.workspace = true
 sounder-mono.workspace = true
+sounder-mdrc.workspace = true
 sounder-sketch.workspace = true
 sounder-supernova.workspace = true
 sounder-synths.workspace = true

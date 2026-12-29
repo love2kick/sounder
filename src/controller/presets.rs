@@ -575,10 +575,11 @@ mod tests {
         controller
             .plugins
             .set_catalog(catalog::scan(&[], &Scanner::InProcess, None, false));
-        // D97: the presets of all four synth plugins, also with sample zones.
+        // D97: the presets of all synth plugins, also with sample zones.
         for (id, preset) in [
             (sounder_supernova::ID, "Acid Saw"),
             (sounder_mono::ID, "Seq Acid Line"),
+            (sounder_mdrc::ID, "Ring Lantern"),
             (sounder_fm6::ID, "Matrix Bell 8"),
             (sounder_workstation::ID, "Bright Piano"),
             (sounder_workstation::ID, "Demo Drum Kit"),

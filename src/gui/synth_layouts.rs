@@ -1,5 +1,5 @@
-//! The pages of the Sounder synth plugins (Supernova, Mono, Sketch, FM6 and
-//! Workstation) in the shared synth window style
+//! The pages of the Sounder synth plugins (Supernova, Mono, Sketch, FM6,
+//! Workstation and MDRC) in the shared synth window style
 //! (see [`super::synth_ui`]): the blocks of each page with their displays
 //! and the parameter names of their knobs.
 //!
@@ -8,6 +8,7 @@
 //! parameter is never lost.
 
 mod layout;
+mod mdrc;
 
 pub use self::layout::{Block, Display, FilterNames, LfoNames, Page, SynthLayout, UnisonNames};
 
@@ -763,6 +764,7 @@ pub fn plugin_layout(plugin_id: &str) -> Option<&'static SynthLayout> {
         sounder_sketch::ID => Some(&SKETCH),
         sounder_fm6::ID => Some(&FM6),
         sounder_workstation::ID => Some(&WORKSTATION),
+        sounder_mdrc::ID => Some(&mdrc::MDRC),
         _ => None,
     }
 }
@@ -809,6 +811,7 @@ mod tests {
         assert_complete(&SKETCH, &sounder_sketch::PARAMS, "Sketch");
         assert_complete(&FM6, &sounder_fm6::PARAMS, "FM6");
         assert_complete(&WORKSTATION, &sounder_workstation::PARAMS, "Workstation");
+        assert_complete(&mdrc::MDRC, &sounder_mdrc::PARAMS, "MDRC");
         assert!(plugin_layout("org.example.other").is_none());
     }
 }

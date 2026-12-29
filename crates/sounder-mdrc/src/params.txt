@@ -1,0 +1,66 @@
+0 | 1 | Osc 1 wave | 0 to 15 | 4 |  | Off, Triangle, Saw, Tri+Saw, Pulse, Tri+Pulse, Saw+Pulse, Tri+Saw+Pulse, Noise, Tri+Noise, Saw+Noise, Tri+Saw+Noise, Pulse+Noise, Tri+Pulse+Noise, Saw+Pulse+Noise, All waves
+1 | 2 | Osc 1 pulse width | 0 to 1 | 0.5 | % | 
+2 | 3 | Osc 1 semitones | -48 to 48 | 0 | st | 
+3 | 4 | Osc 1 fine | -100 to 100 | 0 | ct | 
+4 | 5 | Osc 1 ring | 0 to 1 | 0 |  | Off, On
+5 | 6 | Osc 1 sync | 0 to 1 | 0 |  | Off, On
+6 | 7 | Osc 1 to filter | 0 to 1 | 1 |  | Off, On
+7 | 8 | Osc 1 key follow | 0 to 1 | 1 |  | Off, On
+8 | 9 | Osc 1 attack | 0 to 15 | 0 |  | 2 ms, 8 ms, 16 ms, 24 ms, 38 ms, 56 ms, 68 ms, 80 ms, 100 ms, 250 ms, 500 ms, 800 ms, 1 s, 3 s, 5 s, 8 s
+9 | 10 | Osc 1 decay | 0 to 15 | 6 |  | 6 ms, 24 ms, 48 ms, 72 ms, 114 ms, 168 ms, 204 ms, 240 ms, 300 ms, 750 ms, 1.5 s, 2.4 s, 3 s, 9 s, 15 s, 24 s
+10 | 11 | Osc 1 sustain | 0 to 15 | 10 |  | 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+11 | 12 | Osc 1 release | 0 to 15 | 6 |  | 6 ms, 24 ms, 48 ms, 72 ms, 114 ms, 168 ms, 204 ms, 240 ms, 300 ms, 750 ms, 1.5 s, 2.4 s, 3 s, 9 s, 15 s, 24 s
+12 | 13 | Osc 2 wave | 0 to 15 | 0 |  | Off, Triangle, Saw, Tri+Saw, Pulse, Tri+Pulse, Saw+Pulse, Tri+Saw+Pulse, Noise, Tri+Noise, Saw+Noise, Tri+Saw+Noise, Pulse+Noise, Tri+Pulse+Noise, Saw+Pulse+Noise, All waves
+13 | 14 | Osc 2 pulse width | 0 to 1 | 0.5 | % | 
+14 | 15 | Osc 2 semitones | -48 to 48 | 0 | st | 
+15 | 16 | Osc 2 fine | -100 to 100 | 0 | ct | 
+16 | 17 | Osc 2 ring | 0 to 1 | 0 |  | Off, On
+17 | 18 | Osc 2 sync | 0 to 1 | 0 |  | Off, On
+18 | 19 | Osc 2 to filter | 0 to 1 | 1 |  | Off, On
+19 | 20 | Osc 2 key follow | 0 to 1 | 1 |  | Off, On
+20 | 21 | Osc 2 attack | 0 to 15 | 0 |  | 2 ms, 8 ms, 16 ms, 24 ms, 38 ms, 56 ms, 68 ms, 80 ms, 100 ms, 250 ms, 500 ms, 800 ms, 1 s, 3 s, 5 s, 8 s
+21 | 22 | Osc 2 decay | 0 to 15 | 6 |  | 6 ms, 24 ms, 48 ms, 72 ms, 114 ms, 168 ms, 204 ms, 240 ms, 300 ms, 750 ms, 1.5 s, 2.4 s, 3 s, 9 s, 15 s, 24 s
+22 | 23 | Osc 2 sustain | 0 to 15 | 10 |  | 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+23 | 24 | Osc 2 release | 0 to 15 | 6 |  | 6 ms, 24 ms, 48 ms, 72 ms, 114 ms, 168 ms, 204 ms, 240 ms, 300 ms, 750 ms, 1.5 s, 2.4 s, 3 s, 9 s, 15 s, 24 s
+24 | 25 | Osc 3 wave | 0 to 15 | 0 |  | Off, Triangle, Saw, Tri+Saw, Pulse, Tri+Pulse, Saw+Pulse, Tri+Saw+Pulse, Noise, Tri+Noise, Saw+Noise, Tri+Saw+Noise, Pulse+Noise, Tri+Pulse+Noise, Saw+Pulse+Noise, All waves
+25 | 26 | Osc 3 pulse width | 0 to 1 | 0.5 | % | 
+26 | 27 | Osc 3 semitones | -48 to 48 | 0 | st | 
+27 | 28 | Osc 3 fine | -100 to 100 | 0 | ct | 
+28 | 29 | Osc 3 ring | 0 to 1 | 0 |  | Off, On
+29 | 30 | Osc 3 sync | 0 to 1 | 0 |  | Off, On
+30 | 31 | Osc 3 to filter | 0 to 1 | 1 |  | Off, On
+31 | 32 | Osc 3 key follow | 0 to 1 | 1 |  | Off, On
+32 | 33 | Osc 3 attack | 0 to 15 | 0 |  | 2 ms, 8 ms, 16 ms, 24 ms, 38 ms, 56 ms, 68 ms, 80 ms, 100 ms, 250 ms, 500 ms, 800 ms, 1 s, 3 s, 5 s, 8 s
+33 | 34 | Osc 3 decay | 0 to 15 | 6 |  | 6 ms, 24 ms, 48 ms, 72 ms, 114 ms, 168 ms, 204 ms, 240 ms, 300 ms, 750 ms, 1.5 s, 2.4 s, 3 s, 9 s, 15 s, 24 s
+34 | 35 | Osc 3 sustain | 0 to 15 | 10 |  | 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+35 | 36 | Osc 3 release | 0 to 15 | 6 |  | 6 ms, 24 ms, 48 ms, 72 ms, 114 ms, 168 ms, 204 ms, 240 ms, 300 ms, 750 ms, 1.5 s, 2.4 s, 3 s, 9 s, 15 s, 24 s
+36 | 37 | Low pass | 0 to 1 | 1 |  | Off, On
+37 | 38 | Band pass | 0 to 1 | 0 |  | Off, On
+38 | 39 | High pass | 0 to 1 | 0 |  | Off, On
+39 | 40 | Cutoff | 0 to 1 | 0.75 | % | 
+40 | 41 | Resonance | 0 to 1 | 0.2 | % | 
+41 | 42 | Key track | 0 to 1 | 0 | % | 
+42 | 43 | Velocity to cutoff | -1 to 1 | 0 | % | 
+43 | 44 | Chip | 0 to 1 | 0 |  | 6581, 8580
+44 | 45 | Clock | 0 to 1 | 0 |  | PAL, NTSC
+45 | 46 | Character | -1 to 1 | 0 | % | 
+46 | 47 | Volume | 0 to 15 | 15 |  | 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+47 | 48 | Volume clicks | 0 to 1 | 1 |  | Off, On
+48 | 49 | Computer output | 0 to 1 | 1 |  | Off, On
+49 | 50 | Noise floor | 0 to 1 | 0 | % | 
+50 | 51 | Envelope fault | 0 to 1 | 0 |  | Off, On
+51 | 52 | Voice mode | 0 to 3 | 0 |  | Poly, Three notes, Mono, Unison
+52 | 53 | Voices | 0 to 7 | 5 |  | 1, 2, 3, 4, 5, 6, 7, 8
+53 | 54 | Unison detune | 0 to 100 | 12 | ct | 
+54 | 55 | Width | 0 to 1 | 0.5 | % | 
+55 | 56 | Glide | 0 to 5 | 0 | s | 
+56 | 57 | Bend range | 0 to 24 | 2 | st | 
+57 | 58 | Hard restart | 0 to 2 | 0 |  | Off, 1 frame, 2 frames
+58 | 59 | Velocity to level | 0 to 1 | 0.5 | % | 
+59 | 60 | Vibrato rate | 0.1 to 20 | 6 | Hz | 
+60 | 61 | Vibrato depth | 0 to 200 | 0 | ct | 
+61 | 62 | Vibrato delay | 0 to 5 | 0.3 | s | 
+62 | 63 | Wheel to vibrato | 0 to 200 | 30 | ct | 
+63 | 64 | Frame clock | 0 to 8 | 0 |  | 50 Hz, 60 Hz, 100 Hz, 200 Hz, 1/16, 1/32, 1/64, 1/16T, 1/32T
+64 | 65 | Table start | 0 to 1 | 0 |  | Each note, First note
+65 | 66 | Level | -36 to 12 | -6 | dB | 

@@ -38,6 +38,7 @@ pub(super) fn synth_pictures(album: &Album) {
     for id in [
         sounder_supernova::ID,
         sounder_mono::ID,
+        sounder_mdrc::ID,
         sounder_fm6::ID,
         sounder_workstation::ID,
         sounder_sketch::ID,

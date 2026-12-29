@@ -1,11 +1,15 @@
 [package]
 name = "sounder-mdrc"
-description = "MDRC: a synth with the sound of a home computer chip, the digital part of the chip."
+description = "MDRC: a synth with the sound of a home computer chip of the 1980s (CLAP) on the Sounder synth base."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
+
+[dependencies]
+sounder-dsp.workspace = true
+sounder-synths.workspace = true
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
@@ -13,6 +17,7 @@ criterion.workspace = true
 hound.workspace = true
 rustfft.workspace = true
 sounder-core.workspace = true
+sounder-model.workspace = true
 
 [[bench]]
 name = "mdrc"

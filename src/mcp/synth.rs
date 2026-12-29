@@ -58,9 +58,10 @@ use crate::controller::synth_edit::SynthOwner;
 use read::padded;
 
 /// The plugins whose full state the tools read and write.
-const SYNTH_PLUGINS: [&str; 5] = [
+const SYNTH_PLUGINS: [&str; 6] = [
     sounder_supernova::ID,
     sounder_mono::ID,
+    sounder_mdrc::ID,
     sounder_sketch::ID,
     sounder_fm6::ID,
     sounder_workstation::ID,
@@ -152,7 +153,7 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
                 _ => {
                     return Err(format!(
                         "The instrument of track {track} is not a synth of Sounder. The synth tools \
-                         read Synth v2, Supernova, Mono, Sketch, FM6, Workstation and Sounder Patch. \
+                         read Synth v2, Supernova, Mono, MDRC, Sketch, FM6, Workstation and Sounder Patch. \
                          Use params_read."
                     ));
                 }

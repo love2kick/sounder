@@ -134,8 +134,8 @@ The program needs these system libraries. Most desktops have them:
    `sudo apt install libasound2-dev libwayland-dev`.
 3. Get the source code: `git clone https://github.com/love2kick/sounder.git`. Go into the folder `sounder`.
 4. Build and start: `cargo run --release`.
-5. The synths of Sounder (Sketch, Mono, Supernova, FM6 and Workstation) are
-   part of the program. No extra build step is necessary. To use them in
+5. The synths of Sounder (Sketch, Mono, MDRC, Supernova, FM6 and Workstation) are
+   part of the program. No extra build step is necessary. To use them (not MDRC) in
    another host, build the `.clap` files: `scripts/build-plugins.sh release`.
    The script puts them into `target/release/plugins`.
 6. For the application menu on Linux, run `cargo build --release` and then
@@ -3165,7 +3165,7 @@ MPE controller or the aftertouch of a keyboard opens the filter at once.
 #### The synth header and the preset browser
 
 Synth v2, Synth (classic), Sounder Patch and the Sounder synth plugins
-(Supernova, Mono, FM6, Workstation, Sketch) have the same header above their
+(Supernova, Mono, MDRC, FM6, Workstation, Sketch) have the same header above their
 knobs:
 
 - The preset name with "⏷" opens the preset browser:
@@ -3222,6 +3222,7 @@ The Sounder synth plugins use the same window style as Synth v2:
 |-------|-------|
 | Supernova | Osc (oscillators 1 and 2, mix, pitch envelope), Filter, Env, LFO, Voice (voice, layers), Arp (arpeggiator, motion), FX (chorus, delay), Mod |
 | Mono | Osc (the oscillator mixer, sub, envelope modulation), Filter, Env, LFO, Voice (voice, arpeggiator), Mod |
+| MDRC | Osc (oscillators 1 to 3), Filter (filter, chip, output), Voice (voice, vibrato, frames) |
 | Sketch | One page without tabs: Osc, Filter, Env, LFO and Voice in one row. A small wave shows in the free knob cell of Osc and LFO. |
 | FM6 | Global (algorithm, LFO, voice), Pitch env, Op 1 to Op 6 |
 | Workstation | Osc, Filter, Env, LFO, FX, Combi (timbres 1 to 4), Combi 5-8 |
@@ -3243,6 +3244,7 @@ The high contrast theme uses the dark color of the skin.
 | Mono | Amber on a warm panel | Cap (a filled dial with a pointer, the name under it) | One page, values in monospace, smaller knobs, a frame around each block, switches |
 | FM6 | Teal on a navy panel | Slim (a thin arc and a large value) | Values in monospace |
 | Workstation | Cyan | Ring, smaller | |
+| MDRC | Brick red on a gray-green panel | Slim, smaller | A frame around each block |
 | Sketch | Lime | Slim, smaller | One page, a compact header |
 | Synth (classic) | Sand | Cap | |
 | Sounder Patch | Gray | Ring | A compact header |
@@ -5674,6 +5676,7 @@ also when the name is too long for the header:
 | FM | FM6 |
 | WS | Workstation |
 | SK | Sketch |
+| MD | MDRC |
 | PT | Sounder Patch |
 | DR | Drum machine |
 | SM | Sampler |
@@ -6532,6 +6535,7 @@ folder as "Not used".
 | Sketch | A small subtractive synth: one oscillator (saw, square, triangle, sine), a resonant low-pass filter, one envelope for the level and the filter, an LFO with tempo sync, poly, mono and legato play, unison (up to 4 voices for each note), glide and a chorus. 16 voices. The mod wheel adds vibrato. Pressure (aftertouch) opens the filter. Pitch bend uses "Bend range". |
 
 | Mono | A monophonic synth of the analog type. See "Mono" below. |
+| MDRC | A synth with the sound of a home computer chip of the early 1980s. See "MDRC" below. |
 | Supernova | A polyphonic virtual analog synth with a supersaw. See "Supernova" below. |
 | FM6 | A six-operator FM synth that reads SysEx voices. See "FM6" below. |
 | Workstation | A sample-based synth with programs and combis. See "Workstation" below. |
@@ -6615,6 +6619,59 @@ through the drive and the filter to the amplifier.
 
 Mono has 32 factory presets. The presets "Kit …", "Seq Acid Line", "Seq Vowel Pulse" and "Dual Filter Lead" use the Mod kit. "Seq Acid Line" and "Seq Vowel Pulse" play the sequencer, "Dual Filter Lead" and "Seq Vowel Pulse" use filter 2. Mono has no audio input: a MIDI track gives
 no audio to its instrument.
+
+### MDRC
+
+MDRC is a synth with the sound of a home computer chip of the early 1980s. One
+chip has three oscillators, one filter and a volume with 16 steps. MDRC can
+play up to eight chips.
+
+MDRC models the behavior of the sound chips MOS 6581 and 8580, which were in
+the Commodore 64 home computer. It is not a product of the owners of these
+names, and they do not support it. The names belong to their owners.
+
+- **Oscillators.** Each of the three oscillators has a wave: triangle, saw,
+  pulse, noise, or two or more waves together. Two waves together do not add:
+  they make a new, thinner sound. "Ring" and "sync" use the oscillator before
+  (oscillator 1 uses oscillator 3). An oscillator with the wave "Off" is silent
+  but can still be this source. With "key follow" off, the oscillator plays
+  C3 for each key.
+- **Envelopes.** Attack, decay, sustain and release have 16 steps each, with
+  the times of the chip.
+- **Filter.** "To filter" sends an oscillator through the filter. "Low pass",
+  "Band pass" and "High pass" can be on together. If all three are off, you
+  hear only the oscillators that do not go through the filter. "Velocity to
+  cutoff" and "Key track" follow the newest note.
+- **Chip.** The 6581 has a bent cutoff curve and more distortion. The 8580 is
+  cleaner. "Character" changes the cutoff curve and the distortion from one 6581
+  to another. "Volume" has 16 steps. With "Volume clicks" on, a step clicks as
+  on the chip. "Computer output" is the soft filter at the output of the
+  computer. "Noise floor" adds the noise of the chip: MDRC then sounds also
+  without a note. "Envelope fault" makes some fast notes start late, as
+  on the chip. "Clock" selects the clock of the PAL or the NTSC computer.
+- **Voices.** "Voice mode" has four modes:
+
+  | Mode | What plays |
+  |------|------------|
+  | Poly | Each note has its own chip with three oscillators. "Voices" is the highest number of notes. |
+  | Three notes | One chip plays up to three notes. Each note has one oscillator, with the settings of oscillator 1. The notes share one filter. |
+  | Mono | One chip plays one note. A key that you press while you hold another key does not start the envelopes again. |
+  | Unison | One note plays on all "Voices" chips. "Unison detune" and "Width" spread them. |
+
+- **Hard restart.** The chip closes the old envelope one or two frames before
+  each note, so each note starts the same way. All notes are later by this
+  time. "Frame clock" sets the length of a frame: 50 Hz is 20 ms. "Table start"
+  has no effect.
+- **High notes.** The chip cannot play above approximately 3.8 kHz (the key B7). A
+  higher note plays one or two octaves lower.
+- **Vibrato.** The vibrato starts "Vibrato delay" after the note. The mod wheel
+  adds depth ("Wheel to vibrato").
+
+**CPU.** Each chip that sounds costs CPU time. For less, use fewer "Voices",
+"Three notes" or the 8580.
+
+**Presets.** MDRC has "Init" and seven sounds: "Clay Bass", "Square Comet", "Quick
+Bead", "Slow Kiln", "Gravel Drum", "Ring Lantern" and "Torn Sync".
 
 ### Supernova
 
@@ -8347,7 +8404,7 @@ during the call. The description of each tool names the main fields of
 | `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |
 | `clip_stretch` | Stretch a timeline clip with its content by `factor` (0.5 is half as long). An audio clip without warp gets warp (`warp_turned_on`). |
 | `section_move`, `section_duplicate`, `section_delete` | Move, copy or delete a section of the song (from a locator to the next one) with all tracks, automation and tempo points. `project_info` gives the `sections` with their numbers. `before` is the number of the section that comes after the place. |
-| `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
+| `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, MDRC, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
 | `synth_patch_write` | Change a synth with a JSON patch in the shape of `synth_patch_read`. Only the given parts and parameters change. `params` can be an object such as `{"Filter 1 cutoff": "800 Hz"}`. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`), and then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes, but changes nothing. |
 | `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. The shape of `synth_patch_read` is also correct (`"mode": "Free"`, `points` as a list of objects). |
 | `wavetable_make` | Make a wavetable on oscillator 1, 2 or 3 of a Synth v2, and make the oscillator play it. The sources: a `formula` of `x` (the phase) and `y` (the frame position), `harmonics` (one list of levels for each frame, or key frames with a `morph`), a `factory` table by name, an audio `clip` of the project (or a part of it with `start_seconds` and `seconds`), or an audio file (`path`) in an allowed folder. |

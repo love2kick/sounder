@@ -183,3 +183,29 @@ fn a_clock_change_keeps_the_cutoff_in_hz() {
     let difference = level(Clock::Pal) - level(Clock::Ntsc);
     assert!(difference.abs() < 0.02, "{difference} dB");
 }
+
+#[test]
+fn the_limit_keeps_the_usual_samples_and_stops_the_high_ones() {
+    let mut quiet = [0.0, -0.7, 1.19, -1.2];
+    limit(&mut quiet);
+    assert_eq!(quiet, [0.0, -0.7, 1.19, -1.2]);
+    let mut loud = [0.5, 1.21, -1.5, 3.0, -11.0];
+    limit(&mut loud);
+    assert_eq!(loud[0], 0.5);
+    assert!((loud[1] - 1.21).abs() < 0.001, "no step at the start");
+    assert!(loud[1] < -loud[2] && -loud[2] < loud[3] && loud[3] < -loud[4]);
+    assert!(-loud[4] < HIGHEST);
+}
+
+#[test]
+fn a_level_glide_moves_in_small_steps_to_its_target() {
+    let mut levels = Levels::new([1.0, 0.0]);
+    levels.target = [0.0, 0.5];
+    levels.left = LEVEL_GLIDE;
+    let ones = vec![1.0; LEVEL_GLIDE as usize + 10];
+    let (mut left, mut right) = (vec![0.0; ones.len()], vec![0.0; ones.len()]);
+    levels.add(&ones, [&mut left, &mut right]);
+    let step = |x: &[f32]| (x.windows(2).map(|x| (x[1] - x[0]).abs())).fold(0.0, f32::max);
+    assert!(step(&left) < 0.0015 && step(&right) < 0.0015);
+    assert_eq!((left[ones.len() - 1], right[ones.len() - 1]), (0.0, 0.5));
+}

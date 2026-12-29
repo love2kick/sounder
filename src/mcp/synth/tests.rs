@@ -851,6 +851,41 @@ fn the_mono_sequencer_and_filter_2_are_read_and_written() {
 }
 
 #[test]
+fn an_mdrc_patch_is_read_and_written_by_names() {
+    let mut c = plugin_controller();
+    let mut agent = Agent::new(Roots::default());
+    let id = format!("plugin:{}", sounder_mdrc::ID);
+    let mdrc = track(&mut agent, &mut c, &id);
+    json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_write",
+        json!({ "track": mdrc, "patch": { "params": {
+            "Osc 1 wave": "Saw+Pulse",
+            "Osc 2 attack": "24 ms",
+            "Voice mode": "Unison",
+            "Chip": "8580",
+            "Cutoff": 0.3,
+        } } }),
+    ));
+    let read = json_of(call(
+        &mut agent,
+        &mut c,
+        "synth_patch_read",
+        json!({ "track": mdrc }),
+    ));
+    for (name, text) in [
+        ("Osc 1 wave", "Saw+Pulse"),
+        ("Osc 2 attack", "24 ms"),
+        ("Voice mode", "Unison"),
+        ("Chip", "8580"),
+        ("Cutoff", "30 %"),
+    ] {
+        assert_eq!(text_of(&read, name), text);
+    }
+}
+
+#[test]
 fn the_workstation_zones_are_read_and_written_with_allowed_files() {
     let mut c = plugin_controller();
     let drums = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("demo/audio/drums");

@@ -4448,6 +4448,7 @@ dependencies = [
  "sounder-engine",
  "sounder-fm6",
  "sounder-io",
+ "sounder-mdrc",
  "sounder-model",
  "sounder-modkit",
  "sounder-mono",
@@ -4561,6 +4562,9 @@ dependencies = [
  "hound",
  "rustfft",
  "sounder-core",
+ "sounder-dsp",
+ "sounder-model",
+ "sounder-synths",
 ]
 
 [[package]]
@@ -4644,6 +4648,7 @@ dependencies = [
  "sounder-dsp",
  "sounder-engine",
  "sounder-fm6",
+ "sounder-mdrc",
  "sounder-model",
  "sounder-modkit",
  "sounder-mono",
