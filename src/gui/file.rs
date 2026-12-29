@@ -1,5 +1,5 @@
 //! The File menu and the project windows: the export settings, the versions
-//! of the project, the question about unsaved changes, the recovery after a
+//! of the project, the packed project, the question about unsaved changes, the recovery after a
 //! crash and the missing files.
 //!
 //! These views give requests. The window does the requests: it opens the file
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Ui};
 
 pub use self::export_window::{ExportClick, ExportForm, ExportStatus, export_window};
+use super::pack_window::PackUi;
 use super::versions::VersionsUi;
 use crate::controller::BrokenFile;
 use crate::gui::info::Hint;
@@ -33,6 +34,10 @@ pub enum FileRequest {
     SaveAs,
     /// Choose a new file, copy the audio files next to it and save.
     Collect,
+    /// Show what goes into a packed project, then choose its file.
+    Pack,
+    /// Choose a packed project and a folder for it, then open it.
+    OpenPacked,
     /// Show the export settings.
     ExportWindow,
     /// Start a new project from a template file.
@@ -112,6 +117,8 @@ pub struct FileUi {
     pub template_name: Option<String>,
     /// The window "Versions".
     pub versions: VersionsUi,
+    /// The window "Packed project".
+    pub pack: PackUi,
     /// The project file or the autosave that does not open, until the person answers.
     pub broken: Option<BrokenFile>,
 }
@@ -150,6 +157,7 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi, more: impl FnOnce(&mut Ui)) -> Optio
             };
             item(ui, "New", "Ctrl+N", FileRequest::New);
             item(ui, "Open…", "Ctrl+O", FileRequest::Open);
+            item(ui, "Open packed project…", "", FileRequest::OpenPacked);
             ui.menu_button("Open recent", |ui| {
                 if file.recent.is_empty() {
                     ui.weak("No recent projects");
@@ -174,6 +182,7 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi, more: impl FnOnce(&mut Ui)) -> Optio
             item(ui, "Save", "Ctrl+S", FileRequest::Save);
             item(ui, "Save as…", "Ctrl+Shift+S", FileRequest::SaveAs);
             item(ui, "Collect and save…", "", FileRequest::Collect);
+            item(ui, "Pack into one file…", "", FileRequest::Pack);
             item(ui, "Save as template…", "", FileRequest::SaveTemplate);
             item(ui, "Versions…", "", FileRequest::Versions);
             ui.separator();

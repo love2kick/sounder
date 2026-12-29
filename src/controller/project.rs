@@ -1,5 +1,5 @@
 //! Project files in the controller: save, open, new, collect, relink,
-//! autosave, recovery after a crash and the export.
+//! autosave, recovery after a crash, the packed project and the export.
 //!
 //! The controller compares the project file text of the current project with
 //! the text of the last save. A difference means unsaved changes. Thus each
@@ -14,6 +14,7 @@ mod audio_files;
 mod autosave;
 mod exports;
 mod open_save;
+mod packed;
 mod unsaved;
 
 use std::fs;
@@ -34,11 +35,13 @@ use archive::ArchiveState;
 use audio_files::AudioFiles;
 use autosave::Autosave;
 use exports::Exports;
+use packed::Packing;
 use unsaved::Unsaved;
 
 pub use crate::project_io::Exporter;
 pub use archive::BrokenFile;
 pub use exports::{export_text, threads_text};
+pub use packed::{packed_text, unpacked_text};
 
 /// The name of a project without a file.
 const UNTITLED: &str = "Untitled";
@@ -64,6 +67,7 @@ pub(super) struct ProjectState {
     /// The autosave file to offer after a crash.
     recovery: Option<PathBuf>,
     exports: Exports,
+    packing: Packing,
     audio: AudioFiles,
     /// The number of project loads (open, new, recover). A new number tells
     /// the views that the IDs of the old project are gone.
@@ -82,6 +86,7 @@ impl Default for ProjectState {
             inline_texts: cfg!(test),
             recovery: None,
             exports: Exports::default(),
+            packing: Packing::default(),
             audio: AudioFiles::default(),
             loads: 0,
         }
@@ -241,5 +246,7 @@ fn project_name_of(path: &Path) -> String {
 mod archive_tests;
 #[cfg(test)]
 mod file_tests;
+#[cfg(test)]
+mod packed_tests;
 #[cfg(test)]
 mod tests;

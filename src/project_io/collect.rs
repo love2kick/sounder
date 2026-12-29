@@ -1,4 +1,5 @@
-//! The audio files of a project: the list, new paths and copies into one folder.
+//! The audio files of a project: new paths and copies into one folder. The list is in
+//! [`Project::files`].
 
 use std::collections::HashMap;
 use std::fs;
@@ -7,67 +8,9 @@ use std::path::{Path, PathBuf};
 use sounder_core::file_name;
 use sounder_model::Project;
 
-/// Give the audio files of a project: the timeline clips (also of the take
-/// lanes), the clip slots, the samples and the impulse files, each one time.
-pub fn used_files(project: &Project) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = Vec::new();
-    for file in project.impulse_files() {
-        if !files.contains(&file) {
-            files.push(file);
-        }
-    }
-    for track in project.tracks() {
-        let clips = track
-            .clips
-            .iter()
-            .chain(track.takes.iter().flat_map(|take| &take.clips))
-            .filter_map(|c| c.file.as_ref());
-        let slots = track.slots.iter().flatten().filter_map(|s| s.file.as_ref());
-        let samples = track
-            .instrument
-            .iter()
-            .flat_map(|i| i.samples.iter().flatten())
-            .filter_map(|s| s.file.as_ref());
-        for file in clips.chain(slots).chain(samples) {
-            if !files.contains(file) {
-                files.push(file.clone());
-            }
-        }
-    }
-    files
-}
-
 /// Change the file paths in a project: each path that is a key of `paths` gets the value.
 pub fn replace_files(project: &mut Project, paths: &HashMap<PathBuf, PathBuf>) {
-    project.change_impulse_files(&|file| paths.get(file).cloned().unwrap_or(file.to_owned()));
-    let replace = |file: &mut Option<PathBuf>| {
-        if let Some(new) = file.as_ref().and_then(|f| paths.get(f)) {
-            *file = Some(new.clone());
-        }
-    };
-    let ids: Vec<_> = project.tracks().iter().map(|t| t.id).collect();
-    for id in ids {
-        let Some(track) = project.track_mut(id) else {
-            continue;
-        };
-        track
-            .clips
-            .iter_mut()
-            .chain(track.takes.iter_mut().flat_map(|take| &mut take.clips))
-            .for_each(|c| replace(&mut c.file));
-        track
-            .slots
-            .iter_mut()
-            .flatten()
-            .for_each(|s| replace(&mut s.file));
-        for sample in track
-            .instrument
-            .iter_mut()
-            .flat_map(|i| i.samples.iter_mut().flatten())
-        {
-            replace(&mut sample.file);
-        }
-    }
+    project.change_files(&|file| paths.get(file).cloned().unwrap_or(file.to_owned()));
 }
 
 /// Copy files into `dir` with their file names, as names that each system accepts. A

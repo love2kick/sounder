@@ -55,7 +55,8 @@ impl ExportProgress {
         self.cancel.load(Ordering::Relaxed)
     }
 
-    fn set(&self, fraction: f32) {
+    /// Set the part of the work that is done.
+    pub(super) fn set(&self, fraction: f32) {
         self.done.store(fraction.to_bits(), Ordering::Relaxed);
     }
 }

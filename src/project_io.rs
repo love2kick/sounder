@@ -1,7 +1,8 @@
 //! Project files on disk: the data folder, autosave files, versions, recent
 //! projects, templates, and the export of the mix, the stems and the session clips.
 //!
-//! The versions of all projects are in the [`archive`].
+//! The versions of all projects are in the [`archive`]. A packed project (`packed`) is one file
+//! with a project and its audio files.
 //!
 //! The export renders a copy of the project with all audio in memory (see
 //! [`memory::memory_project`]) through its own engine ([`sounder_engine::render_with`]),
@@ -25,6 +26,7 @@ mod export_request;
 mod export_summary;
 mod loudness;
 mod memory;
+mod packed;
 mod times;
 
 use std::fs;
@@ -38,7 +40,7 @@ use sounder_model::PROJECT_EXTENSION;
 pub use autosave_lock::lock_path;
 pub use autosave_lock::{AutosaveLock, lock_owner, process_runs, recovery_candidate};
 pub use backups::{backups_dir, replace_copies_dir};
-pub use collect::{copy_files, replace_files, used_files};
+pub use collect::{copy_files, replace_files};
 pub use export::{EXPORT_CANCELLED, EXPORT_RATE, ExportProgress, Exporter, export_threads};
 pub(crate) use export_jobs::slot_content;
 pub use export_jobs::{range_ticks, session_clips_ticks};
@@ -49,6 +51,10 @@ pub use export_summary::{ExportSummary, pad_mutes_text, silent_pads_warning};
 pub use loudness::{LUFS_RANGE, LoudnessTarget, TRUE_PEAK_RANGE};
 #[cfg(test)]
 pub use memory::memory_project;
+pub use packed::{
+    PACK_CANCELLED, PACKED_EXTENSION, PackFacts, PackRequest, PackSource, Packed, Unpacked,
+    has_packed_extension, pack, size_text, unpack,
+};
 pub use times::{last_work_text, local_time_text};
 
 /// The file name extension of an autosave file, after the project extension.

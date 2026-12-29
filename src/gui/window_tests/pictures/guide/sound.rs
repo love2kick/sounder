@@ -579,6 +579,21 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-packed-project",
+        Song::Neon,
+        VIEW,
+        1.5,
+        View::Arrangement,
+        |w| {
+            click_exact(w, "File");
+            live(w, 0.3);
+            click_label(w, "Pack into one file…");
+            live(w, 1.0);
+            window_area(w, "Packed project")
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-settings-appearance",
         Song::Demo,
         VIEW,

@@ -52,7 +52,7 @@ Modules of the program (`src/`):
 | `gui/` | The window: views, device panels, synth panels, browser, settings, agent panel. Window tests in `gui/window_tests/`, one file for each subject. |
 | `mcp/` | MCP server: tools, envelope, render analysis, synth tools, companion mode, path checks. |
 | `console/`, `console_app.rs`, `views/` | Console commands: one module for each subject with its help, `parse`, `run` and `access` (what an agent needs). Command loop. Text views. |
-| `project_io.rs`, `importer.rs`, `overview.rs` | Data folders, autosave, templates, export jobs, background import, waveform overviews. |
+| `project_io.rs`, `importer.rs`, `overview.rs` | Data folders, autosave, templates, packed projects, export jobs, background import, waveform overviews. |
 | `browser.rs`, `presets.rs`, `factory_presets.rs`, `kit.rs` | Browser catalog, preset files, factory presets, drum kits. |
 | `program_folder.rs` | Finds the folders that come with the program (demo, presets, impulses, plugins). |
 | `process_mark.rs`, `stop_watch.rs`, `windows_console.rs` | Lock files, the stop by the system, the console window on Windows. |

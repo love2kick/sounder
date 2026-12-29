@@ -1,6 +1,6 @@
 //! The devices of all channels: find, add, remove and move them.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::automation::AutomationTarget;
 use crate::device::{DeviceId, DeviceKind, DeviceModel};
@@ -189,14 +189,6 @@ impl Project {
         self.chains()
             .flat_map(|(_, list)| crate::rack::impulse_files(list))
             .collect()
-    }
-
-    /// Change the impulse files of all convolution reverbs of [`Self::impulse_files`].
-    pub fn change_impulse_files(&mut self, change: &dyn Fn(&Path) -> PathBuf) {
-        self.touch();
-        for (_, list) in self.chains_mut() {
-            crate::project_file::change_impulse_files(list, change);
-        }
     }
 
     /// The device with the ID `id`, for a change.

@@ -5,7 +5,6 @@
 //! never waits for the disk.
 
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use eframe::egui::{self, Align2, ComboBox, Label, Rect, RichText, Ui, pos2, vec2};
 use sounder_ui::cell::value_text;
@@ -16,9 +15,10 @@ use super::mixer::cut_text;
 use super::text::label_font;
 use super::theme::Palette;
 use super::ui_driver::person_only;
+use super::work::Work;
 use crate::controller::Controller;
 use crate::project_io::archive::{Listing, Source, Version, VersionCheck, check_version};
-use crate::project_io::local_time_text;
+use crate::project_io::{local_time_text, size_text};
 use crate::settings::ARCHIVE_LIMITS;
 
 /// The title of the window.
@@ -66,47 +66,6 @@ pub enum VersionsClick {
 enum Question {
     Delete(PathBuf, String),
     Empty,
-}
-
-/// The result of a worker thread, or the way to it.
-#[derive(Debug)]
-enum Work<T> {
-    Runs(Receiver<T>),
-    Done(T),
-}
-
-impl<T: Send + 'static> Work<T> {
-    fn start(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
-        let (sender, receiver) = mpsc::channel();
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            // The window can be closed.
-            let _ = sender.send(work());
-            ctx.request_repaint();
-        });
-        Self::Runs(receiver)
-    }
-
-    /// Take the result when it is there. Tells if the work stopped without a result.
-    fn poll(&mut self) -> bool {
-        let Self::Runs(receiver) = self else {
-            return false;
-        };
-        match receiver.try_recv() {
-            Ok(result) => {
-                *self = Self::Done(result);
-                false
-            }
-            Err(error) => error == TryRecvError::Disconnected,
-        }
-    }
-
-    fn result(&self) -> Option<&T> {
-        match self {
-            Self::Runs(_) => None,
-            Self::Done(result) => Some(result),
-        }
-    }
 }
 
 /// The selected version with the facts of a full read.
@@ -547,16 +506,6 @@ fn check_text(check: Option<&Result<VersionCheck, String>>) -> (String, Option<S
     }
 }
 
-/// Give a size for people, for example "1.4 MB".
-fn size_text(bytes: u64) -> String {
-    let kilobytes = bytes as f64 / 1_000.0;
-    if kilobytes < 999.5 {
-        format!("{:.0} KB", kilobytes.ceil())
-    } else {
-        format!("{:.1} MB", kilobytes / 1_000.0)
-    }
-}
-
 /// Give the size limit `limit` (in megabytes) for people.
 fn limit_text(limit: u32) -> String {
     if limit >= 1_000 {
@@ -571,11 +520,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_are_short() {
-        assert_eq!(size_text(0), "0 KB");
-        assert_eq!(size_text(1), "1 KB");
-        assert_eq!(size_text(999_600), "1.0 MB");
-        assert_eq!(size_text(123_456_789), "123.5 MB");
+    fn the_limits_are_short() {
         let limits = ARCHIVE_LIMITS.map(limit_text);
         assert_eq!(limits[0], "100 MB");
         assert_eq!(limits[ARCHIVE_LIMITS.len() - 1], "5 GB");

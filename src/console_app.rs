@@ -67,6 +67,11 @@ pub fn run(mut controller: Controller) {
         controller.wait_export(false);
         print_notices(&mut controller);
     }
+    if controller.pack_progress().is_some() {
+        say!("Waiting for the packed project.");
+        controller.wait_pack(false);
+        print_notices(&mut controller);
+    }
     controller.shutdown();
 }
 

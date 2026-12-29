@@ -62,6 +62,58 @@
     }
   },
   {
+    "name": "project_pack",
+    "description": "Write the project and all its audio files into one ZIP file, to send it to another person or to keep it. The project and its files do not change, and an existing file is never replaced. The plugins of other makers are not in the file: `plugins` names them. Sends progress messages when the request has a progress token, and stops when the request is cancelled. Answer `result`: `packed` (the path), `bytes`, `files` (the number of audio files), `missing_files`, `plugins`, `plugins_with_paths` (plugins whose saved settings have a path of this computer: tell the user), `warnings`.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `project_pack`.",
+      "properties": {
+        "path": {
+          "description": "The new file (`.zip`). The project in the file gets the same name. A relative path is in the project folder (or the agent folder of a new project).",
+          "type": "string"
+        },
+        "skip_missing": {
+          "default": false,
+          "description": "Write the file also if audio files of the project are missing. Without it, missing files give an error that names them.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "PackArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "project_unpack",
+    "description": "Make a project folder from a packed project (a file of `project_pack`). The folder is new: no existing file changes. The open project stays open: call `project_open` with `project` to open the new one. A file that is damaged or not safe gives an error and leaves no folder. Answer `result`: `project` (the path of the project file), `files` (the number of audio files), `missing_files`, `plugins` (the plugins of other makers that the project needs).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `project_unpack`.",
+      "properties": {
+        "folder": {
+          "description": "The folder that gets the new project folder. Leave it out for the folder of the packed project.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "description": "The packed project (`.zip`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "title": "UnpackArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "versions_list",
     "description": "List the versions of the open project, or of another project file, the newest first. Sounder writes a version at a save, at a close, while a person works and before a large step. You cannot delete or name a version. Answer `result`: `items` (list of `version`, `time`, `reason`, `name`, `project`, `bytes`, `tracks`, `tempo`, `saved`).",
     "inputSchema": {

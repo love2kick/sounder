@@ -1,7 +1,6 @@
 //! The list of the versions: of the archive and of older Sounders. Open and check a version.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use sounder_model::project_file::ProjectId;
 use sounder_model::{LoadedProject, ProjectFile};
@@ -261,19 +260,10 @@ pub fn read_version(path: &Path, folder: Option<&Path>) -> Result<Opened, String
 pub fn check_version(path: &Path, folder: Option<&Path>) -> Result<VersionCheck, String> {
     let (file, facts) = parse_version(path)?;
     let base = base_of(facts.as_ref(), folder);
-    let found = Mutex::new(Vec::new());
-    file.into_project_with(base.as_deref(), &|file| {
-        let file = program_folder::present(file);
-        if let Ok(mut found) = found.lock()
-            && !found.contains(&file)
-        {
-            found.push(file.clone());
-        }
-        file
-    });
-    let mut missing = found.into_inner().unwrap_or_default();
+    let loaded = file.into_project_with(base.as_deref(), &program_folder::present);
+    let mut missing = loaded.project.files();
     let files = missing.len();
-    missing.retain(|file| !file.exists());
+    missing.retain(|file| !file.is_file());
     Ok(VersionCheck { files, missing })
 }
 

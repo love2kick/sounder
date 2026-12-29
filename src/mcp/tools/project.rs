@@ -1,6 +1,7 @@
 //! The tools of the project, the undo history and the transport.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -10,12 +11,13 @@ use sounder_model::MAX_BARS;
 use super::project_info::project_info;
 use crate::console;
 use crate::controller::Controller;
-use crate::mcp::agent::Files;
+use crate::mcp::agent::{Agent, Files};
 use crate::mcp::args::NoArgs;
+use crate::mcp::ears;
 use crate::mcp::paths::{AgentPath, agent_dir, unix_seconds};
 use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
 use crate::project_io::archive::{Version, check_version, find_version};
-use crate::project_io::local_time_text;
+use crate::project_io::{ExportProgress, PackRequest, local_time_text, unpack};
 
 /// Give the tools of this module.
 pub(super) fn tools() -> Vec<Tool> {
@@ -62,6 +64,24 @@ pub(super) fn tools() -> Vec<Tool> {
             paths: &["path"],
             effect: Effect::Edits,
             body: Body::now(|agent, c, args: SaveArgs| save(&agent.files, c, args)),
+        },
+        Tool {
+            name: "project_pack",
+            about: "Write the project and all its audio files into one ZIP file, to send it to another person or to keep it. The project and its files do not change, and an existing file is never replaced. The plugins of other makers are not in the file: `plugins` names them. Sends progress messages when the request has a progress token, and stops when the request is cancelled.",
+            answer: "`packed` (the path), `bytes`, `files` (the number of audio files), `missing_files`, `plugins`, `plugins_with_paths` (plugins whose saved settings have a path of this computer: tell the user), `warnings`",
+            transport: Transport::Never,
+            paths: &["path"],
+            effect: Effect::Listens,
+            body: Body::worker(pack_project),
+        },
+        Tool {
+            name: "project_unpack",
+            about: "Make a project folder from a packed project (a file of `project_pack`). The folder is new: no existing file changes. The open project stays open: call `project_open` with `project` to open the new one. A file that is damaged or not safe gives an error and leaves no folder.",
+            answer: "`project` (the path of the project file), `files` (the number of audio files), `missing_files`, `plugins` (the plugins of other makers that the project needs)",
+            transport: Transport::Never,
+            paths: &["path", "folder"],
+            effect: Effect::Reads,
+            body: Body::worker(unpack_project),
         },
         Tool {
             name: "versions_list",
@@ -119,6 +139,59 @@ pub(super) fn tools() -> Vec<Tool> {
     ]
 }
 
+/// Prepare `project_pack`: a worker thread writes the file.
+fn pack_project(
+    agent: &mut Agent,
+    c: &mut Controller,
+    args: PackArgs,
+    progress: Arc<ExportProgress>,
+) -> Result<ears::Task, String> {
+    let request = PackRequest {
+        path: agent.files.path(c, &args.path)?,
+        skip_missing: args.skip_missing,
+        replace: false,
+    };
+    let pack = c.pack_task(request, progress);
+    Ok(Box::new(move || {
+        let packed = pack()?;
+        let facts = packed.facts;
+        let answer = json!({
+            "packed": packed.path,
+            "bytes": packed.size,
+            "files": facts.files,
+            "missing_files": facts.missing,
+            "plugins": facts.plugins,
+            "plugins_with_paths": facts.plugins_with_paths,
+            "warnings": packed.warnings,
+        });
+        Ok((answer, ears::Pictures::new()))
+    }))
+}
+
+/// Prepare `project_unpack`: a worker thread makes the folder.
+fn unpack_project(
+    agent: &mut Agent,
+    c: &mut Controller,
+    args: UnpackArgs,
+    progress: Arc<ExportProgress>,
+) -> Result<ears::Task, String> {
+    let path = agent.files.path(c, &args.path)?;
+    let folder = match &args.folder {
+        Some(folder) => agent.files.path(c, folder)?,
+        None => path.parent().map(Into::into).unwrap_or_default(),
+    };
+    Ok(Box::new(move || {
+        let unpacked = unpack(&path, &folder, &progress)?;
+        let answer = json!({
+            "project": unpacked.project,
+            "files": unpacked.files,
+            "missing_files": unpacked.missing,
+            "plugins": unpacked.plugins,
+        });
+        Ok((answer, ears::Pictures::new()))
+    }))
+}
+
 /// A file path.
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -133,6 +206,27 @@ pub struct PathArgs {
 pub struct SaveArgs {
     /// The new path of the project file (`.sounder`). Leave it out to save to the current file.
     pub path: Option<AgentPath>,
+}
+
+/// The input of `project_pack`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PackArgs {
+    /// The new file (`.zip`). The project in the file gets the same name. A relative path is in the project folder (or the agent folder of a new project).
+    pub path: AgentPath,
+    /// Write the file also if audio files of the project are missing. Without it, missing files give an error that names them.
+    #[serde(default)]
+    pub skip_missing: bool,
+}
+
+/// The input of `project_unpack`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnpackArgs {
+    /// The packed project (`.zip`).
+    pub path: AgentPath,
+    /// The folder that gets the new project folder. Leave it out for the folder of the packed project.
+    pub folder: Option<AgentPath>,
 }
 
 /// The input of `versions_list`.

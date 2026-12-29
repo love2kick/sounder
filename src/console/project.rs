@@ -9,7 +9,7 @@ use super::export::parse_export;
 use super::{Access, Line, Subject};
 use crate::controller::Controller;
 use crate::project_io::archive::find_version;
-use crate::project_io::{ExportRequest, local_time_text};
+use crate::project_io::{ExportRequest, PackRequest, local_time_text};
 
 /// The help lines of the templates.
 pub(super) const HELP_TEMPLATES: &str = "  templates           Show the project templates.
@@ -29,6 +29,9 @@ pub(super) const HELP: &str = "  save [PATH]         Save the project, or save i
   open <PATH>         Open a project file.
   new                 Start a new empty project.
   collect <PATH>      Copy all audio files into the `audio` folder next to PATH, then save to PATH.
+  pack <PATH>         Write the project and all its audio files into one ZIP file.
+  packanyway <PATH>   Do the same without the audio files that are missing.
+  unpack <PATH>       Make a project folder from a packed project, next to its file.
 ";
 
 /// The help lines of the missing files and the autosave.
@@ -56,6 +59,10 @@ pub enum ProjectCommand {
     New,
     /// Copy the audio files next to the project, then save to the path.
     Collect(PathBuf),
+    /// Write the project and its audio files into one file. `true`: also if files are missing.
+    Pack(PathBuf, bool),
+    /// Make a project folder from a packed project.
+    Unpack(PathBuf),
     /// Render the arrangement to WAV.
     Export(ExportRequest),
     /// Show the missing files.
@@ -102,6 +109,9 @@ impl Subject for ProjectCommand {
         "save",
         "open",
         "collect",
+        "pack",
+        "packanyway",
+        "unpack",
         "relink",
         "export",
     ];
@@ -122,6 +132,20 @@ impl Subject for ProjectCommand {
                 return Err("`collect` needs a path.".into());
             }
             return Ok(Some(Self::Collect(PathBuf::from(path))));
+        }
+        for (word, command) in [
+            (
+                "pack",
+                (|path| Self::Pack(path, false)) as fn(PathBuf) -> Self,
+            ),
+            ("packanyway", |path| Self::Pack(path, true)),
+            ("unpack", Self::Unpack),
+        ] {
+            match path_after(line.text, word) {
+                Some(path) if path.is_empty() => return Err(format!("`{word}` needs a path.")),
+                Some(path) => return Ok(Some(command(PathBuf::from(path)))),
+                None => {}
+            }
         }
         if let Some(rest) = path_after(line.text, "relink") {
             return parse_relink(&rest).map(Some);
@@ -179,6 +203,16 @@ impl Subject for ProjectCommand {
                 Ok(())
             }
             Self::Collect(path) => controller.collect_and_save(path).map(|_| ()),
+            Self::Pack(path, skip_missing) => controller.start_pack(PackRequest {
+                path,
+                skip_missing,
+                replace: false,
+            }),
+            Self::Unpack(path) => {
+                let path = std::path::absolute(&path).unwrap_or(path);
+                let folder = path.parent().map(Into::into).unwrap_or_default();
+                controller.start_unpack(path, folder)
+            }
             Self::Export(request) => controller.start_export(request),
             Self::Missing => show_missing(controller),
             Self::Relink(number, path) => relink(controller, number, path),
@@ -208,9 +242,11 @@ impl Subject for ProjectCommand {
 
     fn access(&mut self) -> Access<'_> {
         match self {
-            Self::Open(path) | Self::Collect(path) | Self::Relink(_, path) => {
-                Access::Paths(vec![path])
-            }
+            Self::Open(path)
+            | Self::Collect(path)
+            | Self::Relink(_, path)
+            | Self::Pack(path, _)
+            | Self::Unpack(path) => Access::Paths(vec![path]),
             Self::Save(path) => path
                 .as_mut()
                 .map_or(Access::Free, |path| Access::Paths(vec![path])),

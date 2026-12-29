@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
+use sounder_core::file_name;
 
 use super::SounderApp;
 use super::dialogs::DialogTarget;
@@ -12,6 +13,7 @@ use crate::gui::file::{
     Answer, BrokenAnswer, ExportClick, ExportStatus, FileRequest, MissingAnswer, Pending,
 };
 use crate::gui::midi::MidiPorts;
+use crate::gui::pack_window::PackClick;
 use crate::gui::versions::VersionsClick;
 use crate::project_io::ExportRequest;
 
@@ -55,6 +57,8 @@ impl SounderApp {
                     then: None,
                 },
             ),
+            FileRequest::Pack => self.file.pack.show_now(ctx, controller.pack_source()),
+            FileRequest::OpenPacked => self.dialog.open(ctx, DialogTarget::OpenPacked),
             FileRequest::ExportWindow => self.file.export.open = true,
             FileRequest::NewFromTemplate(path) => {
                 self.ask_unsaved(ctx, controller, Pending::Template(path));
@@ -145,6 +149,7 @@ impl SounderApp {
         if let Some(click) = self.file.versions.show(ctx, controller, limit) {
             self.versions_click(ctx, controller, click);
         }
+        self.pack_window(ctx, controller);
         if let Some(name) = file::template_window(ctx, &mut self.file.template_name)
             && let Err(text) = controller.save_template(&name)
         {
@@ -157,6 +162,28 @@ impl SounderApp {
             }
         }
         self.start_questions(ctx, controller);
+    }
+
+    /// Show the window "Packed project", and open the project of a packed project.
+    fn pack_window(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+        match self.file.pack.show(ctx, controller.pack_progress()) {
+            Some(PackClick::Choose { skip_missing }) => {
+                let name = match file_name::safe(controller.project_name(), '_') {
+                    empty if empty.is_empty() => "song".to_owned(),
+                    name => name,
+                };
+                let target = DialogTarget::PackProject { name, skip_missing };
+                self.dialog.open(ctx, target);
+            }
+            Some(PackClick::Cancel) => controller.cancel_pack(),
+            None => {}
+        }
+        // Another question about unsaved changes comes first.
+        if self.file.pending.is_none()
+            && let Some(project) = controller.take_unpacked()
+        {
+            self.ask_unsaved(ctx, controller, Pending::Open(Some(project)));
+        }
     }
 
     /// Do what a click in the window "Versions" asks for.

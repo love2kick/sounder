@@ -1,12 +1,12 @@
 //! The dialog of the system for each kind of file. A dialog blocks its thread.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use sounder_model::PROJECT_EXTENSION;
 
 use super::dialogs::DialogTarget;
 use crate::gui::actions::AUDIO_EXTENSIONS;
-use crate::project_io::{ExportContent, ExportRequest};
+use crate::project_io::{ExportContent, ExportRequest, PACKED_EXTENSION};
 
 /// Show the dialog for `target` and wait. Give the files, or `None` after "Cancel".
 pub(super) fn choose_files(target: &DialogTarget) -> Option<Vec<PathBuf>> {
@@ -17,6 +17,12 @@ pub(super) fn choose_files(target: &DialogTarget) -> Option<Vec<PathBuf>> {
         DialogTarget::Zones(..) => return zone_files(),
         DialogTarget::OpenProject => project().set_title("Open a project").pick_file(),
         DialogTarget::SaveProject { collect, .. } => new_project_file(*collect),
+        DialogTarget::PackProject { name, .. } => packed()
+            .set_title("Pack the project into one file")
+            .set_file_name(format!("{name}.{PACKED_EXTENSION}"))
+            .save_file(),
+        DialogTarget::OpenPacked => packed().set_title("Open a packed project").pick_file(),
+        DialogTarget::PackedFolder(file) => packed_folder(file),
         DialogTarget::Export(request) => export_file(request),
         DialogTarget::Relink(old) => audio()
             .set_title(format!("Find {}", old.display()))
@@ -50,6 +56,21 @@ pub(super) fn choose_files(target: &DialogTarget) -> Option<Vec<PathBuf>> {
 /// A dialog for project files.
 fn project() -> rfd::FileDialog {
     rfd::FileDialog::new().add_filter("Sounder project", &[PROJECT_EXTENSION])
+}
+
+/// A dialog for packed projects.
+fn packed() -> rfd::FileDialog {
+    rfd::FileDialog::new().add_filter("Packed project", &[PACKED_EXTENSION])
+}
+
+/// Ask for the folder in which the project of the packed project `file` gets its own folder.
+fn packed_folder(file: &Path) -> Option<PathBuf> {
+    let dialog =
+        rfd::FileDialog::new().set_title("Choose a place: the project gets a new folder there");
+    match file.parent() {
+        Some(folder) => dialog.set_directory(folder).pick_folder(),
+        None => dialog.pick_folder(),
+    }
 }
 
 /// A dialog for audio files.

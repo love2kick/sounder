@@ -93,6 +93,7 @@ mod monitor;
 mod multiband_panel;
 mod notes;
 mod open_event;
+mod pack_window;
 mod palette;
 mod panel_parts;
 mod panel_window;
@@ -156,6 +157,7 @@ mod wave_editor;
 mod window_state;
 #[cfg(test)]
 mod window_tests;
+mod work;
 mod zone_waves;
 mod zones_page;
 

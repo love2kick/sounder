@@ -28,8 +28,8 @@ impl Controller {
         &self.file.audio.missing
     }
 
-    /// Copy all audio files of the project, also the impulse files, into the `audio` folder next to
-    /// `path`, then save the project to `path`. The source files do not change.
+    /// Copy all audio files of the project (see [`sounder_model::Project::files`]) into the `audio`
+    /// folder next to `path`, then save the project to `path`. The source files do not change.
     ///
     /// # Errors
     ///
@@ -39,7 +39,9 @@ impl Controller {
         let path = project_io::with_project_extension(path);
         file_name::check_path(&path)?;
         let folder = path.parent().unwrap_or(Path::new(".")).join("audio");
-        let files = project_io::used_files(&self.project);
+        // The sample zones of a running plugin can be newer than those of the project.
+        self.store_plugin_states();
+        let files = self.project.files();
         let (copied, errors) = project_io::copy_files(&files, &folder);
         for error in errors {
             self.notice(NoticeKind::Error, error);
@@ -47,6 +49,8 @@ impl Controller {
         let count = copied.len();
         self.copy_impulse_audio(&copied);
         self.apply_everywhere(|project| project_io::replace_files(project, &copied));
+        // The save takes the paths of the zones from the plugins that run.
+        self.sync_plugin_zones();
         let saved = self.save_project(Some(path))?;
         self.notice(
             NoticeKind::Info,
@@ -62,7 +66,9 @@ impl Controller {
     /// Gives a message if the audio output does not run.
     pub fn relink(&mut self, old: &Path, new: PathBuf) -> Result<(), String> {
         let paths = HashMap::from([(old.to_owned(), new.clone())]);
+        self.store_plugin_states();
         self.apply_everywhere(|project| project_io::replace_files(project, &paths));
+        self.sync_plugin_zones();
         self.file.audio.missing.retain(|f| f != old);
         let samples = self.samples_of(&new);
         self.start_project_import(new.clone(), ImportKind::Open)?;

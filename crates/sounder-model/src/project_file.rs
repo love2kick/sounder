@@ -206,7 +206,7 @@ pub use file_types::{
 };
 pub use id::{ProjectId, file_version};
 pub use migrate::migrate;
-pub(crate) use paths::change_impulse_files;
+pub(crate) use paths::{change_impulse_files, plugin_paths};
 pub use paths::{change_rack_files, relative_path, resolve_path};
 pub use read::LoadedProject;
 pub use write::write_atomic;

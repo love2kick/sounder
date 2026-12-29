@@ -17,6 +17,7 @@ mod channel;
 mod clips;
 mod copies;
 mod devices;
+mod files;
 mod groups;
 mod ids;
 mod lanes;

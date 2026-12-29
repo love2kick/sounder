@@ -59,7 +59,7 @@ works inside.
   surfaces.
 - **Projects**: project files with versions and migration, autosave and
   recovery, an archive of versions (at each save and close, while you work, before large steps),
-  templates, track presets, collect.
+  templates, track presets, collect, a packed project (one file with the project and its audio) to send to other people.
 - **Export**: WAV, FLAC and MP3, with dither, bar ranges, stems, session
   clips and a loudness target with a true peak limit. An offline render with the worker pool.
 - **Window**: three themes (Dark, Light, High contrast), lines that move with

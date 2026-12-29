@@ -22,6 +22,7 @@ use sounder_test_dir::TestDir;
 
 mod effects;
 mod limits;
+mod packed;
 mod song;
 mod support;
 mod tracks;

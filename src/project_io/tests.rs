@@ -15,7 +15,7 @@ use super::autosave_lock::{
 use super::backups::{
     backups, backups_dir, replace_copies, replace_copy_project, stamp, stamp_parts,
 };
-use super::collect::{copy_files, free_name, replace_files, used_files};
+use super::collect::{copy_files, free_name, replace_files};
 use super::export::{EXPORT_CANCELLED, ExportContext, ExportProgress, Exporter, export_in};
 use super::export_jobs::{range_ticks, session_jobs, stem_path};
 use super::export_render::decoded_loudness;
@@ -183,7 +183,7 @@ fn the_versions_of_older_sounders_are_found() {
 
 /// D223: "Collect and save" takes the impulse files of all channels too.
 #[test]
-fn used_files_and_replace_files_see_the_impulses() {
+fn the_file_list_and_replace_files_see_the_impulses() {
     let mut project = Project::new();
     let track = project.add_track("a");
     let bus = project.add_return("Hall");
@@ -200,10 +200,10 @@ fn used_files_and_replace_files_see_the_impulses() {
             .unwrap();
         project.device_mut(id).unwrap().impulse = Some(old.clone());
     }
-    assert_eq!(used_files(&project), std::slice::from_ref(&old));
+    assert_eq!(project.files(), std::slice::from_ref(&old));
     let new = PathBuf::from("/y/hall.wav");
     replace_files(&mut project, &HashMap::from([(old, new.clone())]));
-    assert_eq!(used_files(&project), [new]);
+    assert_eq!(project.files(), [new]);
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn project_extension_is_added_once() {
 }
 
 #[test]
-fn used_files_and_replace_files_see_the_take_lanes() {
+fn the_file_list_and_replace_files_see_the_take_lanes() {
     // D37: collect and relink read only the clips of the main lane.
     use sounder_model::{MidiArrangementClip, MidiClip, TimelineContent};
 
@@ -267,10 +267,10 @@ fn used_files_and_replace_files_see_the_take_lanes() {
         .unwrap();
     let (_, clip) = project.remove_clip(id).unwrap();
     project.add_take(track, &[clip]).unwrap();
-    assert_eq!(used_files(&project), [PathBuf::from("/x/take.wav")]);
+    assert_eq!(project.files(), [PathBuf::from("/x/take.wav")]);
     let paths = HashMap::from([(PathBuf::from("/x/take.wav"), PathBuf::from("/y/take.wav"))]);
     replace_files(&mut project, &paths);
-    assert_eq!(used_files(&project), [PathBuf::from("/y/take.wav")]);
+    assert_eq!(project.files(), [PathBuf::from("/y/take.wav")]);
 }
 
 #[test]

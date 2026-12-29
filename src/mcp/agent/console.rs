@@ -7,15 +7,15 @@ use serde_json::{Map, Value, json};
 
 use super::{Agent, PERSON_PLAYS, Started};
 use crate::console::{self, Access, BrowserFolders, ConsoleCommand, ProjectCommand};
-use crate::controller::Controller;
+use crate::controller::{Controller, packed_text, unpacked_text};
 use crate::mcp::args::input;
 use crate::mcp::ears;
 use crate::mcp::tools::console::ConsoleArgs;
-use crate::project_io::{ExportProgress, ExportRequest};
+use crate::project_io::{ExportProgress, ExportRequest, PackRequest, unpack};
 
 impl Agent {
-    /// Run a console line. Paths must be in the allowed folders. No plugin scan. An `export`
-    /// gives a task for a worker thread: its answer comes when the file is done.
+    /// Run a console line. Paths must be in the allowed folders. No plugin scan. `export`,
+    /// `pack` and `unpack` give a task for a worker thread: the answer comes when the file is done.
     pub(super) fn console(
         &mut self,
         c: &mut Controller,
@@ -27,6 +27,24 @@ impl Agent {
             None => Ok(Started::Answer(json!(""))),
             Some(ConsoleCommand::Project(ProjectCommand::Export(request))) => {
                 export(c, request, progress).map(Started::Task)
+            }
+            Some(ConsoleCommand::Project(ProjectCommand::Pack(path, skip_missing))) => {
+                let request = PackRequest {
+                    path,
+                    skip_missing,
+                    replace: false,
+                };
+                let pack = c.pack_task(request, progress);
+                Ok(Started::Task(Box::new(move || {
+                    Ok((json!(packed_text(&pack()?)), ears::Pictures::new()))
+                })))
+            }
+            Some(ConsoleCommand::Project(ProjectCommand::Unpack(path))) => {
+                Ok(Started::Task(Box::new(move || {
+                    let folder = path.parent().unwrap_or(&path);
+                    let unpacked = unpack(&path, folder, &progress)?;
+                    Ok((json!(unpacked_text(&unpacked)), ears::Pictures::new()))
+                })))
             }
             Some(command) => {
                 let (result, printed) = crate::console_out::capture(|| command.run(c));

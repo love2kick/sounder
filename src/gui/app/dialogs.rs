@@ -16,7 +16,7 @@ use crate::gui::actions::{
 };
 use crate::gui::file::Pending;
 use crate::gui::monitor::MonitorAction;
-use crate::project_io::ExportRequest;
+use crate::project_io::{self, ExportRequest, PackRequest};
 
 /// What a file dialog is for.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +49,17 @@ pub(in crate::gui) enum DialogTarget {
         /// The action after the save.
         then: Option<Pending>,
     },
+    /// The new file of a packed project.
+    PackProject {
+        /// The name of the project, for the name of the file.
+        name: String,
+        /// Pack the project without the missing audio files.
+        skip_missing: bool,
+    },
+    /// A packed project to open.
+    OpenPacked,
+    /// The folder for the project of this packed project.
+    PackedFolder(PathBuf),
     /// The WAV file of an export with these settings.
     Export(ExportRequest),
     /// A new file for a missing file.
@@ -182,6 +193,21 @@ impl SounderApp {
             DialogTarget::SaveProject { collect, then } => self
                 .save_project_to(ctx, controller, first, collect, then)
                 .map(|()| None),
+            DialogTarget::PackProject { skip_missing, .. } => {
+                // The dialog asked about this file, but not about a name that gets the extension.
+                let replace = project_io::has_packed_extension(&first);
+                let request = PackRequest {
+                    path: first,
+                    skip_missing,
+                    replace,
+                };
+                controller.start_pack(request).map(|()| None)
+            }
+            DialogTarget::OpenPacked => {
+                self.dialog.open(ctx, DialogTarget::PackedFolder(first));
+                Ok(None)
+            }
+            DialogTarget::PackedFolder(file) => controller.start_unpack(file, first).map(|()| None),
             DialogTarget::Export(request) => {
                 let path = first.with_extension(request.file_type.extension());
                 let request = ExportRequest { path, ..request };

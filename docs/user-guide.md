@@ -7155,10 +7155,12 @@ The File menu (in the window) and the shortcuts:
 | New from template   |              | Start a new project from a template. See "Templates" below. |
 | New                 | Ctrl+N       | Start a new project: from the template "Default" if it exists, else empty. |
 | Open…               | Ctrl+O       | Open a project file. |
+| Open packed project… |             | Open a project that a person sent as one ZIP file. See "Packed projects" below. |
 | Open recent         |              | Open one of the last 8 projects. |
 | Save                | Ctrl+S       | Save the project. A project without a file asks for a file. |
 | Save as…            | Ctrl+Shift+S | Save the project to a new file. |
-| Collect and save…   |              | Copy all audio files (also of the take lanes, the samples and the impulse files) into the `audio` folder next to the new project file, then save. The source files do not change. |
+| Collect and save…   |              | Copy all audio files (also of the take lanes, the samples, the zones of the Workstation, the impulse files and the originals of frozen tracks) into the `audio` folder next to the new project file, then save. The source files do not change. |
+| Pack into one file… |              | Write the project and all its audio files into one ZIP file. See "Packed projects" below. |
 | Save as template…   |              | Save the project as a template. See "Templates" below. |
 | Versions…           |              | List the versions of the project and open one as a copy. See "Versions" below. |
 | Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV, FLAC or MP3. |
@@ -7201,6 +7203,63 @@ Autosave and recovery:
   menu on macOS (Cmd+Q), with a closed terminal, and with a stop signal on Linux and
   macOS. The next start offers the recovery. Windows gives a program about 5 seconds: if
   the autosave needs longer, the last autosave stays.
+
+Packed projects:
+
+A packed project is one ZIP file with a project and all its audio files. Use it to send a project
+to another person, to move it to another computer or to keep it. It is a normal `.zip` file: each
+system opens it without Sounder, and mail and chat programs accept it.
+
+![The window "Packed project"](images/guide-packed-project.png)
+*The window "Packed project".*
+
+To pack the open project:
+
+1. Click File → "Pack into one file…". The window shows the number and the size of the audio
+   files, the missing files and the plugins that the other computer needs.
+2. Click "Choose the file…" and give a name. If audio files are missing, the button is "Pack
+   without the missing files…".
+3. The window shows the progress. "Cancel" stops the work and leaves no file.
+
+Sounder packs the project as it is in the window, also with unsaved changes. The project, its file
+and the audio files do not change. Before the file gets its name, Sounder reads it again and checks
+each part.
+
+To open a packed project:
+
+1. Click File → "Open packed project…" and choose the ZIP file.
+2. Choose a folder. The project gets a new folder there, with the name of the project. If the name
+   exists, the new folder gets a number (`Song 2`). No existing file changes.
+3. Sounder opens the project from the new folder.
+
+What is in the file:
+
+```text
+Song/Song.sounder        the project
+Song/audio/kick.wav      the audio files, byte for byte
+```
+
+- All audio files of the project are in it: clips, take lanes, clip slots, samples, drum kits, zones of the
+  Workstation, impulse files, and the files of the originals of frozen tracks. Two files with the
+  same name get different names (`kick-2.wav`).
+- The whole project file is in it, with things that you do not hear: your text notes, the names of your last
+  edits, the names of all tracks and clips, muted parts, and the names of the MIDI ports of
+  your mappings. Read the notes before you send the file.
+- The paths of your computer are not in it. Paths to the audio files are relative. If a note or a
+  name has a path with your home folder, the user name becomes `~`.
+- Plugins of other makers and their files are not in it. The window names the plugins that the
+  project needs. Install them on the other computer. The synths of Sounder need nothing.
+- The saved settings of a plugin of another maker are in it without a change. If they have a path of
+  your computer, the window tells the name of the plugin before you write the file.
+- The versions of the project, renders and exports are not in it.
+
+A packed project can come from a person that you do not know. Sounder takes only the project file and the audio
+files of the project out of it, runs nothing and writes only into the new folder. It refuses a file with unsafe
+names or links, with more than 10 000 files, or with unpacked files that are much larger than the ZIP
+file (1 GB and 20 times its size). If the file is damaged or a part is missing, a message tells it and no folder stays.
+
+The opened project is a new project with its own [versions](#11-projects-and-export): your project and
+the project of the other person do not mix in the archive.
 
 File names:
 
@@ -8060,6 +8119,9 @@ Project:
 | `savetemplate <NAME>`      | Save the project as a template. `Default` starts each new project. |
 | `template <N>`             | Start a new project from template N.                      |
 | `collect <PATH>`           | Copy all audio files into the `audio` folder next to PATH, then save to PATH. |
+| `pack <PATH>`              | Write the project and all its audio files into one ZIP file. An existing file does not change: give another name. The work runs in the background. |
+| `packanyway <PATH>`        | Do the same without the audio files that are missing.     |
+| `unpack <PATH>`            | Make a project folder from a packed project, next to its file. The message tells the project file for `open`. |
 | `export [wav\|flac\|mp3] [16\|24\|32f] [128\|192\|256\|320\|v0\|v2] [44.1k\|48k] [all\|loop\|A-B] [dither] [tail=SECONDS] [stems\|session] [title=T] [artist=A] [album=B] [margin=DB] [lufs=LUFS] [tp=DBTP] <PATH>` | Render to WAV, FLAC or MP3 (from the file type word or the extension of PATH). A bit rate or a sample rate word without a file type gives MP3. MP3 uses 320 kbps and 44.1 kHz if not set. The sample rate words are for MP3 only. WAV and FLAC files use the sample rate of the audio engine. Put a tag with spaces in quotes: `artist="The Band"`. Example: `export mp3 320 "song.mp3"`. The answer of an MP3 export gives the true peak of the decoded MP3. `margin=0.5` sends the mix 0.5 dB lower into the encoder (0 to 6 dB). `A-B` is a bar range, `dither` adds TPDF dither, `stems` makes one file for each track, `session` one file for each session clip. The defaults are 24-bit, all and a tail of 2 seconds. The export runs in the background. When the console input closes, Sounder waits for the end of the export. The `console` tool of an agent answers when the file is done. |
 | `missing`                  | Show the files that the last load did not find.           |
 | `relink <N> <PATH>`        | Use another file for missing file N.                      |
@@ -8257,6 +8319,7 @@ during the call. The description of each tool names the main fields of
 |------|----------|
 | `project_info` | Read the project: the `source` that plays (`arrangement` or `session`), tempo, tracks, devices, clips, scenes, undo history. The `kind` of a track is `midi`, `audio` or `group`. `audio_buffers` lists the decoded audio in memory: each buffer one time, with its file, the number of clips, slots and samples that use it (`uses`) and its size in MB. |
 | `project_new`, `project_open`, `project_save` | Make, open and save projects. |
+| `project_pack`, `project_unpack` | Write the project and all its audio files into one ZIP file, and make a project folder from such a file. An agent never replaces a file. |
 | `versions_list`, `version_open` | List the versions of the open project or of a project file in an allowed folder, and open one as a copy. An agent cannot name or delete a version, or empty the archive. |
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |

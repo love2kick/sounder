@@ -47,7 +47,7 @@ pub fn relative_path(file: &Path, base: Option<&Path>) -> PathBuf {
 
 /// Give `plugin` with the sample file paths of its state (the zones of
 /// Workstation, see [`sounder_core::zones`]) changed by `change`.
-pub(super) fn plugin_paths(
+pub(crate) fn plugin_paths(
     plugin: Option<PluginRef>,
     change: impl Fn(&Path) -> PathBuf,
 ) -> Option<PluginRef> {

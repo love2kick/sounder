@@ -915,6 +915,34 @@ limit: a first test with `alsa:null` (a device that never waits) got
   `version_open` give only versions whose project file is in an allowed folder.
 - Tests: `Controller` has no archive until `start_archive` (the program) or `use_archive` (a test).
 
+## The packed project
+
+`src/project_io/packed.rs` and `packed/` write and open one file with a project and its audio.
+
+- The format is a plain ZIP file (`zip` crate) with the ending `.zip`. An own ending would need a
+  Sounder to look into it, and mail programs refuse unknown files. The project text is deflated.
+  The audio is stored without a change. A file over 4 GB uses ZIP64.
+- `Project::files` (`crates/sounder-model/src/project/files.rs`) is the one list of the files of a
+  project. "Collect and save", the pack and the check of a version use it. `Project::change_files`
+  changes the same places. A test compares the list with the paths that the reader of a project file finds: a new place in the
+  file that the list does not have fails there.
+- `PackSource` is a copy of the project with shared audio. The window thread makes it
+  (`Controller::pack_source`), a worker thread does all other work.
+- `private_paths.rs` works on the finished text of the project file, so it reaches each name and note. It leaves long runs of
+  Base64 text: they are states of plugins. `has_private_path` looks into the states of plugins
+  of other makers, and the window warns.
+- Write: a temporary file next to the target, a sync, a full read with the checksums, then a rename.
+- Open: `read.rs` trusts nothing. It checks all names before the first write, takes only the files
+  that the project uses, counts the bytes, and refuses a project with a path outside its folder. The files go into a
+  temporary folder, which gets its name at the end.
+- The packed file has no project ID, and each open gives a new one. The two projects go apart: with one
+  ID their versions would mix. The ID of an old project is a hash of its path. And a file from another person
+  must not join the versions of a project of this person.
+- `src/controller/project/packed.rs` has the job of the window and the console. The MCP tools
+  `project_pack` and `project_unpack` run the same functions on the worker threads of the agent.
+- `Controller::collect_and_save` loads the new paths into each running Workstation: its state has the paths of its zones, and the
+  next save takes this state.
+
 ## Stop by the system
 
 `src/stop_watch.rs` watches for the end. The main thread writes the autosave
@@ -2646,7 +2674,7 @@ Start, files and settings of the program, in `src/`.
 | `src/midi_io/choices.rs`, `activity.rs` | Which input ports open by themselves; the lights of the ports and the notes that are down |
 | `src/midi_io/learned.rs` | Which MIDI messages go only to MIDI learn |
 | `src/demo.rs` | Finds the demo folder |
-| `src/project_io/` | Autosave lock, the archive of versions (`archive.rs`, `archive/`: facts, files, list, thinning rule, worker), the copies of older Sounders (`backups.rs`), collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
+| `src/project_io/` | Autosave lock, the archive of versions (`archive.rs`, `archive/`: facts, files, list, thinning rule, worker), the copies of older Sounders (`backups.rs`), collect, memory copy of a project, the packed project (`packed.rs`, `packed/`: facts, private paths, write, read), export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
 | `src/project_io.rs` | Data folder, autosave path, templates, recent projects |
 | `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
 | `src/importer.rs` | Background import of files and the disk thread |
@@ -2691,7 +2719,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/controller/plugin_links.rs` | The drags in plugin windows, the automated values of the plugins, the window of a new plugin |
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
-| `src/controller/project.rs`, `project/` | Project file state; open and save, unsaved changes, autosave and its lock, versions (`archive.rs`), audio files (missing, relink, collect), exports |
+| `src/controller/project.rs`, `project/` | Project file state; open and save, unsaved changes, autosave and its lock, versions (`archive.rs`), audio files (missing, relink, collect), the packed project (`packed.rs`), exports |
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/track_place.rs` | The place and the group of a new track |
 | `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
@@ -2764,6 +2792,8 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
 | `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` (keys of one view, for the Help list) |
 | `src/gui/versions.rs` | The window "Versions" |
+| `src/gui/pack_window.rs` | The window "Packed project" |
+| `src/gui/work.rs` | `Work`: a task of a view on a worker thread |
 | `src/gui/updates.rs` | The question of the first start, the line about a new version, "Check now" |
 | `src/gui/info.rs` | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/again.rs` | "Again": the last command for another clip, track or device |
@@ -2944,7 +2974,7 @@ The device panel and the panels of the devices.
 
 | Path | Contents |
 |------|----------|
-| `crates/sounder-model/src/project.rs`, `project/` | The project. `project.rs`: the type, its parts, the revision. `ids.rs`, `track.rs`, `channel.rs`, `midi_routes.rs`: IDs, tracks, mixer channels with return tracks and sends, MIDI routes. `tracks.rs`, `groups.rs`, `routing.rs`, `scenes.rs`, `clips.rs`: the changes of each subject. `devices.rs`, `chains.rs`, `racks.rs`, `modulators.rs`, `lanes.rs`: devices, device lists, racks, modulators, automation lanes. `copies.rs`: new IDs for copies |
+| `crates/sounder-model/src/project.rs`, `project/` | The project. `project.rs`: the type, its parts, the revision. `ids.rs`, `track.rs`, `channel.rs`, `midi_routes.rs`: IDs, tracks, mixer channels with return tracks and sends, MIDI routes. `tracks.rs`, `groups.rs`, `routing.rs`, `scenes.rs`, `clips.rs`: the changes of each subject. `devices.rs`, `chains.rs`, `racks.rs`, `modulators.rs`, `lanes.rs`: devices, device lists, racks, modulators, automation lanes. `copies.rs`: new IDs for copies. `files.rs`: the files and the plugins of a project |
 | `crates/sounder-model/src/project_file.rs`, `project_file/` | The project file. `project_file.rs`: the format version, the list of the versions, the errors. `file_types.rs`: the types of the file. `write.rs`, `read.rs`: from the project to the text and back. `paths.rs`: the paths of the audio files |
 | `crates/sounder-model/src/project_file/migrate.rs`, `migrate/` | The changes of older files: the table `STEPS` and a file for each step (`version_<number>.rs`). `old_ranges.rs`, `old_jumps.rs`: the mark of a device that keeps its old ranges. `drum_params.rs`: the old parameter lists of the drum machine |
 | `crates/sounder-model/src/midi.rs`, `midi/` | MIDI data: notes (`note.rs`), clips (`clip.rs`), recorded events (`recording.rs`), instruments with samples and zones (`instrument.rs`) |

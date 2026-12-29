@@ -98,6 +98,7 @@ mod notes;
 mod notes_editor;
 mod notes_input;
 mod overload;
+mod packing;
 mod pad_editor;
 mod pad_handles;
 mod pad_lights;

@@ -18,6 +18,7 @@ The documentation uses these terms. Each term has one meaning.
 | Version    | The state of a project at a time, as a file in the archive. It opens as a copy. |
 | Archive    | The folder in the data folder with the versions of all projects. |
 | Collect    | The copy of all audio files of a project into the `audio` folder of the project. |
+| Packed project | One ZIP file with a project file and all its audio files. |
 | Stem       | An export file with one track only.                                     |
 | Offline render | A render of the project by its own engine, without an audio device, faster than real time. |
 | Device     | A unit that changes or makes a signal: an instrument or an effect.      |

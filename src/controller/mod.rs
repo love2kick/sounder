@@ -162,7 +162,8 @@ pub use plugins::{
 
 pub use preview::{PREVIEW_TEMPO, PresetFacts};
 pub use project::{
-    BrokenFile, Exporter, engine_settings, export_text, read_project, threads_text, transport_file,
+    BrokenFile, Exporter, engine_settings, export_text, packed_text, read_project, threads_text,
+    transport_file, unpacked_text,
 };
 
 pub use racks::ChainChange;
@@ -394,6 +395,7 @@ impl Controller {
         self.autosave_tick();
         self.archive_tick();
         self.poll_export();
+        self.poll_pack();
         self.poll_render();
         self.check_band_solo();
         self.check_side_listen();
@@ -442,9 +444,10 @@ impl Controller {
     }
 
     /// Fade out and stop the output. Thus the stop has no click. A running
-    /// export stops first and removes its unfinished file (D104).
+    /// export or pack stops first and removes its unfinished file (D104).
     pub fn shutdown(mut self) {
         self.wait_export(true);
+        self.wait_pack(true);
         // The archive writes while the sound fades out.
         self.archive_close();
         // Stop the transport too: no new metronome click starts, and the last click ends.

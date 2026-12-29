@@ -12,6 +12,8 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `project_new` | - | Start a new empty project. The old project closes without a save. | a `summary` text only (`result` is empty). |
 | `project_open` | `path`* | Open a project file (`.sounder`). | the fields of `project_info`. |
 | `project_save` | `path` | Save the project. A new project without a path goes into the agent folder of Sounder. | `saved` (the path). |
+| `project_pack` | `path`*, `skip_missing` | Write the project and all its audio files into one ZIP file, to send it to another person or to keep it. Never replaces a file. The plugins of other makers are not in it: tell the user their names. | `packed` (the path), `bytes`, `files`, `missing_files`, `plugins`, `plugins_with_paths`, `warnings`. |
+| `project_unpack` | `path`*, `folder` | Make a new project folder from a packed project. Then call `project_open` with `project`. | `project`, `files`, `missing_files`, `plugins`. |
 | `versions_list` | `path` | List the versions of the open project, or of another project file, the newest first. Sounder writes them at a save, at a close, while a person works and before a large step. | `items` (list of `version`, `time`, `reason`, `name`, `project`, `bytes`, `tracks`, `tempo`, `saved`). |
 | `version_open` | `version`*, `path` | Open a version as a copy: a project without a file. | `project`, `missing_files`. |
 | `undo` | - | Undo the last change. A tool call is one undo step. | a `summary` text only (`result` is empty). |

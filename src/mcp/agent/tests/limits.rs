@@ -24,7 +24,7 @@ fn console_paths_are_the_checked_paths() {
 }
 
 /// A console line for each command with a file or a folder. `PATH` is the place of the path.
-const PATH_LINES: [&str; 26] = [
+const PATH_LINES: [&str; 29] = [
     "load PATH",
     "addclip 1 1 PATH",
     "loadslot 1 1 PATH",
@@ -41,6 +41,9 @@ const PATH_LINES: [&str; 26] = [
     "open PATH",
     "save PATH",
     "collect PATH",
+    "pack PATH",
+    "packanyway PATH",
+    "unpack PATH",
     "relink 1 PATH",
     "export PATH",
     "export stems 16 PATH",
@@ -140,6 +143,13 @@ fn path_cases(track: u32) -> Vec<(&'static str, &'static str, Value)> {
     vec![
         ("project_open", "path", json!({ "path": OUTSIDE })),
         ("project_save", "path", json!({ "path": OUTSIDE })),
+        ("project_pack", "path", json!({ "path": OUTSIDE })),
+        ("project_unpack", "path", json!({ "path": OUTSIDE })),
+        (
+            "project_unpack",
+            "folder",
+            json!({ "path": "a.zip", "folder": OUTSIDE }),
+        ),
         ("versions_list", "path", json!({ "path": OUTSIDE })),
         (
             "version_open",
@@ -435,8 +445,10 @@ fn without_a_person_the_agent_takes_the_transport() {
 fn extreme_numbers_in_each_tool_argument_change_nothing_bad() {
     // The tools that use files, the window or the renders have their own tests.
     // `task_next` waits for a task of the person: the tests of `companion` check it.
-    const SKIP: [&str; 13] = [
+    const SKIP: [&str; 15] = [
         "task_next",
+        "project_pack",
+        "project_unpack",
         "version_open",
         "project_open",
         "project_save",
