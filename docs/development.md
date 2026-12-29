@@ -360,7 +360,9 @@ hash, the highest sample and a name:
 - `src/fingerprints.rs`: each effect, MIDI effect, modulator and instrument with its
   default values and with all its factory presets. `src/fingerprints/swaps.rs` does the same
   with new render graphs while the notes sound: `swaps` with the same and with other values,
-  `lanes` also with automation.
+  `lanes` also with automation. The same file has the test that a new graph of the same project
+  changes no sample. Its form with all factory presets is ignored: run it after a change of a device
+  (`cargo test --release --bin sounder no_sample_of_a_preset -- --ignored`).
 - `crates/sounder-engine/tests/fingerprints.rs`: a script with the Session (launches,
   scenes, follow actions), recordings, live MIDI, the mixer, automation, routing and
   changes of the graph. Its hashes also contain the statuses and the MIDI output.

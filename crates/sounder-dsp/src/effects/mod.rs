@@ -111,6 +111,12 @@ impl<const N: usize> Ramps<N> {
         true
     }
 
+    /// Tell if `value` is the target of parameter `index` already.
+    pub(crate) fn has_target(&self, index: usize, value: f32) -> bool {
+        let info = self.params.get(index);
+        info.is_some_and(|info| self.target_of(index) == Some(info.clamp(value)))
+    }
+
     /// Move all ramps one sample. Give `true` if a value changed.
     ///
     /// A device with no moving ramp pays only one test.

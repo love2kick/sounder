@@ -8,7 +8,9 @@
 
 use std::convert::Infallible;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread;
 
 use sounder_core::buffer::AudioBuffer;
 use sounder_engine::{EngineSettings, RenderSettings, render_with};
@@ -123,32 +125,50 @@ fn print(name: &str, project: &Project, catalog: &Catalog) {
     println!("{:016x} {peak:.3} {name}", hash.finish());
 }
 
-/// Print the fingerprints of the start values and of each factory preset of the device `owner`
-/// on `track`, also with new graphs. `prepare` adds the sound or the notes to the project.
-fn print_presets(
+/// The place of a device: its track and its owner.
+type Place = (TrackId, Owner);
+
+/// The walk over the devices of a test.
+struct Walk<'a> {
+    catalog: &'a Catalog,
+    /// Tells if the walk visits the factory presets too, not only the start values.
+    presets: bool,
+    /// What the test does with a project: its name, the project, and the place of the device.
+    visit: &'a (dyn Fn(&str, &Project, Place) + Sync),
+}
+
+/// Print the fingerprints of `project`, also with new graphs.
+fn print_all(name: &str, project: &Project, (track, owner): Place, catalog: &Catalog) {
+    print(name, project, catalog);
+    swaps::print(name, project, track, owner, catalog);
+}
+
+/// Give the start values and each factory preset of the device `owner` on `track` to `walk`.
+/// `prepare` adds the sound or the notes to the project.
+fn visit_presets(
     controller: &mut Controller,
-    catalog: &Catalog,
-    (track, owner): (TrackId, Owner),
+    (track, owner): Place,
     prepare: impl Fn(&mut Project),
+    walk: &Walk<'_>,
 ) {
     let id = controller.preset_id(owner).unwrap();
     let mut project = controller.project().clone();
     prepare(&mut project);
-    print(&id, &project, catalog);
-    swaps::print(&id, &project, track, owner, catalog);
+    (walk.visit)(&id, &project, (track, owner));
+    if !walk.presets {
+        return;
+    }
     for preset in controller.presets(owner) {
         let loaded = controller.project_with_preset(owner, &preset.path);
         let (mut project, name) = loaded.unwrap();
         prepare(&mut project);
-        let name = format!("{id}/{name}");
-        print(&name, &project, catalog);
-        swaps::print(&name, &project, track, owner, catalog);
+        (walk.visit)(&format!("{id}/{name}"), &project, (track, owner));
     }
 }
 
-/// Print the fingerprints of an effect, a MIDI effect or a modulator.
-fn print_device(catalog: &Catalog, kind: DeviceKind) {
-    let mut controller = controller(catalog);
+/// Give an effect, a MIDI effect or a modulator to `walk`.
+fn visit_device(kind: DeviceKind, walk: &Walk<'_>) {
+    let mut controller = controller(walk.catalog);
     let synth = NewTrack::Midi(Some(InstrumentChoice::Builtin(InstrumentKind::Synth)));
     let new = if kind.is_midi() {
         synth
@@ -163,7 +183,7 @@ fn print_device(catalog: &Catalog, kind: DeviceKind) {
         .unwrap();
     let prepare = |project: &mut Project| prepare_device(project, kind, device, [track, key]);
     let place = (track, Owner::Device(device));
-    print_presets(&mut controller, catalog, place, prepare);
+    visit_presets(&mut controller, place, prepare, walk);
 }
 
 /// Give the device its input: a sound or notes, a side-chain and a target.
@@ -199,25 +219,108 @@ fn controller(catalog: &Catalog) -> Controller {
     controller
 }
 
+/// Give an instrument to `walk`.
+fn visit_instrument(instrument: InstrumentChoice, walk: &Walk<'_>) {
+    let mut controller = controller(walk.catalog);
+    let new = NewTrack::Midi(Some(instrument));
+    let track = controller.add_track(new, None).unwrap();
+    let place = (track, Owner::Instrument(track));
+    let prepare = |project: &mut Project| add_notes(project, track);
+    visit_presets(&mut controller, place, prepare, walk);
+}
+
+/// One kind of device or instrument.
+enum Kind {
+    Device(DeviceKind),
+    Instrument(InstrumentChoice),
+}
+
+impl Kind {
+    /// All kinds of the program and the Sounder synths of `catalog`.
+    fn all(catalog: &Catalog) -> Vec<Self> {
+        let devices = DeviceKind::ALL.into_iter().chain(DeviceKind::MIDI_EFFECTS);
+        let racks = [DeviceKind::AudioRack, DeviceKind::MidiRack];
+        let synths = catalog
+            .instruments()
+            .map(|plugin| InstrumentChoice::Plugin(plugin.id.clone()));
+        let built_in = InstrumentKind::ALL.map(InstrumentChoice::Builtin);
+        let instruments = built_in.into_iter().chain(synths);
+        (devices.chain(racks).map(Self::Device))
+            .chain(instruments.map(Self::Instrument))
+            .collect()
+    }
+
+    /// Give the kind to `walk`.
+    fn visit(&self, walk: &Walk<'_>) {
+        match self {
+            Self::Device(kind) => visit_device(*kind, walk),
+            Self::Instrument(choice) => visit_instrument(choice.clone(), walk),
+        }
+    }
+}
+
 #[test]
 #[ignore = "prints the fingerprints to compare two builds"]
 fn print_fingerprints() {
     register_builtin_synths();
     let catalog = catalog::scan(&[], &Scanner::InProcess, None, false);
-    let kinds = DeviceKind::ALL.into_iter().chain(DeviceKind::MIDI_EFFECTS);
-    for kind in kinds.chain([DeviceKind::AudioRack, DeviceKind::MidiRack]) {
-        print_device(&catalog, kind);
+    let walk = Walk {
+        catalog: &catalog,
+        presets: true,
+        visit: &|name, project, place| print_all(name, project, place, &catalog),
+    };
+    for kind in Kind::all(&catalog) {
+        kind.visit(&walk);
     }
-    let synths = catalog
-        .instruments()
-        .map(|plugin| InstrumentChoice::Plugin(plugin.id.clone()));
-    let built_in = InstrumentKind::ALL.map(InstrumentChoice::Builtin);
-    for instrument in built_in.into_iter().chain(synths) {
-        let mut controller = controller(&catalog);
-        let new = NewTrack::Midi(Some(instrument));
-        let track = controller.add_track(new, None).unwrap();
-        let place = (track, Owner::Instrument(track));
-        let prepare = |project: &mut Project| add_notes(project, track);
-        print_presets(&mut controller, &catalog, place, prepare);
-    }
+}
+
+/// Check that a new graph of the same project changes no sample of a device, also with notes
+/// that steal voices and with automation.
+fn check_same_project(presets: bool) {
+    register_builtin_synths();
+    let catalog = catalog::scan(&[], &Scanner::InProcess, None, false);
+    let changed = Mutex::new(Vec::new());
+    let check = |name: &str, project: &Project, (track, owner): Place| {
+        let mut automated = swaps::with_many_notes(project, track);
+        swaps::automate(&mut automated, track, owner);
+        for (case, project) in [("plain", project), ("automated", &automated)] {
+            let (change, peak) = swaps::change(project, &catalog);
+            if change > 0.0 {
+                let line = format!("{name}, {case}: {change} of {peak}");
+                changed.lock().unwrap().push(line);
+            }
+        }
+    };
+    let walk = Walk {
+        catalog: &catalog,
+        presets,
+        visit: &check,
+    };
+    let kinds = Kind::all(&catalog);
+    let next = AtomicUsize::new(0);
+    let workers = thread::available_parallelism().map_or(2, usize::from);
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                while let Some(kind) = kinds.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    kind.visit(&walk);
+                }
+            });
+        }
+    });
+    let changed = changed.into_inner().unwrap();
+    assert!(changed.is_empty(), "{}", changed.join("\n"));
+}
+
+/// An edit of another track makes a new graph: the held notes, the echoes, the arpeggiators
+/// and the LFOs of all devices go on.
+#[test]
+fn a_new_graph_of_the_same_project_changes_no_sample() {
+    check_same_project(false);
+}
+
+#[test]
+#[ignore = "takes some minutes: all factory presets"]
+fn a_new_graph_of_the_same_project_changes_no_sample_of_a_preset() {
+    check_same_project(true);
 }

@@ -503,8 +503,14 @@ impl Device for Synth2 {
     }
 
     /// Set all parameters. The matrix and the envelopes are made one time, not for each value.
+    /// The same values change nothing: the notes and the effects go on after a graph swap.
     fn set_params(&mut self, params: &[f32]) {
-        self.set_targets(params.iter().copied().enumerate());
+        let is_new: [bool; PARAM_COUNT] = std::array::from_fn(|index| {
+            let value = params.get(index);
+            value.is_some_and(|value| !self.ramps.has_target(index, *value))
+        });
+        let params = params.iter().copied().enumerate();
+        self.set_targets(params.filter(|(index, _)| is_new.get(*index) == Some(&true)));
     }
 
     /// Add the instrument signal to the input.

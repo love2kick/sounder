@@ -221,3 +221,22 @@ fn same_note_again_starts_a_new_voice_without_click() {
     assert!(max_step < 0.08, "max step {max_step}");
     assert_eq!(sampler.active_voices(), 2);
 }
+
+#[test]
+fn the_same_values_again_change_no_stolen_voice() {
+    let sound = |again: bool| {
+        let mut sampler = sampler();
+        for pitch in 40..70 {
+            sampler.note_on(pitch, 100);
+        }
+        let mut sound = render(&mut sampler, 60);
+        if again {
+            sampler.set_params(&defaults(&PARAMS));
+        }
+        sound.extend(render(&mut sampler, 9_600));
+        sound
+    };
+    let steady = sound(false);
+    assert!(steady.iter().any(|x| x.abs() > 0.1));
+    assert!(steady == sound(true));
+}

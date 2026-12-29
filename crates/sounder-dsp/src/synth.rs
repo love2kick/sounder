@@ -270,6 +270,16 @@ impl Device for Synth {
         }
     }
 
+    /// Set all parameters. The same values change nothing after a graph swap: a stolen voice keeps
+    /// its fast release, and a ramp goes on.
+    fn set_params(&mut self, params: &[f32]) {
+        for (index, (info, value)) in PARAMS.iter().zip(params).enumerate() {
+            if self.params[index] != info.clamp(*value) {
+                self.set_param(index, *value);
+            }
+        }
+    }
+
     /// Add the instrument signal to the input.
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         let (l, r) = self.next_frame();
@@ -438,5 +448,27 @@ mod tests {
             synth.note_on(pitch, 127);
         }
         assert!(render(&mut synth, 48_000).iter().all(|s| s.is_finite()));
+    }
+
+    #[test]
+    fn the_same_values_again_change_no_stolen_voice_and_no_ramp() {
+        let sound = |again: bool| {
+            let mut synth = synth();
+            let mut values = defaults(&PARAMS);
+            for pitch in 40..70 {
+                synth.note_on(pitch, 100);
+            }
+            values[CUTOFF] = 4_000.0;
+            synth.set_params(&values);
+            let mut sound = render(&mut synth, 60);
+            if again {
+                synth.set_params(&values);
+            }
+            sound.extend(render(&mut synth, 9_600));
+            sound
+        };
+        let steady = sound(false);
+        assert!(peak(&steady) > 0.1);
+        assert!(steady == sound(true));
     }
 }

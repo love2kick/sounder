@@ -482,6 +482,10 @@ get told.
    meters.
    A drum machine and a Sampler go on with a new sample too (see [Try a sound](#try-a-sound)).
    Thus a graph swap does not restart or click the playback.
+   The running devices get all values again. The same value changes nothing: the held notes, the echoes and
+   the ramps go on (`Synth2::set_params`, `Synth::set_params`, `Sampler::set_params`). The test
+   `a_new_graph_of_the_same_project_changes_no_sample` checks each device. A value that automation holds away
+   from the value of the project goes to the value of the project and back at the swap.
 5. The engine ends the processing of the plugins that stay in the old graph
    (`RenderGraph::stop_processing`), then sends the graph back through the
    return queue. The UI thread frees it.

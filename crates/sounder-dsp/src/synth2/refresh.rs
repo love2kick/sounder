@@ -45,7 +45,7 @@ impl Synth2 {
 
     /// Set the target of parameter `index` and add to `parts` what follows from it.
     fn set_target(&mut self, index: usize, value: f32, parts: &mut Rebuild) {
-        let before = self.ramps.target_of(index);
+        let is_new = !self.ramps.has_target(index, value);
         if !self.ramps.set(index, value) {
             return;
         }
@@ -54,9 +54,10 @@ impl Synth2 {
             // Also for the same value: a voice can have other times (a modulation, a fast release).
             i if (AMP_ENV..MOD_ENV + ENV_PARAMS).contains(&i) => parts.envelopes = true,
             i if (MATRIX..VOICE_MODE).contains(&i) || (SLOT_ON1..FX_SLOT1).contains(&i) => {
-                parts.matrix |= self.ramps.target_of(i) != before;
+                parts.matrix |= is_new;
             }
-            VOICE_MODE => self.release_all(),
+            // Automation sets the same mode again at each read.
+            VOICE_MODE if is_new => self.release_all(),
             BEND_RANGE => self
                 .expression
                 .set_bend_range(self.ramps.target(BEND_RANGE)),

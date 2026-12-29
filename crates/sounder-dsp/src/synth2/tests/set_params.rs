@@ -2,10 +2,13 @@
 
 use super::*;
 
-/// Set all `values` one by one: each value of an envelope sets all envelopes, and each value
-/// of the matrix builds the matrix, also if it does not change.
+/// Set the `values` that are not there yet one by one: each value of an envelope sets all
+/// envelopes, and each value of the matrix builds the matrix.
 fn set_one_by_one(synth: &mut Synth2, values: &[f32]) {
     for (index, value) in values.iter().enumerate() {
+        if synth.ramps.has_target(index, *value) {
+            continue;
+        }
         synth.set_param(index, *value);
         if (AMP_ENV..MOD_ENV + ENV_PARAMS).contains(&index) {
             synth.update_envelopes();
@@ -96,4 +99,57 @@ fn an_effect_that_comes_on_again_starts_empty() {
         peak(&left(&mut synth, 48_000)) < 1e-4,
         "the old echo sounds"
     );
+}
+
+/// Give the sound of three voice modes with held notes and echoes. `again` runs in the middle.
+fn held_sound(mode: f32, again: impl Fn(&mut Synth2, &[f32])) -> Vec<f32> {
+    let mut values = moving_values();
+    values[VOICE_MODE] = mode;
+    let mut synth = Synth2::new(RATE, &values);
+    // More notes than voices: some voices are in their fast release.
+    for note in 0..40 {
+        synth.note_on(30 + note, 90);
+    }
+    let mut sound = left(&mut synth, 60);
+    again(&mut synth, &values);
+    sound.extend(left(&mut synth, 24_000));
+    for note in 0..40 {
+        synth.note_off(30 + note);
+    }
+    sound.extend(left(&mut synth, 9_600));
+    again(&mut synth, &values);
+    sound.extend(left(&mut synth, 24_000));
+    sound
+}
+
+#[test]
+fn the_same_values_again_change_no_held_note_and_no_echo() {
+    for mode in [0.0, 1.0, 2.0] {
+        let steady = held_sound(mode, |_, _| {});
+        assert!(peak(&steady[20_000..24_000]) > 0.01);
+        assert!(peak(&steady[50_000..]) > 0.001, "the echoes sound");
+        let again = held_sound(mode, |synth, values| synth.set_params(values));
+        assert!(steady == again, "all values, mode {mode}");
+        // Automation sets one value again and again.
+        let switches = [VOICE_MODE, Fx::Delay.on_param(), Fx::Reverb.on_param()];
+        let one = held_sound(mode, |synth, values| {
+            for index in switches {
+                synth.set_param(index, values[index]);
+            }
+        });
+        assert!(steady == one, "one value, mode {mode}");
+    }
+}
+
+#[test]
+fn another_voice_mode_releases_the_held_notes() {
+    let mut values = defaults(&PARAMS);
+    values[AMP_ENV + RELEASE] = 0.01;
+    let mut synth = Synth2::new(RATE, &values);
+    synth.note_on(60, 100);
+    assert!(peak(&left(&mut synth, 9_600)) > 0.01);
+    values[VOICE_MODE] = 1.0;
+    synth.set_params(&values);
+    left(&mut synth, 4_800);
+    assert!(peak(&left(&mut synth, 4_800)) < 1e-4, "the note sounds");
 }

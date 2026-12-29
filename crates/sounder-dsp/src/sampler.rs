@@ -390,6 +390,16 @@ impl Device for Sampler {
         }
     }
 
+    /// Set all parameters. The same values change nothing after a graph swap: a stolen voice keeps
+    /// its fast release, and a ramp goes on.
+    fn set_params(&mut self, params: &[f32]) {
+        for (index, (info, value)) in PARAMS.iter().zip(params).enumerate() {
+            if self.params[index] != info.clamp(*value) {
+                self.set_param(index, *value);
+            }
+        }
+    }
+
     /// Add the instrument signal to the input.
     fn process(&mut self, left: f32, right: f32) -> (f32, f32) {
         let (l, r) = self.next_frame();

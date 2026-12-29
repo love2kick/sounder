@@ -264,6 +264,8 @@ pub(super) struct Chain {
     /// The effects that are on, in the order of the chain.
     active: [Fx; FX_COUNT],
     count: usize,
+    /// Tells for each effect if its switch is on.
+    on: [bool; FX_COUNT],
     /// Tells if the Mod kit moves the knobs: then [`Chain::values`] holds them.
     modulated: bool,
     /// The values of the [`FX_TARGETS`] with their modulation.
@@ -303,6 +305,7 @@ impl Chain {
             filter: FilterEffect::new(sample_rate, &values(&filter::PARAMS, &[])),
             active: [Fx::Hyper; FX_COUNT],
             count: 0,
+            on: [false; FX_COUNT],
             modulated: false,
             values: [0.0; FX_TARGETS.len()],
         };
@@ -323,7 +326,9 @@ impl Chain {
             self.ott.set_time(value);
         } else if let Some(fx) = Fx::ALL.into_iter().find(|fx| fx.on_param() == index) {
             // The state of an effect that is off has no use: it starts empty when it comes on.
-            if value > 0.0 {
+            // The same value again keeps the echoes and the reverb.
+            let was_on = std::mem::replace(&mut self.on[fx as usize], value > 0.0);
+            if value > 0.0 && !was_on {
                 self.reset_effect(fx);
             }
             self.update_order(params);
