@@ -5,8 +5,9 @@ use std::borrow::Cow;
 
 use eframe::egui::{Id, Popup, Rect, Response, Sense, Ui, Vec2, WidgetInfo};
 use sounder_dsp::ParamInfo;
+use sounder_ui::snap;
 
-use super::continuous::{continuous, turned};
+use super::continuous::continuous;
 use super::control_menu::{Subject, card_item, control_menu, macro_menu};
 use super::effect::{ceiling_is_true_peak, inactive};
 use super::sections::short_name;
@@ -192,7 +193,7 @@ where
             })
             .inner;
         if control.is_list()
-            && let Some(step) = turned(ui, &response, control.id, control.info, control.value)
+            && let Some(step) = snap::turned(ui, &response, control.id, control.info, control.value)
         {
             actions.push(action(step));
         }

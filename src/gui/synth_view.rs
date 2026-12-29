@@ -1,10 +1,11 @@
 //! The synth that a panel shows, for its pictures: its parameters, their values and its notes.
 
-use eframe::egui::{Response, Ui};
+use eframe::egui::{Id, Response, Ui};
 use sounder_dsp::ParamInfo;
 use sounder_engine::TrackId;
+use sounder_ui::snap;
 
-use super::actions::Action;
+use super::actions::{Action, InstrumentAction};
 use super::learn;
 use super::synth_voices::Voices;
 use crate::controller::{Controller, LearnTarget};
@@ -58,7 +59,22 @@ impl SynthView<'_> {
 
     /// Give the value text of parameter `index`.
     pub fn text(&self, index: usize) -> String {
-        self.infos[index].format(self.value(index))
+        self.infos[index].short_text(self.value(index), false)
+    }
+
+    /// Give the value of parameter `index` whose handle the user drags to `wanted`: with the
+    /// steps and the marks of the parameter.
+    pub fn settle(&self, ui: &Ui, index: usize, wanted: f32) -> f32 {
+        let id = Id::unique(("synth hand", self.track.0, index));
+        snap::settle(ui, id, &self.infos[index], self.value(index), wanted)
+    }
+
+    /// Give the action for a drag that moves parameter `index` by the part `way` of its range
+    /// in this frame, or `None` without a change.
+    pub fn move_by(&self, ui: &Ui, index: usize, way: f32) -> Option<Action> {
+        let id = Id::unique(("synth hand", self.track.0, index));
+        let new = snap::moved(ui, id, &self.infos[index], self.value(index), way)?;
+        Some(InstrumentAction::Param(self.track, index, new).into())
     }
 
     /// Give a picture or a handle that changes the parameters `indices` its right-click menu with

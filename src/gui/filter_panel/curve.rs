@@ -108,7 +108,7 @@ impl Panel<'_> {
         if let Some(place) = shown.place {
             let (cutoff, resonance) = FilterSpot::values(axes, values, place);
             let changes = [(both[0], cutoff), (both[1], resonance)]
-                .map(|(index, value)| (index, parts.infos[index].clamp(value)));
+                .map(|(index, value)| (index, parts.settle(ui, index, value)));
             actions.push(DeviceAction::Params(parts.id, changes.to_vec()).into());
         }
         let text = format!("{} · {}", parts.text(both[0]), parts.text(both[1]));

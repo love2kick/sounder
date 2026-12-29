@@ -155,7 +155,10 @@ where
         let (handle, moved) = filter(ui, id, size, &view, hz, res);
         synth.learn_menu(ui, &handle, &[cutoff, resonance], actions);
         if let Some((new_hz, new_res)) = moved {
-            let values = vec![(cutoff, new_hz), (resonance, new_res)];
+            let values = vec![
+                (cutoff, synth.settle(ui, cutoff, new_hz)),
+                (resonance, synth.settle(ui, resonance, new_res)),
+            ];
             actions.push(InstrumentAction::Params(synth.track, values).into());
         }
     }

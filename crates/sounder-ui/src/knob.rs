@@ -15,6 +15,11 @@ use egui::{
     TextStyle, Ui, Vec2, vec2,
 };
 
+use sounder_dsp::ParamInfo;
+use sounder_dsp::param::ON_MARK;
+
+use crate::widgets::dim_color;
+
 /// The size of one knob cell (name, dial and value) in points.
 pub const KNOB_CELL: Vec2 = vec2(60.0, 64.0);
 
@@ -291,6 +296,53 @@ impl Geometry {
     fn ring_radius(&self, ring: usize) -> f32 {
         let (first, step) = RING_STEPS;
         self.radius + first + step * ring as f32
+    }
+}
+
+/// The least way between two ticks along the arc in points.
+const TICK_ROOM: f32 = 5.0;
+
+/// The distances of the ends of a tick from the dial in points: between the arc and the
+/// first modulation ring.
+const TICK: (f32, f32) = (2.0, 3.5);
+
+/// Paint the marks of a knob in `rect` with its value at `position` (0 to 1): a quiet tick
+/// for each one, and a bright one under the value. Without room for all of them only the
+/// strong mark has a tick.
+pub fn ticks(ui: &Ui, rect: Rect, position: f32, info: &ParamInfo, style: &KnobStyle) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let dial = Geometry::of(rect);
+    let marks = info.marks();
+    let places = (marks.iter()).map(|mark| (info.to_normalized(mark.value), mark.strong));
+    let places: Vec<(f32, bool)> = places.collect();
+    let length = match style {
+        KnobStyle::Bar => 2.0 * dial.radius,
+        _ => SWEEP * dial.radius,
+    };
+    let is_near = |pair: &[(f32, bool)]| (pair[1].0 - pair[0].0) * length < TICK_ROOM;
+    let has_room = !places.windows(2).any(is_near);
+    let visuals = ui.visuals();
+    let painter = ui.painter_at(rect);
+    for (at, strong) in places {
+        if !strong && !has_room {
+            continue;
+        }
+        let stroke = if (at - position).abs() <= ON_MARK {
+            Stroke::new(2.0, visuals.strong_text_color())
+        } else {
+            Stroke::new(if strong { 1.5 } else { 1.0 }, dim_color(visuals))
+        };
+        if *style == KnobStyle::Bar {
+            let y = dial.center.y + dial.radius * (1.0 - 2.0 * at);
+            let edge = dial.center.x + 5.0 * dial.scale;
+            painter.hline(edge + 1.0..=edge + 1.0 + TICK.0, y, stroke);
+        } else {
+            let way = Vec2::angled(angle(at));
+            let ends = [TICK.0, TICK.1].map(|far| dial.center + way * (dial.radius + far));
+            painter.line_segment(ends, stroke);
+        }
     }
 }
 

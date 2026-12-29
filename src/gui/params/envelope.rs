@@ -2,6 +2,7 @@
 
 use eframe::egui::{Response, Ui, Vec2};
 use sounder_ui::graphs::{EnvelopeEdit, envelope_editor};
+use sounder_ui::snap;
 
 use super::Knobs;
 use crate::controller::LearnTarget;
@@ -47,6 +48,15 @@ where
             Some(EnvelopeEdit::Curve(value)) => curve.map(|index| (index, value)),
             None => None,
         };
+        let change = change.map(|(index, wanted)| {
+            let (id, info) = (response.id.with(("hand", index)), &self.infos[index]);
+            (
+                index,
+                snap::settle(ui, id, info, self.values[index], wanted),
+            )
+        });
+        // No action while the value waits for its next step.
+        let change = change.filter(|(index, value)| self.values[*index] != *value);
         actions.extend(change.map(|(index, value)| (self.target.action)(index, value)));
         (response, curve_value)
     }

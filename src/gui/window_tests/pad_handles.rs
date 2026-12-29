@@ -168,7 +168,7 @@ fn a_drag_past_the_edge_makes_the_sound_longer() {
     picture(&mut harness, track, 0);
     frames(&mut harness, 1);
     let decay = f64::from(value(&harness, track, DECAY));
-    assert!((decay - seconds * 1.5).abs() < seconds * 0.02, "{decay}");
+    assert!((decay - seconds * 1.5).abs() < seconds * 0.05, "{decay}");
     assert_eq!(marks(&harness), old, "the axis stays");
     release(&mut harness, from, to, Modifiers::NONE);
     picture(&mut harness, track, 0);

@@ -3,6 +3,7 @@
 use eframe::egui::{self, Id, RichText, Sense, Ui, vec2};
 use sounder_core::wave::{TableData, WavePatch};
 use sounder_dsp::synth2 as s2;
+use sounder_ui::{handle, snap};
 
 use super::Panel;
 use crate::controller::LearnTarget;
@@ -153,10 +154,11 @@ where
     ) {
         let shape = s2::osc_param(osc, s2::SHAPE);
         self.picture_menu(ui, response, &[shape], actions);
-        let delta = response.drag_delta().x / width;
-        if response.dragged() && delta != 0.0 {
-            let value = (self.values[shape] + delta).clamp(0.0, 1.0);
-            actions.push(InstrumentAction::Param(self.track, shape, value).into());
+        if response.dragged() {
+            let way = handle::drag_step(ui, response).x / width;
+            let id = response.id.with("shape");
+            let value = snap::moved(ui, id, &s2::PARAMS[shape], self.values[shape], way);
+            actions.extend(value.map(|v| InstrumentAction::Param(self.track, shape, v).into()));
         }
     }
 

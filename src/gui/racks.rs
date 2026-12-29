@@ -4,11 +4,14 @@
 //! chain list, the macro mappings and the devices of the selected chain.
 
 use eframe::egui::{self, Button, CollapsingHeader, DragValue, Grid, Id, RichText, Ui};
+use sounder_dsp::{ParamInfo, Unit};
 use sounder_engine::{DeviceKind, instrument_params};
 use sounder_model::{
     AutomationTarget, ChainRef, DeviceModel, InstrumentKind, MacroMap, MacroTarget, Project,
     RackModel, RackOwner, Zone,
 };
+
+use sounder_ui::snap;
 
 use super::actions::{
     Action, DeviceAction, DialogAction, InstrumentAction, RackAction, ShowAction,
@@ -464,22 +467,23 @@ fn macro_row(
             )
             .hint(format!("{name}: a macro of the rack. Drag{wheel} to change it, double-click for 0. Right-click a knob of the instrument to map it."));
             super::track_controls::learn_menu_without_mark(&response, controller, target, actions);
-            let mut change = sounder_ui::wheel::turn(ui, &response, response.id);
+            let (rect, style) = (response.rect, sounder_ui::knob::KnobStyle::Ring);
+            sounder_ui::knob::ticks(ui, rect, value, &MACRO, &style);
+            let mut new = snap::turned(ui, &response, response.id, &MACRO, value);
             if response.dragged() {
-                let fine = ui.input(|i| i.modifiers.shift);
-                change += sounder_ui::knob::drag_delta(&response, fine);
+                new = new.or(snap::dragged(ui, &response, response.id, &MACRO, value));
             }
             if response.double_clicked() {
                 actions.push(InstrumentAction::Param(track, index, 0.0).into());
-            } else if change != 0.0 {
-                let next = (value + change).clamp(0.0, 1.0);
-                if next != value {
-                    actions.push(InstrumentAction::Param(track, index, next).into());
-                }
+            } else if let Some(next) = new {
+                actions.push(InstrumentAction::Param(track, index, next).into());
             }
         }
     });
 }
+
+/// The steps and the marks of a macro.
+const MACRO: ParamInfo = ParamInfo::linear("Macro", 0.0, 1.0, 0.0, Unit::Percent);
 
 /// Show a collapsed list of the macro names with a text field for each.
 /// A name changes when the field loses the focus.

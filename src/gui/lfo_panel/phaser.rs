@@ -132,9 +132,9 @@ impl<'a> Panel<'a> {
             let feedback = if part == values.1 {
                 self.response.feedback
             } else {
-                info.from_normalized(part.clamp(0.0, 1.0))
+                parts.settle(ui, FEEDBACK, info.from_normalized(part.clamp(0.0, 1.0)))
             };
-            let center = parts.infos[CENTER].clamp(center);
+            let center = parts.settle(ui, CENTER, center);
             let changes = vec![(CENTER, center), (FEEDBACK, feedback)];
             actions.push(DeviceAction::Params(parts.id, changes).into());
         }

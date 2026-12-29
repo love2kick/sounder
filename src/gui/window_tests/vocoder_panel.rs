@@ -227,7 +227,7 @@ fn the_handles_change_the_values() {
         let from = drag_by(&mut harness, name, by, Modifiers::NONE);
         assert_eq!(depth(&harness), steps + 1, "{name}");
         let at = center(&harness, name);
-        assert!(at.distance(from + by) < 2.0, "{name}: {at:?} {from:?}");
+        assert!(at.distance(from + by) < 5.0, "{name}: {at:?} {from:?}");
         let now = values(&harness, id);
         for index in 0..PARAMS.len() {
             let is_changed = now[index] != start[index];

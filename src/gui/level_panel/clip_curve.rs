@@ -98,7 +98,7 @@ impl Panel<'_> {
                     CEILING => axes.output(place.y),
                     _ => ceiling - axes.input(place.x),
                 };
-                actions.push(self.parts.set(index, value));
+                actions.extend(self.parts.drag_to(ui, index, value));
             }
             self.parts.explain(ui, rect, shown, &spot, help);
         }

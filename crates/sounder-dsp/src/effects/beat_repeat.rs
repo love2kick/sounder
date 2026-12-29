@@ -24,7 +24,7 @@ use super::filter_delay::filter::{Kind, LineFilter, Shape};
 use super::side_lfo::Tap;
 use super::swap::blend;
 use crate::device::Device;
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::smoothed::Switch;
 use crate::trace::{Movement, Playback, RepeatState, RunningRepeat, TracePoint};
 use crate::transport::TransportInfo;
@@ -101,7 +101,7 @@ pub static PARAMS: [ParamInfo; COUNT] = [
         0,
     ),
     ParamInfo::log("Filter freq", 50.0, 18_000.0, 1_000.0, Unit::Hertz),
-    ParamInfo::log("Filter Q", 0.5, 8.0, 0.707, Unit::None),
+    ParamInfo::log("Filter Q", 0.5, 8.0, 0.707, Unit::None).snapping(Snap::Q),
 ];
 
 /// Give the grid of a step in quarter notes.

@@ -215,9 +215,9 @@ impl Panel<'_> {
     /// Change the feedback with the wheel over `response`.
     fn turn_feedback(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         let wheel = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
-        if wheel != 0.0 && !self.is_on(echo::FREEZE) {
+        if !self.is_on(echo::FREEZE) {
             let value = self.parts.values[echo::FEEDBACK] + wheel * FEEDBACK_PER_POINT;
-            actions.push(self.parts.set(echo::FEEDBACK, value));
+            actions.extend(self.parts.roll_to(ui, echo::FEEDBACK, value));
         }
     }
 

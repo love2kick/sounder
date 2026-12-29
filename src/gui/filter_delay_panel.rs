@@ -217,10 +217,8 @@ impl Panel<'_> {
     /// Change the feedback of the selected line with the wheel over `response`.
     fn turn_feedback(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         let points = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
-        if points != 0.0 {
-            let value = self.value(FEEDBACK) + points * FEEDBACK_PER_POINT;
-            actions.push(self.parts.set(self.index(FEEDBACK), value));
-        }
+        let value = self.value(FEEDBACK) + points * FEEDBACK_PER_POINT;
+        actions.extend(self.parts.roll_to(ui, self.index(FEEDBACK), value));
     }
 
     /// Show the menu of the pictures.

@@ -7,7 +7,7 @@ use eframe::egui::{self, Button, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Ve
 use sounder_dsp::ParamInfo;
 use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
-use sounder_ui::wheel;
+use sounder_ui::{snap, wheel};
 
 use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
@@ -134,9 +134,9 @@ impl<'a> Parts<'a> {
         }
     }
 
-    /// Give a value as text, for example `-18.0 dB`.
+    /// Give a value as text with the digits of its step, for example `-18.0 dB`.
     pub fn text(&self, index: usize) -> String {
-        self.infos[index].format(self.values[index])
+        self.infos[index].short_text(self.values[index], false)
     }
 
     /// Give the action that sets one value in the range of its parameter.
@@ -190,11 +190,58 @@ impl<'a> Parts<'a> {
     /// Change the parameter `index` with the wheel over a picture.
     pub fn turn(&self, ui: &Ui, response: &Response, index: usize, actions: &mut Vec<Action>) {
         let points = wheel::turn_points(ui, response, self.part_id("wheel"));
-        if points != 0.0 {
-            let info = &self.infos[index];
-            let part = info.to_normalized(self.values[index]) + points * PART_PER_POINT;
-            actions.push(self.set(index, info.from_normalized(part.clamp(0.0, 1.0))));
-        }
+        let info = &self.infos[index];
+        let part = info.to_normalized(self.values[index]) + points * PART_PER_POINT;
+        let wanted = info.from_normalized(part.clamp(0.0, 1.0));
+        actions.extend(self.roll_to(ui, index, wanted));
+    }
+
+    /// The ID of the hand on the parameter `index` in the pictures (see [`snap`]).
+    fn hand_id(&self, index: usize) -> Id {
+        self.part_id("hand").with(index)
+    }
+
+    /// Give the value of the parameter `index` whose handle the user drags to `wanted`: with
+    /// the steps and the marks of the parameter.
+    pub fn settle(&self, ui: &Ui, index: usize, wanted: f32) -> f32 {
+        let info = &self.infos[index];
+        snap::settle(ui, self.hand_id(index), info, self.values[index], wanted)
+    }
+
+    /// Give the action for a handle of the parameter `index` that the user drags to `wanted`
+    /// (see [`Parts::settle`]), or `None` while the value waits for its next step.
+    pub fn drag_to(&self, ui: &Ui, index: usize, wanted: f32) -> Option<Action> {
+        let new = self.settle(ui, index, wanted);
+        (new != self.values[index]).then(|| self.set(index, new))
+    }
+
+    /// Give the way from the value of the parameter `index` to `wanted` as a part of its range.
+    fn way_to(&self, index: usize, wanted: f32) -> f32 {
+        let info = &self.infos[index];
+        info.to_normalized(wanted) - info.to_normalized(self.values[index])
+    }
+
+    /// Give the value after a drag that moves the parameter `index` from its value to
+    /// `wanted` in this frame. Small movements add up to steps.
+    pub fn moved_to(&self, ui: &Ui, index: usize, wanted: f32) -> f32 {
+        let (info, value) = (&self.infos[index], self.values[index]);
+        let way = self.way_to(index, wanted);
+        snap::moved(ui, self.hand_id(index), info, value, way).unwrap_or(value)
+    }
+
+    /// Give the action for a drag like [`Parts::moved_to`], or `None` without a change.
+    pub fn move_to(&self, ui: &Ui, index: usize, wanted: f32) -> Option<Action> {
+        let new = self.moved_to(ui, index, wanted);
+        (new != self.values[index]).then(|| self.set(index, new))
+    }
+
+    /// Give the action for a movement of the wheel that moves the parameter `index` from its
+    /// value to `wanted` in this frame, or `None` without a change.
+    pub fn roll_to(&self, ui: &Ui, index: usize, wanted: f32) -> Option<Action> {
+        let (info, value) = (&self.infos[index], self.values[index]);
+        let way = self.way_to(index, wanted);
+        let new = snap::rolled(ui, self.hand_id(index), info, value, way)?;
+        Some(self.set(index, new))
     }
 
     /// Show a button with a size, a name and a hint that sets the parameter

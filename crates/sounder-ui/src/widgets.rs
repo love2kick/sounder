@@ -10,6 +10,7 @@ use crate::level::{
     FADER_MAX_DB, FADER_MIN_DB, METER_MIN_DB, MeterBallistics, fader_to_gain, gain_to_fader,
     meter_fraction,
 };
+use crate::snap::{self, AMOUNT, LEVEL, Rail};
 
 /// Give the color of quiet lines and marks: the text color with the weak opacity of the
 /// theme. It is too dark for a text to read: hints use `Visuals::weak_text_color`.
@@ -64,14 +65,6 @@ const HANDLE_PART: f32 = 1.25;
 /// The length of the 0 dB marks at the two sides of a fader in points.
 const FADER_MARK: f32 = 4.0;
 
-/// Add the clicks to the response of a slider: a slider of egui takes only
-/// drags, so its double-click and its right-click do nothing. `rail` is the
-/// area without the value box: the value box keeps its own clicks.
-fn with_clicks(ui: &Ui, response: &Response, rail: Rect) -> Response {
-    let clicks = ui.interact(rail, response.id.with("clicks"), Sense::click());
-    response.union(clicks)
-}
-
 /// Show a vertical volume fader in dB. Give the response: `changed()` tells if `gain` changed.
 ///
 /// `gain` is a linear gain. A double click sets 0 dB. The caller gives the hint.
@@ -98,6 +91,12 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, size: Vec2) -> Response {
         })
         .inner;
     let rect = response.rect;
+    let rail = Rail {
+        rect,
+        is_vertical: true,
+        handle: FADER_HANDLE / 2.0,
+    };
+    response = snap::slide(ui, &response, rail, &LEVEL, &mut db);
     let zero = fader_y(rect, 0.0);
     let stroke = egui::Stroke::new(1.0, ui.visuals().text_color());
     for x in [rect.left(), rect.right() - FADER_MARK] {
@@ -110,7 +109,6 @@ pub fn volume_fader(ui: &mut Ui, gain: &mut f32, size: Vec2) -> Response {
     );
     let color = ui.visuals().strong_text_color();
     ui.painter().rect_filled(line, 1.0, color);
-    response = with_clicks(ui, &response, rect);
     if response.double_clicked() {
         db = 0.0;
         response.mark_changed();
@@ -182,7 +180,13 @@ pub fn level_slider(ui: &mut Ui, gain: &mut f32, width: f32) -> Response {
             cell::slider_box(ui, slider, LEVEL_CHARS)
         })
         .inner;
-    response = with_clicks(ui, &response, rail(response.rect, width));
+    response = snap::slide(
+        ui,
+        &response,
+        rail(ui, response.rect, width),
+        &LEVEL,
+        &mut db,
+    );
     if response.double_clicked() {
         db = 0.0;
         response.mark_changed();
@@ -194,8 +198,12 @@ pub fn level_slider(ui: &mut Ui, gain: &mut f32, width: f32) -> Response {
 }
 
 /// Give the part of a horizontal slider in `rect` without its value box.
-fn rail(rect: Rect, width: f32) -> Rect {
-    rect.with_max_x(rect.left() + width)
+fn rail(ui: &Ui, rect: Rect, width: f32) -> Rail {
+    Rail {
+        rect: rect.with_max_x(rect.left() + width),
+        is_vertical: false,
+        handle: snap::handle_half(ui, rect),
+    }
 }
 
 /// Show a horizontal pan slider (-1 to 1). Give the response. A double click sets the center.
@@ -209,7 +217,7 @@ pub fn pan_slider(ui: &mut Ui, pan: &mut f32, width: f32) -> Response {
             cell::slider_box(ui, slider, PAN_CHARS)
         })
         .inner;
-    response = with_clicks(ui, &response, rail(response.rect, width));
+    response = snap::slide(ui, &response, rail(ui, response.rect, width), &AMOUNT, pan);
     if response.double_clicked() {
         *pan = 0.0;
         response.mark_changed();

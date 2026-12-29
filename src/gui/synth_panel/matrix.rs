@@ -1,6 +1,6 @@
 //! The matrix of the synth: its page, the actions of its slots and its items in the menu of a knob.
 
-use eframe::egui::{self, Button, ComboBox, RichText, ScrollArea, Sense, Ui};
+use eframe::egui::{self, Button, ComboBox, RichText, ScrollArea, Ui};
 use sounder_dsp::synth2 as s2;
 use sounder_engine::TrackId;
 use sounder_ui::cell;
@@ -179,9 +179,7 @@ where
             if slider.changed() {
                 actions.push(InstrumentAction::Param(self.track, index, value).into());
             }
-            // The slider of egui takes drags only.
-            let clicks = slider.interact(Sense::click());
-            if self.knobs.attach(ui, &clicks, index, actions) && clicks.double_clicked() {
+            if self.knobs.attach(ui, &slider, index, actions) && slider.double_clicked() {
                 actions.push(InstrumentAction::Param(self.track, index, 0.0).into());
             }
         });

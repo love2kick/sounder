@@ -73,7 +73,7 @@ impl Panel<'_> {
         if let Some(hz) = line.hz {
             // The right edge of the picture is the full rate.
             let rate = if hz >= TOP_HZ { info.max } else { 2.0 * hz };
-            actions.push(parts.set(RATE, rate));
+            actions.extend(parts.drag_to(ui, RATE, rate));
         }
         if line.response.double_clicked() {
             actions.extend(parts.reset("Reset value", &[RATE]));
@@ -125,7 +125,7 @@ impl Panel<'_> {
             let menu = |ui: &mut Ui, actions: &mut Vec<Action>| self.menu(ui, actions);
             let shown = self.parts.handle(ui, rect, &spot, at, actions, menu);
             if let Some(place) = shown.place {
-                actions.push(self.parts.set(index, axes.hz(place.x)));
+                actions.extend(self.parts.drag_to(ui, index, axes.hz(place.x)));
             }
             self.parts.explain(ui, rect, shown, &spot, help);
         }

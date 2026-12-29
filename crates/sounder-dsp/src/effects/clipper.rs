@@ -17,7 +17,7 @@ use crate::approx;
 use crate::delay::DelayLine;
 use crate::device::Device;
 use crate::oversample::{self, Oversampler2x};
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::trace::TracePoint;
 
 /// The parameter index of the input gain.
@@ -34,7 +34,7 @@ pub const MIX: usize = 4;
 /// The parameters of the clipper.
 pub static PARAMS: [ParamInfo; 5] = [
     ParamInfo::linear("Gain", -12.0, 36.0, 0.0, Unit::Decibels),
-    ParamInfo::linear("Ceiling", -24.0, 0.0, -0.3, Unit::Decibels),
+    ParamInfo::linear("Ceiling", -24.0, 0.0, -0.3, Unit::Decibels).snapping(Snap::Ceiling),
     ParamInfo::linear("Knee", 0.0, 1.0, 0.2, Unit::Percent),
     ParamInfo::stepped("Oversampling", &["2x", "4x"], 0),
     ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),

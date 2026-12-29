@@ -21,7 +21,7 @@ use sounder_engine::{DeviceId, model_params};
 use sounder_model::{DeviceModel, LearnTarget};
 use sounder_ui::graphs::{FrequencyAxes, FrequencyPlot};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
-use sounder_ui::wheel;
+use sounder_ui::{snap, wheel};
 
 use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
@@ -145,7 +145,7 @@ impl Panel<'_> {
 
     /// Give a value as text, for example `1.20 kHz`.
     fn text(&self, index: usize) -> String {
-        self.infos[index].format(self.values[index])
+        self.infos[index].short_text(self.values[index], false)
     }
 
     /// Give the selected place: the first point if the user selected none.
@@ -219,15 +219,20 @@ impl Panel<'_> {
         self.edit("EQ point type", changes)
     }
 
-    /// Give the action that changes the quality by a movement in points.
-    fn turn_q(&self, n: usize, points: f32) -> Action {
+    /// Give the action that changes the quality by a movement in points: of the wheel, or of
+    /// a drag. Small movements add up to steps.
+    fn turn_q(&self, ui: &Ui, n: usize, points: f32, is_wheel: bool) -> Option<Action> {
         let q = POINT[n].q;
-        let value = self.values[q] * 2.0_f32.powf(points / Q_POINTS);
-        Action::Device(DeviceAction::Param(
-            self.id(),
-            q,
-            self.infos[q].clamp(value),
-        ))
+        let (info, value) = (&self.infos[q], self.values[q]);
+        let wanted = value * 2.0_f32.powf(points / Q_POINTS);
+        let part = info.to_normalized(wanted) - info.to_normalized(value);
+        let id = self.part_id("hand", q);
+        let new = if is_wheel {
+            snap::rolled(ui, id, info, value, part)
+        } else {
+            snap::moved(ui, id, info, value, part)
+        };
+        new.map(|new| DeviceAction::Param(self.id(), q, new).into())
     }
 
     /// Give the action that sets the value of a double-click: 0 dB, or the
@@ -439,7 +444,7 @@ impl Panel<'_> {
         if response.double_clicked() {
             actions.push(self.reset(n));
         } else if wheel != 0.0 {
-            actions.push(self.turn_q(n, wheel));
+            actions.extend(self.turn_q(ui, n, wheel, true));
         } else if response.dragged() {
             self.drag(ui, axes, &response, (n, at), actions);
         }
@@ -487,9 +492,7 @@ impl Panel<'_> {
         if ui.input(|i| i.modifiers.alt) {
             // The handle stays: only the quality changes.
             let step = handle::drag_step(ui, response);
-            if step.y != 0.0 {
-                actions.push(self.turn_q(n, -step.y));
-            }
+            actions.extend(self.turn_q(ui, n, -step.y, false));
             handle::keep_place(ui, response, at);
         } else if let Some(at) = handle::drag_place(ui, response, at) {
             let (place, kind) = (POINT[n], self.kind(n));
@@ -499,8 +502,11 @@ impl Panel<'_> {
             } else {
                 (place.q, kind.q_at_level(level))
             };
-            let changes = [(place.freq, axes.hz(at.x)), second]
-                .map(|(index, value)| (index, self.infos[index].clamp(value)));
+            let changes = [(place.freq, axes.hz(at.x)), second].map(|(index, value)| {
+                let (info, now) = (&self.infos[index], self.values[index]);
+                let id = self.part_id("hand", index);
+                (index, snap::settle(ui, id, info, now, value))
+            });
             actions.push(DeviceAction::Params(self.id(), changes.to_vec()).into());
         }
     }

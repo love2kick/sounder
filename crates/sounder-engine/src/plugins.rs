@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use sounder_dsp::param::PART_MAX;
+use sounder_dsp::param::{PART_MAX, Snap};
 use sounder_dsp::{Device, Instrument, ParamInfo, Unit};
 use sounder_model::{
     ChainInstrument, DeviceId, DeviceKind, DeviceModel, InstrumentModel, PluginRef, TrackId,
@@ -111,13 +111,25 @@ pub fn plugin_params(plugin: &PluginRef) -> &'static [ParamInfo] {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     lists.entry(key).or_insert_with(|| {
-        let list: Vec<ParamInfo> = plugin.params.iter().map(param_info).collect();
+        let own = is_own_synth(&plugin.id);
+        let list: Vec<ParamInfo> = plugin
+            .params
+            .iter()
+            .map(|param| param_info(param, own))
+            .collect();
         Box::leak(list.into_boxed_slice())
     })
 }
 
+/// Tell if `id` is the ID of a synth of Sounder. The test plugins are none.
+fn is_own_synth(id: &str) -> bool {
+    let name = id.strip_prefix("org.sounder.");
+    name.is_some_and(|name| !name.contains('.'))
+}
+
 /// Make the description of one plugin parameter. The text leaks on purpose (see [`plugin_params`]).
-fn param_info(param: &sounder_model::PluginParam) -> ParamInfo {
+/// `own` tells if the plugin is a synth of Sounder.
+fn param_info(param: &sounder_model::PluginParam, own: bool) -> ParamInfo {
     let name: &'static str = Box::leak(param.name.clone().into_boxed_str());
     let named_steps = param.stepped && param.min == 0.0 && param.max <= MAX_NAMED_STEPS;
     let steps: &'static [&'static str] = if named_steps {
@@ -145,6 +157,12 @@ fn param_info(param: &sounder_model::PluginParam) -> ParamInfo {
             ""
         } else {
             Box::leak(param.module.clone().into_boxed_str())
+        },
+        // The window cannot know what a value of another vendor means.
+        snap: match (own, param.stepped) {
+            (false, _) => Snap::Free,
+            (true, true) => Snap::Whole,
+            (true, false) => Snap::Auto,
         },
     }
 }
@@ -307,5 +325,19 @@ mod tests {
         let mut device = MissingPlugin;
         assert_eq!(device.process(0.25, -0.5), (0.25, -0.5));
         assert_eq!(device.next_frame(), (0.0, 0.0));
+    }
+
+    /// Phase 219: the window gives steps only to the values whose meaning it knows.
+    #[test]
+    fn only_a_synth_of_sounder_has_steps_from_its_units() {
+        let mut other = plugin(4.0);
+        assert!(plugin_params(&other).iter().all(|p| p.snap == Snap::Free));
+        other.id = "org.sounder.mono".into();
+        let own = plugin_params(&other).iter().zip(&other.params);
+        for (info, param) in own {
+            let row = [Snap::Auto, Snap::Whole][usize::from(param.stepped)];
+            assert_eq!(info.snap, row, "{}", info.name);
+        }
+        assert!(!is_own_synth("org.sounder.test.gain"));
     }
 }

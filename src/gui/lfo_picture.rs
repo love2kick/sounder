@@ -244,7 +244,7 @@ pub fn handles(
                 Drag::Along(value) => value(place.x),
                 Drag::Up(value) => value(place.y),
             };
-            actions.push(parts.set(handle.index, value));
+            actions.extend(parts.drag_to(ui, handle.index, value));
         }
         parts.explain(ui, rect, shown, &spot, handle.help);
     }

@@ -8,7 +8,7 @@
 
 use crate::device::Device;
 use crate::loudness::{Loudness, LoudnessMeter};
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::smoothed::Switch;
 use crate::transport::TransportInfo;
 
@@ -78,7 +78,7 @@ pub const HISTORY_SPANS: [Option<f32>; 4] = [Some(30.0), Some(120.0), Some(600.0
 /// The parameters of the loudness meter. The sound never changes.
 pub static LOUDNESS_PARAMS: [ParamInfo; 4] = [
     ParamInfo::linear("Target", -30.0, -5.0, -14.0, Unit::Suffix("LUFS")),
-    ParamInfo::linear("Peak limit", -9.0, 0.0, -1.0, Unit::Decibels),
+    ParamInfo::linear("Peak limit", -9.0, 0.0, -1.0, Unit::Decibels).snapping(Snap::Ceiling),
     ParamInfo::stepped("Start with song", OFF_ON, 0),
     ParamInfo::stepped("History", &["30 s", "2 min", "10 min", "All"], 0),
 ];

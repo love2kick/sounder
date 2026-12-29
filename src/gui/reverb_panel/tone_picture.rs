@@ -134,7 +134,7 @@ impl Panel<'_> {
             };
             let shown = self.handle(ui, axes.rect, &spot, at, actions);
             if let Some(place) = shown.place {
-                actions.push(self.parts.set(index, axes.hz(place.x)));
+                actions.extend(self.parts.drag_to(ui, index, axes.hz(place.x)));
             }
             let value = if is_off {
                 "off".to_owned()
@@ -182,7 +182,7 @@ impl Panel<'_> {
                 (decay, 2.0_f32.powf(units(axes, place.y) / OCTAVE)),
             ];
             let changes =
-                changes.map(|(index, value)| (index, self.parts.infos[index].clamp(value)));
+                changes.map(|(index, value)| (index, self.parts.settle(ui, index, value)));
             actions.push(DeviceAction::Params(self.parts.id, changes.to_vec()).into());
         }
         let [hz, value] = [freq, decay].map(|index| self.parts.text(index));
@@ -220,13 +220,14 @@ impl Panel<'_> {
         };
         let shown = self.handle(ui, axes.rect, &spot, at, actions);
         if let Some(place) = shown.place {
-            let hz = self.parts.infos[freq].clamp(axes.hz(place.x));
+            let hz = self.parts.settle(ui, freq, axes.hz(place.x));
             let wanted =
                 self.parts.values[reverb::DECAY] * 2.0_f32.powf(units(axes, place.y) / OCTAVE);
             // The handle is on the curve: find the damping that brings the curve to it.
             let values = with_value(&self.parts.values, freq, hz);
             let under = |response: &reverb::Response| response.decay_seconds(hz) > wanted;
             let value = self.search_from(values, damping, under);
+            let value = self.parts.settle(ui, damping, value);
             let changes = vec![(freq, hz), (damping, value)];
             actions.push(DeviceAction::Params(self.parts.id, changes).into());
         }

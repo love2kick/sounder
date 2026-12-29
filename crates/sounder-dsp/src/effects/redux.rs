@@ -14,7 +14,7 @@ use super::cut::{Cut, Stereo, cut_filter};
 use super::{Ramps, mix};
 use crate::device::Device;
 use crate::oversample::PART;
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::silence::is_silence;
 
 /// The parameter index of the bit depth.
@@ -39,7 +39,7 @@ const COUNT: usize = 7;
 pub const CUT_OFF: f32 = 20_000.0;
 
 const OLD: [ParamInfo; 4] = [
-    ParamInfo::linear("Bits", 1.0, 16.0, 8.0, Unit::None),
+    ParamInfo::linear("Bits", 1.0, 16.0, 8.0, Unit::None).snapping(Snap::Ratio),
     ParamInfo::log("Rate", 200.0, 48_000.0, 11_025.0, Unit::Hertz),
     ParamInfo::linear("Jitter", 0.0, 1.0, 0.0, Unit::Percent),
     ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent),

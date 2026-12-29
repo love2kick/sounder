@@ -230,7 +230,7 @@ impl Panel<'_> {
         if let Some(place) = shown.place {
             let part = (place.y - axes.rect.top()) / axes.rect.height();
             let db = axes.top_db + (axes.bottom_db - axes.top_db) * part;
-            actions.push(self.parts.set(self.places.threshold, db));
+            actions.extend(self.parts.drag_to(ui, self.places.threshold, db));
         }
         self.parts
             .explain(ui, axes.rect, shown, &spot, "louder sound gets quieter");

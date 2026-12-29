@@ -592,7 +592,12 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
         "Edit the text of the selected note, remove the note",
     ),
     (
-        "Device panel",
+        "Devices",
+        "Shift+drag, Ctrl+drag on a knob, a slider or a handle",
+        "Fine steps without marks, only from mark to mark",
+    ),
+    (
+        "Devices",
         "Alt+drag on a knob",
         "Change the depth of the newest modulation of the knob",
     ),

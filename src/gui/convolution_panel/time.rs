@@ -122,7 +122,7 @@ impl Panel<'_> {
             self.turn_stretch(ui, &shown.response, actions);
             if let Some(place) = shown.place {
                 let seconds = axes.seconds_at(place.x);
-                actions.push(self.move_to(index, seconds, &places));
+                actions.extend(self.move_to(ui, index, seconds, &places));
             }
             if shown.hot {
                 tags.push((shown.grip, handle.text.clone()));
@@ -215,36 +215,44 @@ impl Panel<'_> {
     }
 
     /// Give the action that brings the handle of `index` to a time in seconds.
-    fn move_to(&self, index: usize, seconds: f32, places: &Places) -> Action {
+    fn move_to(&self, ui: &Ui, index: usize, seconds: f32, places: &Places) -> Option<Action> {
         let part = seconds / places.whole;
         let length = (places.end - places.start).max(1e-6);
         match index {
             START => {
                 let end = self.end();
-                let start = part.clamp(0.0, end - self.parts.infos[LENGTH].min);
+                let last = end - self.parts.infos[LENGTH].min;
+                let start = self
+                    .parts
+                    .settle(ui, START, part.clamp(0.0, last))
+                    .min(last);
                 // An end at the limit stays there also with the same length.
                 let length = if end >= 1.0 {
                     self.parts.values[LENGTH].max(1.0 - start)
                 } else {
                     end - start
                 };
-                self.set_both([(START, start), (LENGTH, length)])
+                Some(self.set_both([(START, start), (LENGTH, length)]))
             }
-            LENGTH if part >= WHOLE => self.parts.set(LENGTH, 1.0),
-            LENGTH => self.parts.set(LENGTH, part - self.parts.values[START]),
-            FADE_IN => self.parts.set(FADE_IN, (seconds - places.start) / length),
-            FADE_OUT => self.parts.set(FADE_OUT, (places.end - seconds) / length),
-            _ => self.parts.set(STRETCH, seconds / places.source),
+            LENGTH if part >= WHOLE => Some(self.parts.set(LENGTH, 1.0)),
+            LENGTH => self
+                .parts
+                .drag_to(ui, LENGTH, part - self.parts.values[START]),
+            FADE_IN => self
+                .parts
+                .drag_to(ui, FADE_IN, (seconds - places.start) / length),
+            FADE_OUT => self
+                .parts
+                .drag_to(ui, FADE_OUT, (places.end - seconds) / length),
+            _ => self.parts.drag_to(ui, STRETCH, seconds / places.source),
         }
     }
 
     /// Change the stretch with the wheel over `response`.
     fn turn_stretch(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         let wheel = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
-        if wheel != 0.0 {
-            let factor = (wheel * STRETCH_PER_POINT).exp2();
-            actions.push(self.parts.set(STRETCH, self.parts.values[STRETCH] * factor));
-        }
+        let value = self.parts.values[STRETCH] * (wheel * STRETCH_PER_POINT).exp2();
+        actions.extend(self.parts.roll_to(ui, STRETCH, value));
     }
 
     /// Paint the whole impulse, the part that sounds and the live bars.

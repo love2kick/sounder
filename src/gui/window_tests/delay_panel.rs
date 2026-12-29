@@ -215,7 +215,8 @@ fn the_time_axis_does_not_move_during_a_drag() {
         harness.input_mut().events.push(Event::PointerMoved(at));
         frames(&mut harness, 2);
         let handle = center(&harness, "Time handle");
-        assert!((handle.x - at.x).abs() < 1.5, "{handle:?}, {at:?}");
+        // A mark can hold the handle for a short way.
+        assert!((handle.x - at.x).abs() < 8.0, "{handle:?}, {at:?}");
     }
     harness.input_mut().events.push(press(false, at));
     frames(&mut harness, 3);

@@ -5,6 +5,10 @@
 //! and display unit. The views make controls from this list, and MIDI learn
 //! maps a controller value (0 to 127) into the range.
 
+mod snap;
+
+pub use snap::{Mark, ON_MARK, Snap};
+
 /// The display unit of a parameter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
@@ -54,6 +58,8 @@ pub struct ParamInfo {
     /// The section of the device that has the parameter, for example `Filter`.
     /// Empty if the device has no sections.
     pub group: &'static str,
+    /// The row of the table of steps for a drag and the wheel in the window.
+    pub snap: Snap,
 }
 
 impl ParamInfo {
@@ -68,6 +74,7 @@ impl ParamInfo {
             log: false,
             steps: &[],
             group: "",
+            snap: Snap::Auto,
         }
     }
 
@@ -95,6 +102,7 @@ impl ParamInfo {
             log: false,
             steps,
             group: "",
+            snap: Snap::Auto,
         }
     }
 
@@ -142,7 +150,7 @@ impl ParamInfo {
             Unit::None => format!("{value:.2}"),
             Unit::Hertz if value >= 1000.0 => format!("{:.2} kHz", value / 1000.0),
             Unit::Hertz => format!("{value:.*} Hz", hertz_decimals(value)),
-            Unit::Seconds if value < 1.0 => format!("{:.0} ms", value * 1000.0),
+            Unit::Seconds if value < 1.0 => format!("{} ms", milliseconds(value * 1000.0)),
             Unit::Seconds => format!("{value:.2} s"),
             Unit::Decibels => format!("{value:.1} dB"),
             Unit::Cents => format!("{value:.0} ct"),
@@ -223,6 +231,17 @@ pub fn hertz_decimals(hz: f32) -> usize {
         v if v >= 9.995 => 0,
         v if v >= 0.0995 => 2,
         _ => 3,
+    }
+}
+
+/// Give a time in milliseconds: under 10 ms with a tenth if it has one, `0.4` or `5`.
+fn milliseconds(ms: f32) -> String {
+    let tenths = (ms * 10.0).round();
+    match ms.abs() {
+        // A time of over 0 never shows as 0.
+        v if v > 0.0 && v < 0.05 => format!("{ms:.3}"),
+        _ if tenths.abs() < 100.0 && tenths % 10.0 != 0.0 => format!("{ms:.1}"),
+        _ => format!("{ms:.0}"),
     }
 }
 

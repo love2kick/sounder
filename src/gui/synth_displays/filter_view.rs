@@ -2,6 +2,7 @@
 
 use eframe::egui::{self, Id, Rect, Response, Sense, Ui, pos2, vec2};
 use sounder_ui::graphs::{self, FrequencyAxes};
+use sounder_ui::handle;
 
 use crate::gui::info::Hint;
 
@@ -55,11 +56,11 @@ pub fn filter(
     let active = handle.hovered() || handle.dragged();
     ui.painter()
         .circle_filled(center, 5.0, graphs::handle_color(ui, active));
-    let pointer = handle.interact_pointer_pos().filter(|_| handle.dragged());
-    let moved = pointer.map(|pointer| {
-        let fraction = (rect.bottom() - pointer.y) / rect.height();
+    let place = (handle.dragged()).then(|| handle::drag_place(ui, &handle, center));
+    let moved = place.flatten().map(|place| {
+        let fraction = (rect.bottom() - place.y) / rect.height();
         let value = ((fraction - low) / (high - low)).clamp(0.0, 1.0);
-        (axes.hz(pointer.x), value)
+        (axes.hz(place.x), value)
     });
     (handle, moved)
 }

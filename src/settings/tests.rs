@@ -416,6 +416,7 @@ fn the_browser_state_round_trips_and_old_files_get_defaults() {
         heard_marks: false,
         show_last_work: false,
         wheel_knobs: false,
+        knob_marks: false,
         dim_level: -20.0,
         reference_files: vec!["/songs/a b.flac".into()],
         reference_match: false,
@@ -428,6 +429,7 @@ fn the_browser_state_round_trips_and_old_files_get_defaults() {
     fs::write(&path, "(show_browser: true)").unwrap();
     let old = Settings::load(&path).unwrap();
     assert!(old.preview_loudness && old.heard_marks && old.show_last_work && old.wheel_knobs);
+    assert!(old.knob_marks);
     assert!(!old.browser_preview);
     assert_eq!(
         (old.browser_sort, &old.browser_uses),

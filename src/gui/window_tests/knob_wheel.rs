@@ -97,14 +97,16 @@ fn five_steps_on_a_knob_after_a_rest_are_one_undo_step() {
     for _ in 0..5 {
         step(&mut harness);
     }
-    assert_near(cutoff(&harness, id), start + 0.05);
+    // Each step ends on a useful value, and a mark can stop one of them.
+    let after = cutoff(&harness, id);
+    assert!((0.035..0.052).contains(&(after - start)), "{start} {after}");
     assert_eq!(depth(&harness), steps + 1);
     assert_eq!(knob(&harness, "Cutoff"), at, "the panel does not scroll");
     // Shift gives fine steps. After a pause it is a new undo step.
     frames(&mut harness, 4);
     let line = egui::MouseWheelUnit::Line;
     turn(&mut harness, line, Vec2::new(0.0, 1.0), Modifiers::SHIFT);
-    assert_near(cutoff(&harness, id), start + 0.051);
+    assert_near(cutoff(&harness, id), after + 0.001);
     assert_eq!(depth(&harness), steps + 2);
     // A drag directly after the wheel has its own step.
     drag(&mut harness, at, at + Vec2::new(0.0, 20.0));

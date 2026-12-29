@@ -302,7 +302,7 @@ impl Panel<'_> {
         if let Some(place) = shown.place {
             let part = (place.y - axes.rect.top()) / axes.rect.height();
             let db = axes.top_db + (axes.bottom_db - axes.top_db) * part;
-            actions.push(self.parts.set(line.index, value(db)));
+            actions.extend(self.parts.drag_to(ui, line.index, value(db)));
         }
         self.parts.explain(ui, axes.rect, shown, &spot, line.help);
     }

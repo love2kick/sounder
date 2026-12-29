@@ -102,6 +102,8 @@ impl DeviceAction {
             Self::Param(id, index, value) => {
                 controller.set_device_param(id, index, value)?;
             }
+            // A handle that waits for the next step of its values makes no undo step.
+            Self::Params(id, changes) if has_values(controller, id, &changes) => {}
             Self::Params(id, changes) => controller.set_device_params(id, &changes)?,
             Self::DrawStroke(id, stroke, changes) => {
                 controller.draw_device_params(id, stroke, &changes)?;
@@ -133,4 +135,13 @@ impl DeviceAction {
             _ => None,
         }
     }
+}
+
+/// Tell if device `id` has all values of `changes` now.
+fn has_values(controller: &Controller, id: DeviceId, changes: &[(usize, f32)]) -> bool {
+    controller.device_param_values(id).is_some_and(|values| {
+        changes
+            .iter()
+            .all(|(index, value)| values.get(*index) == Some(value))
+    })
 }

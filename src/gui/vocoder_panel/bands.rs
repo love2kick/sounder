@@ -87,10 +87,8 @@ impl Panel<'_> {
 
     fn turn_width(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         let points = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
-        if points != 0.0 {
-            let value = self.parts.values[WIDTH] + points * WIDTH_PER_POINT;
-            actions.push(self.parts.set(WIDTH, value));
-        }
+        let value = self.parts.values[WIDTH] + points * WIDTH_PER_POINT;
+        actions.extend(self.parts.roll_to(ui, WIDTH, value));
     }
 
     /// Give half of the width of a band in the picture.
@@ -321,9 +319,10 @@ impl Panel<'_> {
         let menu = |ui: &mut Ui, actions: &mut Vec<Action>| self.menu(ui, actions);
         let shown = parts.handle_of(ui, axes.rect, &spot, (at, &both), actions, menu);
         if let Some(place) = shown.place {
-            let hz = parts.infos[CONSONANT_FREQ].clamp(axes.hz(place.x));
+            let hz = parts.settle(ui, CONSONANT_FREQ, axes.hz(place.x));
+            let part = parts.settle(ui, CONSONANTS, part_at(room, place.y));
             // Both values in each step: the drag is one undo step.
-            let changes = vec![(CONSONANT_FREQ, hz), (CONSONANTS, part_at(room, place.y))];
+            let changes = vec![(CONSONANT_FREQ, hz), (CONSONANTS, part)];
             actions.push(DeviceAction::Params(parts.id, changes).into());
         }
         if let Some(now) = self.now.filter(|now| now.bank.consonant > 0.05) {

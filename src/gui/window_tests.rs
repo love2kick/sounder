@@ -128,6 +128,7 @@ mod session_record;
 mod settings_tabs;
 mod shaper_panel;
 mod shapers;
+mod snap;
 mod space;
 #[cfg(target_os = "linux")]
 mod spikes;

@@ -59,9 +59,10 @@ impl Panel<'_> {
             let (hz, to) = FilterSpot::values(&axes, values, place);
             if (hz, to) != values {
                 // Both values in each step: the drag is one undo step.
-                let quality = quality.from_normalized(to.clamp(0.0, 1.0));
+                let to = quality.from_normalized(to.clamp(0.0, 1.0));
+                let quality = parts.settle(ui, QUALITY, to);
                 let changes = vec![
-                    (FREQUENCY, parts.infos[FREQUENCY].clamp(hz)),
+                    (FREQUENCY, parts.settle(ui, FREQUENCY, hz)),
                     (QUALITY, quality),
                 ];
                 actions.push(DeviceAction::Params(parts.id, changes).into());

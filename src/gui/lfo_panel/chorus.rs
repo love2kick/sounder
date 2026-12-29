@@ -229,7 +229,7 @@ impl<'a> Panel<'a> {
                 (DELAY, keep(place.x - at.x, delay, time)),
                 (MIX, keep(place.y - at.y, mix, part)),
             ];
-            let changes = changes.map(|(index, value)| (index, parts.infos[index].clamp(value)));
+            let changes = changes.map(|(index, value)| (index, parts.settle(ui, index, value)));
             actions.push(DeviceAction::Params(parts.id, changes.to_vec()).into());
         }
         let text = format!("{} · Mix {}", parts.text(DELAY), parts.text(MIX));

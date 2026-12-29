@@ -16,7 +16,9 @@ use sounder_model::{
 };
 use sounder_ui::cell;
 use sounder_ui::format::pan_text;
+use sounder_ui::knob::FINE;
 use sounder_ui::level::{FADER_MAX_DB, FADER_MIN_DB, fader_to_gain, gain_to_fader};
+use sounder_ui::snap::{self, AMOUNT, LEVEL};
 use sounder_ui::widgets::parse_pan;
 
 use super::Context;
@@ -25,9 +27,6 @@ use crate::controller::LearnTarget;
 use crate::gui::actions::{Action, MixerAction};
 use crate::gui::info::Hint;
 use crate::gui::{automation_chooser, knob_link, label_font, session, small_mono};
-
-/// The part of a drag with Shift that changes the value.
-const FINE: f32 = 0.1;
 
 /// A bar under this width in points has short values.
 const NARROW: f32 = 90.0;
@@ -199,10 +198,8 @@ pub(super) fn send_bar(
     if response.double_clicked() {
         actions.push(set(FADER_MIN_DB, pre_fader));
     } else if response.dragged() {
-        let new = (db + drag_part(ui, &response) * range).clamp(FADER_MIN_DB, FADER_MAX_DB);
-        if new != db {
-            actions.push(set(new, pre_fader));
-        }
+        let new = snap::moved(ui, response.id, &LEVEL, db, drag_part(ui, &response));
+        actions.extend(new.map(|new| set(new, pre_fader)));
     }
     let on = level > 0.0;
     let mut value = send_text(db, rect.width());
@@ -283,10 +280,8 @@ pub(super) fn pan_bar(
     if response.double_clicked() {
         actions.push(set(0.0));
     } else if response.dragged() {
-        let new = (pan + 2.0 * drag_part(ui, &response)).clamp(-1.0, 1.0);
-        if new != pan {
-            actions.push(set(new));
-        }
+        let new = snap::moved(ui, response.id, &AMOUNT, pan, drag_part(ui, &response));
+        actions.extend(new.map(set));
     }
     let place = (pan + 1.0) / 2.0;
     let bar = Bar {

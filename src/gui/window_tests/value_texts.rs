@@ -55,7 +55,7 @@ fn a_slow_rate_shows_its_decimals() {
     assert!(shows_text(&harness, "0.30 Hz"));
     type_value(&mut harness, "Rate", "0.07 Hz");
     near(value(&harness, id, rate), 0.07, 1e-5);
-    assert!(shows_text(&harness, "0.070 Hz"));
+    assert!(shows_text(&harness, "0.07 Hz"));
 }
 
 /// RP-3: "Add automation" lists the bands that run.

@@ -178,7 +178,7 @@ fn the_handles_change_the_values() {
         let step = if case.kind == DeviceKind::StepModulator {
             16.0
         } else {
-            1.5
+            4.0
         };
         let along = if by.x == 0.0 { far.y } else { far.x };
         assert!(along.abs() < step, "{name}: {far:?}");

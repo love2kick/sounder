@@ -101,7 +101,7 @@ impl Panel<'_> {
         {
             let n = self.band_at(pointed(at));
             self.select(ui.ctx(), n);
-            actions.extend(self.turn_drive(n, wheel * DRIVE_PER_POINT));
+            actions.extend(self.roll_drive(ui, n, wheel * DRIVE_PER_POINT));
         }
     }
 
@@ -157,6 +157,8 @@ impl Panel<'_> {
             let (low, high) = split_range(splits, n);
             // Two lines can be so near that the range is empty: the line stays.
             if low <= high {
+                let hz = (self.parts).settle(ui, distortion::SPLIT + n, hz.clamp(low, high));
+                // A mark must not bring the line over its neighbor.
                 actions.push(self.parts.set(distortion::SPLIT + n, hz.clamp(low, high)));
             }
         }
@@ -223,17 +225,17 @@ impl Panel<'_> {
                 actions.push(self.edit("Band level", vec![(place.level, 0.0)]));
             }
         } else if wheel != 0.0 {
-            actions.extend(self.turn_drive(n, wheel * DRIVE_PER_POINT));
+            actions.extend(self.roll_drive(ui, n, wheel * DRIVE_PER_POINT));
         } else if response.dragged() {
             if ui.input(|i| i.modifiers.alt) {
                 // The handle stays: only the drive changes.
                 let step = handle::drag_step(ui, &response);
                 if step.y != 0.0 {
-                    actions.extend(self.turn_drive(n, -step.y * DRIVE_PER_DRAG));
+                    actions.extend(self.drag_drive(ui, n, -step.y * DRIVE_PER_DRAG));
                 }
                 handle::keep_place(ui, &response, at);
             } else if let Some(at) = handle::drag_place(ui, &response, at) {
-                actions.push(self.parts.set(place.level, axes.db(at.y)));
+                actions.extend(self.parts.drag_to(ui, place.level, axes.db(at.y)));
             }
         }
         let moves = [place.level, place.drive];

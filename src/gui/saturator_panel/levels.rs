@@ -81,7 +81,7 @@ impl Panel<'_> {
                 } else {
                     axes.output(place.y)
                 };
-                actions.push(self.parts.set(index, value));
+                actions.extend(self.parts.drag_to(ui, index, value));
             }
             self.parts.explain(ui, rect, shown, &spot, help);
         }

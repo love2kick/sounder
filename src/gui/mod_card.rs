@@ -23,6 +23,7 @@ use eframe::egui::{
 use sounder_dsp::ParamInfo;
 use sounder_ui::format::signed_percent;
 use sounder_ui::knob::{self, KnobStyle};
+use sounder_ui::snap::{self, AMOUNT};
 
 use self::card::{Card, show_card};
 use self::state::{Open, keep, state};
@@ -201,8 +202,11 @@ fn depth_drag(
     if delta != 0.0
         && let Some(route) = routes.iter().find(|r| r.id == open.route)
     {
-        let amount = (route.amount + delta).clamp(-1.0, 1.0);
-        route.push(Edit::Amount(amount), kit, actions);
+        // The depth has the speed of the knob: the full way is one direction.
+        let id = spot.id.with("depth");
+        if let Some(amount) = snap::moved(ui, id, &AMOUNT, route.amount, delta / 2.0) {
+            route.push(Edit::Amount(amount), kit, actions);
+        }
     }
 }
 

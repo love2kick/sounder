@@ -76,7 +76,7 @@ impl Panel<'_> {
         let shown = self.parts.handle(ui, rect, &spot, at, actions, menu);
         if let Some(place) = shown.place {
             let value = info.from_normalized((bottom - place.y) / range);
-            actions.push(self.parts.set(BITS, value));
+            actions.extend(self.parts.drag_to(ui, BITS, value));
         }
         let help = "up gives more and smaller steps";
         self.parts.explain(ui, rect, shown, &spot, help);

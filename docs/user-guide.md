@@ -4632,12 +4632,47 @@ parameter groups.
 | ⏻                  | Turn the device on or off. Off (bypass) lets the signal go around the device. The name of a device that is off is gray. |
 | Name               | Drag the name to move the device (see below).                   |
 | ✕                  | Remove the device.                                              |
-| Knob               | Drag up or down to change a parameter. Shift + drag changes it in fine steps. A double click sets the default value. A single click opens a text field: type the value and push Enter (Esc cancels). The value with its unit is below the knob. |
-| Knob or slider, mouse wheel | Put the pointer on the control, wait for a moment (0.4 s), then turn the wheel: 1 % of the range for each step, with Shift 0.1 %. A menu of steps moves by one step. One movement of the wheel is one undo step. A panel that scrolls under the pointer changes no value: move the pointer first. Settings → General → "The mouse wheel turns knobs" turns this off. |
+| Knob               | Drag up or down to change a parameter in useful steps. Small ticks on the arc are marks: they hold the value for a short way (see [Steps and marks of the knobs](#steps-and-marks-of-the-knobs)). Shift + drag changes it in fine steps without marks. Ctrl + drag goes only from mark to mark. A double click sets the default value. A single click opens a text field: type the value and push Enter (Esc cancels). The value with its unit is below the knob. |
+| Knob or slider, mouse wheel | Put the pointer on the control, wait for a moment (0.4 s), then turn the wheel: 1 % of the range for each step, with Shift 0.1 %. The value moves by at least one of its steps. The wheel on a knob or a slider stops at a mark on its way. A menu of steps moves by one step. One movement of the wheel is one undo step. A panel that scrolls under the pointer changes no value: move the pointer first. Settings → General → "The mouse wheel turns knobs" turns this off. |
 | Menu               | Select a step of a stepped parameter.                           |
 | Right-click on a knob or a menu | Type a value, set the default value, add the parameter to the favorites or remove it (plugins), MIDI learn, remove the MIDI connection. |
 | Favorites          | A row of up to 8 parameters of a plugin above its sections. The project keeps the favorites. |
 | Section menu, ◀ ▶  | A plugin with more than 24 parameters shows one section at a time. Select the section with the tabs or, for more than 6 sections, with the menu and the arrows. |
+
+#### Steps and marks of the knobs
+
+A drag and the wheel change a value in steps that you can hear. The text of a
+knob has the digits of its step. The rules are the same for the knobs, the
+sliders, the faders, the pan and the handles of the graphs.
+
+| Values | Step | With Shift | Strong mark | Weak marks |
+|--------|------|------------|-------------|------------|
+| Percent | 1 % | 0.1 % | Default | 25, 50 and 75 %. Over 100 %: 50, 100 and 200 % |
+| Percent with two directions (pan, amounts) | 1 % | 0.1 % | 0 | -50 and 50 % |
+| Volume and gain | 0.5 dB | 0.1 dB | 0 dB | ±6 and ±12 dB |
+| Threshold, range | 0.5 dB | 0.1 dB | Default | Each 6 dB |
+| Ceiling, loudness target | 0.1 dB | 0.01 dB | Default | 0 and -1 |
+| Frequency | 1 Hz, from 1 kHz three digits (1.25 kHz) | 10 times finer | Default | 100, 200 and 500 Hz, 1, 2, 5 and 10 kHz |
+| Slow rate (LFO) | 0.01 Hz, from 1 Hz 0.1 Hz, from 10 Hz 1 Hz | 10 times finer | Default | 1 Hz |
+| Time | 0.1 ms, from 10 ms 1 ms, from 1 s 0.01 s | 10 times finer | Default | 10 ms, 100 ms and 1 s |
+| Semitones | 1 | 1 | 0 | ±12 and ±24 |
+| Cents | 1 | 0.1 | 0 | ±50 |
+| Octaves | 0.1 | 0.01 | 0 | Whole octaves |
+| Ratio | 0.1, from 4 0.5 | 10 times finer | Default | 2, 4 and 8 |
+| Q | 0.05 | 0.01 | Default | 0.7, 1 and 2 |
+| Factor (stretch) | 0.05 | 0.01 | 1 x | 0.5 x and 2 x |
+| Degrees | 1 | 0.1 | 0 or the default | 90, 180 and 270 |
+
+- A mark holds the value for a short way of the pointer. Then the drag goes on
+  without a jump. A bright tick shows that the value is on the mark. A small knob
+  shows only the strong mark.
+- A drag starts at the exact value. From 33.4 % the first step up is 34 %, and the
+  first step down is 33 %. A click without a movement changes nothing.
+- A typed value stays exact, and a double click sets the exact default value. Files,
+  automation, MIDI, the console and agents also give exact values.
+- The parameters of a plugin from another maker have no steps, and only the default
+  value is a mark. Sounder does not know their units.
+- Settings → General → "Marks hold a knob" turns the hold off. The steps stay.
 
 What the boxes show:
 
@@ -7457,6 +7492,7 @@ Tab "General":
 | Browser                  | "Mark the heard sounds" (on by default): a "✓" at each row of the browser that you heard in this run. |
 | Notes                    | "Show the last work in Notes" (on by default): the window "Notes" (F3) shows the last 5 edits before the last save. |
 | Mouse wheel              | "The mouse wheel turns knobs" (on by default): the wheel turns the knob, the slider or the handle of a graph under the pointer. Off: the wheel only scrolls. |
+| Knobs                    | "Marks hold a knob" (on by default): a drag stops for a short way at the default value and at useful values. See [Steps and marks of the knobs](#steps-and-marks-of-the-knobs). |
 | New versions             | "Check for a new version at the start" (off until you answer the question of the first start): at most one request to GitHub each day. See [Check for a new version](#check-for-a-new-version). |
 
 - A change of the output device, the block size, the sample rate or the

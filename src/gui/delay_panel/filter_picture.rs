@@ -81,7 +81,7 @@ impl Panel<'_> {
         };
         let shown = self.handle(ui, axes.rect, &spot, at, actions);
         if let Some(place) = shown.place {
-            actions.push(self.parts.set(index, axes.hz(place.x)));
+            actions.extend(self.parts.drag_to(ui, index, axes.hz(place.x)));
         }
         let text = format!("{} {}", info.name, self.parts.text(index));
         if shown.hot {

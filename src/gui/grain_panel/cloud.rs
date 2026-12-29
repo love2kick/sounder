@@ -198,14 +198,12 @@ impl Panel<'_> {
                 changes.push(if self.is_synced() {
                     (SYNC, time_grid::nearest_step(seconds, self.bpm) as f32)
                 } else {
-                    (TIME, parts.infos[TIME].clamp(seconds))
+                    (TIME, parts.settle(ui, TIME, seconds))
                 });
             }
             if (place.y - at.y).abs() > 0.01 {
-                let free = field.semitones(place.y);
-                let is_fine = ui.input(|i| i.modifiers.shift);
-                let to = if is_fine { free } else { free.round() };
-                changes.push((PITCH, parts.infos[PITCH].clamp(to)));
+                let to = field.semitones(place.y);
+                changes.push((PITCH, parts.settle(ui, PITCH, to)));
             }
             if !changes.is_empty() {
                 actions.push(DeviceAction::Params(parts.id, changes).into());
@@ -255,11 +253,11 @@ impl Panel<'_> {
             let mut changes = Vec::new();
             if (to.x - place.x).abs() > 0.01 {
                 let value = field.0.seconds_at(to.x) - time;
-                changes.push((SPRAY, parts.infos[SPRAY].clamp(value)));
+                changes.push((SPRAY, parts.settle(ui, SPRAY, value)));
             }
             if (to.y - place.y).abs() > 0.01 {
                 let value = field.semitones(to.y) - pitch;
-                changes.push((RANDOM_PITCH, parts.infos[RANDOM_PITCH].clamp(value)));
+                changes.push((RANDOM_PITCH, parts.settle(ui, RANDOM_PITCH, value)));
             }
             if !changes.is_empty() {
                 actions.push(DeviceAction::Params(parts.id, changes).into());

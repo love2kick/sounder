@@ -51,7 +51,7 @@ mod stepped;
 mod switches;
 mod tabs;
 
-pub use self::continuous::{turned, wheel_hint};
+pub use self::continuous::wheel_hint;
 pub use self::control_menu::key_items;
 pub use self::effect::inactive;
 pub use self::knobs::{ExtraMenu, Reasons};

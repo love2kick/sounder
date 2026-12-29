@@ -7,6 +7,7 @@ use sounder_dsp::param::{ParamInfo, Unit};
 use sounder_patch::model::ParamSpec;
 use sounder_patch::{Module, ModuleId, ModuleKind};
 use sounder_ui::knob::{self, KnobText};
+use sounder_ui::snap;
 
 use super::cache::path_prefix;
 use super::{OpenGraph, State, owner_key, state_id};
@@ -125,7 +126,7 @@ impl Param<'_> {
         let text = if self.module.kind == ModuleKind::Core {
             format!("{value:.3}")
         } else {
-            info.format(value)
+            info.short_text(value, false)
         };
         let position = info.to_normalized(value);
         let response = knob::knob(
@@ -138,19 +139,20 @@ impl Param<'_> {
             },
             spec.min < 0.0 && (spec.min + spec.max).abs() < f32::EPSILON,
             &knob::KnobStyle::Ring,
-        )
-        .hint(format!(
+        );
+        knob::ticks(ui, response.rect, position, info, &knob::KnobStyle::Ring);
+        let response = response.hint(format!(
             "{}: {text}. Drag up or down{}, Shift for fine steps. Double-click: the default.",
             spec.name,
             crate::gui::params::wheel_hint(ui.ctx())
         ));
-        let turned = crate::gui::params::turned(ui, &response, response.id, info, value);
+        let turned = snap::turned(ui, &response, response.id, info, value);
         if response.double_clicked() {
             actions.extend(self.commit(state, spec.default));
         } else if let Some(new) = turned {
             actions.extend(self.commit(state, spec.clamp(new)));
         } else if response.dragged() {
-            self.drag(ui, &response, position, state, actions);
+            self.drag(ui, &response, value, state, actions);
         } else if response.drag_stopped()
             && let Some((_, _, new, _)) = state.knob.take()
         {
@@ -158,20 +160,19 @@ impl Param<'_> {
         }
     }
 
-    /// Move the knob from `position` with the pointer. The patch gets the new value at
+    /// Move the knob from `value` with the pointer. The patch gets the new value at
     /// most each [`DRAG_COMMIT`] and at the release, in one undo step.
     fn drag(
         &self,
         ui: &Ui,
         response: &Response,
-        position: f32,
+        value: f32,
         state: &mut State,
         actions: &mut Vec<Action>,
     ) {
         let now = ui.input(|i| i.time);
-        let fine = ui.input(|i| i.modifiers.shift);
-        let position = position + knob::drag_delta(response, fine);
-        let new = self.spec.clamp(self.info.from_normalized(position));
+        let moved = snap::dragged(ui, response, response.id, self.info, value);
+        let new = self.spec.clamp(moved.unwrap_or(value));
         let mut time = match &state.knob {
             Some((k, i, _, time)) if *k == self.key && *i == self.index => *time,
             _ => now,

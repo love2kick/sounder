@@ -34,7 +34,7 @@ impl Panel<'_> {
                 actions.push(self.edit("Reset curve", changes.to_vec()));
             } else if wheel != 0.0 {
                 let shape = self.parts.values[place.shape] + wheel * SHAPE_PER_POINT;
-                actions.push(self.parts.set(place.shape, shape));
+                actions.extend(self.parts.roll_to(ui, place.shape, shape));
             } else if response.dragged() {
                 let step = handle::drag_step(ui, &response);
                 if step != Vec2::ZERO {
@@ -44,9 +44,15 @@ impl Panel<'_> {
                     ]
                     .map(|(index, change)| {
                         let value = self.parts.values[index] + change;
-                        (index, self.parts.infos[index].clamp(value))
+                        (index, self.parts.moved_to(ui, index, value))
                     });
-                    actions.push(DeviceAction::Params(self.parts.id, changes.to_vec()).into());
+                    if changes
+                        .iter()
+                        .any(|(index, value)| self.parts.values[*index] != *value)
+                    {
+                        let changes = changes.to_vec();
+                        actions.push(DeviceAction::Params(self.parts.id, changes).into());
+                    }
                 }
             }
         }

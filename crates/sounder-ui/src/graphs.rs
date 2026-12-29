@@ -4,6 +4,7 @@
 //! linear dB axis. The caller gives the curve as a function of the
 //! frequency, and optionally a spectrum behind it.
 
+use crate::handle;
 use egui::{
     Align2, Color32, FontId, Painter, Pos2, Rect, Response, Sense, Shape, Stroke, Ui, Vec2, pos2,
 };
@@ -511,8 +512,11 @@ pub fn envelope_editor(
     }
     let active: Option<EnvelopeHandle> = ui.data(|d| d.get_temp(id)).flatten();
     let mut edit = None;
+    let of_active = handles.iter().find(|(handle, _)| Some(*handle) == active);
+    let at = of_active.map_or(rect.center(), |(_, at)| *at);
     if response.dragged()
-        && let (Some(handle), Some(position)) = (active, pointer)
+        && let Some(handle) = active
+        && let Some(position) = handle::drag_place(ui, &response, at)
     {
         edit = Some(match handle {
             EnvelopeHandle::Attack => {
@@ -534,7 +538,7 @@ pub fn envelope_editor(
                 EnvelopeEdit::Stage(3, stage_at(rect, corners[3], position.x))
             }
             EnvelopeHandle::Curve => {
-                let value = curve.unwrap_or(0.0) - response.drag_delta().y / 80.0;
+                let value = curve.unwrap_or(0.0) - handle::drag_step(ui, &response).y / 80.0;
                 EnvelopeEdit::Curve(value.clamp(-1.0, 1.0))
             }
         });

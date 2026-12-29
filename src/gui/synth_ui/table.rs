@@ -5,9 +5,10 @@ use std::sync::Arc;
 use eframe::egui::{Align2, Id, Sense, Ui, vec2};
 use sounder_core::wave::TableData;
 use sounder_dsp::wavetable::{self, Wavetable};
+use sounder_ui::handle;
 
 use crate::controller::mods::ModOwner;
-use crate::gui::actions::{Action, InstrumentAction};
+use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 use crate::gui::synth_displays::DISPLAY_POINTS;
 use crate::gui::synth_view::SynthView;
@@ -123,10 +124,9 @@ pub(super) fn table_display(
         ui.visuals().text_color(),
     );
     synth.learn_menu(ui, &response, &[place.position], actions);
-    let delta = response.drag_delta().x / width;
-    if response.dragged() && delta != 0.0 {
-        let value = (place.value + delta).clamp(0.0, 1.0);
-        actions.push(InstrumentAction::Param(track, place.position, value).into());
+    if response.dragged() {
+        let way = handle::drag_step(ui, &response).x / width;
+        actions.extend(synth.move_by(ui, place.position, way));
     }
 }
 

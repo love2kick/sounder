@@ -3,6 +3,7 @@
 use eframe::egui::{self, Button, Id, Painter, Rect, RichText, Stroke, Ui, pos2, vec2};
 use sounder_dsp::filter::{DRAWN_RANGE_DB, DrawnCoefficients, drawn_gains};
 use sounder_dsp::synth2 as s2;
+use sounder_ui::snap;
 
 use super::Panel;
 use crate::controller::LearnTarget;
@@ -133,6 +134,12 @@ where
         let (handle, moved) = synth_displays::filter(ui, id, size, &view, hz, res);
         self.picture_menu(ui, &handle, &[cutoff, resonance], actions);
         if let Some((hz, res)) = moved {
+            let settle = |index: usize, wanted: f32| {
+                let id = handle.id.with(index);
+                let value = self.values[index];
+                snap::settle(ui, id, &s2::PARAMS[index], value, wanted)
+            };
+            let (hz, res) = (settle(cutoff, hz), settle(resonance, res));
             actions.push(Action::Instrument(InstrumentAction::Params(
                 self.track,
                 vec![(cutoff, hz), (resonance, res)],

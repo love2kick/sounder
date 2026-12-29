@@ -1225,6 +1225,13 @@ and panics. `assets/macos/Info.plist` declares the file type.
   the raw events (`turn`, `turn_steps`), the graphs use the smooth movement (`turn_points`). Each new control with the
   wheel must use these functions, not `smooth_scroll_delta`. `take_split` tells the window to end the undo step
   (`Controller::end_edit`) at the start and at the end of a movement.
+- Steps and marks (phase 219): each parameter has a row of the table `sounder_dsp::param::Snap`, from its unit and its
+  range or explicit (`ParamInfo::snapping`). A parameter of a plugin of another maker has `Snap::Free`. `sounder_ui::snap` is
+  the one place that moves a value by hand: `dragged` for knobs, `slide` for sliders and faders, `settle` for a handle at a
+  place, `moved` for a drag that adds up, `turned` and `rolled` for the wheel. The hand has a free place from 0 to 1. The
+  value is the last step that the place passed. In a zone around a mark the value waits, then it follows at double speed.
+  Only the window uses the steps. `ParamInfo::short_text` gives the text with the digits of the step for the window.
+  `ParamInfo::format` stays the text for the console, the MCP server and the text field.
 - Loudness (`sounder_dsp::loudness::LoudnessMeter`, ITU-R BS.1770-4, EBU R 128,
   EBU Tech 3341 and 3342): the K-weighting, steps of 100 ms for the momentary
   (400 ms) and the short-term (3 s) windows, histograms of 0.1 LU bins with
@@ -2926,6 +2933,7 @@ The device panel and the panels of the devices.
 | `crates/sounder-ui/src/graphs.rs` | Frequency plot, time plot and envelope graph |
 | `crates/sounder-ui/src/handle.rs` | The handles on the graphs: box, text and drag |
 | `crates/sounder-ui/src/wheel.rs` | The mouse wheel on knobs, sliders and graphs |
+| `crates/sounder-ui/src/snap.rs` | Steps and marks: the movement of a value with a knob, a slider, a handle and the wheel |
 | `crates/sounder-ui/src/cell.rs` | Fixed cells for value texts and value boxes (strict grids) |
 | `crates/sounder-ui/src/spectrum.rs` | The spectrum behind the curve of a device (FFT) |
 | `crates/sounder-ui/src/analyzer.rs` | The analysis of the spectrum analyzer device: curves, averages, hold and the lines of the spectrogram |

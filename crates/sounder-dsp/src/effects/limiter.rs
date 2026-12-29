@@ -22,7 +22,7 @@ use super::{Ramps, level_db, time_coefficient};
 use crate::delay::{DelayLine, wrap_next};
 use crate::device::Device;
 use crate::loudness::{Loudness, LoudnessMeter, StereoTruePeak, TRUE_PEAK_DELAY};
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::trace::TracePoint;
 
 /// The parameter index of the input gain.
@@ -39,7 +39,7 @@ pub const TRUE_PEAK: usize = 4;
 /// The parameters of the limiter.
 pub static PARAMS: [ParamInfo; 5] = [
     ParamInfo::linear("Gain", 0.0, 24.0, 0.0, Unit::Decibels),
-    ParamInfo::linear("Ceiling", -24.0, 0.0, -0.3, Unit::Decibels),
+    ParamInfo::linear("Ceiling", -24.0, 0.0, -0.3, Unit::Decibels).snapping(Snap::Ceiling),
     ParamInfo::log("Release", 0.001, 1.0, 0.05, Unit::Seconds),
     ParamInfo::linear("Lookahead", 0.0005, 0.01, 0.0015, Unit::Seconds),
     ParamInfo::stepped("True peak", &["Off", "On"], 0),

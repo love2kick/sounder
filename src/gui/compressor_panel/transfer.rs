@@ -94,15 +94,21 @@ impl Panel<'_> {
             };
             let shown = self.handle(ui, rect, &spot, at, actions);
             if let Some(place) = shown.place {
-                actions.push(match text {
-                    "K" => self
-                        .parts
-                        .set(index, 2.0 * (axes.input(place.x) - curve.threshold)),
+                actions.extend(match text {
+                    "K" => {
+                        self.parts
+                            .drag_to(ui, index, 2.0 * (axes.input(place.x) - curve.threshold))
+                    }
                     "R" => {
                         let (level, wet) = (axes.input(right), axes.output(place.y));
-                        self.set_ratio(curve.ratio_through(level, wet))
+                        let ratio = curve.ratio_through(level, wet);
+                        if self.is_glue {
+                            Some(self.set_ratio(ratio))
+                        } else {
+                            self.parts.drag_to(ui, index, ratio)
+                        }
                     }
-                    _ => self.parts.set(index, axes.input(place.x)),
+                    _ => self.parts.drag_to(ui, index, axes.input(place.x)),
                 });
             }
             self.parts.explain(ui, rect, shown, &spot, help);

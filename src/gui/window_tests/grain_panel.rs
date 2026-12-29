@@ -6,7 +6,7 @@ use sounder_dsp::effects::grain_delay::{
     TIME,
 };
 use sounder_dsp::param::defaults;
-use sounder_dsp::{Grain, TRACE_GRAINS, TracePoint};
+use sounder_dsp::{Grain, TRACE_GRAINS, TracePoint, Unit};
 use sounder_model::DeviceKind;
 
 use super::filter_panel::{dots, report_point};
@@ -127,7 +127,13 @@ fn the_handles_change_the_values() {
         for index in changed {
             let place = |values: &[f32]| PARAMS[*index].to_normalized(values[*index]);
             let part = (place(&near) - place(&start)) / (place(&far) - place(&start));
-            assert!(part > 0.0 && part < 0.4, "{name} {index}: {part}");
+            // Shift also gives whole semitones, so a short way can change nothing.
+            let least = if PARAMS[*index].unit == Unit::Semitones {
+                0.0
+            } else {
+                f32::MIN_POSITIVE
+            };
+            assert!(part >= least && part < 0.4, "{name} {index}: {part}");
         }
         double_click(&mut harness, name);
         for index in changed {

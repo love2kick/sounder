@@ -9,6 +9,7 @@ use sounder_dsp::param::ParamInfo;
 use sounder_engine::{instrument_model_params, model_params};
 use sounder_model::LearnTarget;
 use sounder_plugin::Owner;
+use sounder_ui::snap::{self, Rail};
 
 use super::actions::{Action, DeviceAction, InstrumentAction, RackAction};
 use super::info::Hint;
@@ -123,18 +124,23 @@ fn param_row(
         let mut position = info.to_normalized(value);
         ui.add_sized([140.0, 18.0], egui::Label::new(&*info.name).truncate());
         let slider = ui.add(Slider::new(&mut position, 0.0..=1.0).show_value(false));
-        let turned = super::params::turned(ui, &slider, slider.id, info, value);
-        // The slider of egui takes drags only.
-        let menu = slider
-            .interact(egui::Sense::click())
-            .hint("Right-click for automation and MIDI learn");
+        let rail = Rail {
+            rect: slider.rect,
+            is_vertical: false,
+            handle: snap::handle_half(ui, slider.rect),
+        };
+        let mut dragged = value;
+        let slider = snap::slide(ui, &slider, rail, info, &mut dragged);
+        let turned = snap::turned(ui, &slider, slider.id, info, value);
+        let menu = (slider.clone()).hint("Right-click for automation and MIDI learn");
         let target = match owner {
             Owner::Device(id) | Owner::Chain(id) => LearnTarget::Device(id, index),
             Owner::Instrument(track) => LearnTarget::Instrument(track, index),
         };
         super::track_controls::learn_menu(&menu, controller, target, actions);
-        let dragged = slider.changed().then(|| info.from_normalized(position));
-        if let Some(value) = turned.or(dragged) {
+        let keys = info.from_normalized(position);
+        let moved = if dragged == value { keys } else { dragged };
+        if let Some(value) = turned.or(slider.changed().then_some(moved)) {
             actions.push(match owner {
                 Owner::Device(id) => Action::Device(DeviceAction::Param(id, index, value)),
                 Owner::Instrument(track) => {

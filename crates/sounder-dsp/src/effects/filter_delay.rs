@@ -15,7 +15,7 @@ use super::{FractionalDelay, Ramps, flush_tiny, level_db, sync_seconds};
 use crate::device::Device;
 use crate::effects::echo::SYNC_STEPS;
 use crate::pan::constant_power_pan;
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::smoothed::SmoothedValue;
 use crate::trace::{BandLevel, TracePoint};
 use filter::{Kind, LineFilter, Shape};
@@ -105,7 +105,7 @@ const fn kind(name: &'static str) -> ParamInfo {
 
 /// Make the parameter of the quality of a filter.
 const fn quality(name: &'static str) -> ParamInfo {
-    ParamInfo::log(name, 0.5, 8.0, OLD_QUALITY, Unit::None)
+    ParamInfo::log(name, 0.5, 8.0, OLD_QUALITY, Unit::None).snapping(Snap::Q)
 }
 
 const LINE_1: [ParamInfo; LINE_PARAMS] = line(

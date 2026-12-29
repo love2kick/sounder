@@ -139,10 +139,8 @@ impl Panel<'_> {
             let band = band_at(at);
             self.select(ui.ctx(), band);
             let gain = BAND[band].gain;
-            actions.push(
-                self.parts
-                    .set(gain, self.parts.values[gain] + points * GAIN_PER_POINT),
-            );
+            let value = self.parts.values[gain] + points * GAIN_PER_POINT;
+            actions.extend(self.parts.roll_to(ui, gain, value));
         }
         let selected = self.selected(ui.ctx());
         response.context_menu(|ui| self.menu(ui, selected, actions));
@@ -169,7 +167,7 @@ impl Panel<'_> {
         if line.response.double_clicked() {
             actions.extend(self.reset("Reset split", &[index]));
         }
-        actions.extend(line.hz.map(|hz| self.parts.set(index, hz)));
+        actions.extend(line.hz.and_then(|hz| self.parts.drag_to(ui, index, hz)));
         (self.parts).learn_menu(&line.response, &[index], actions, |ui, actions| {
             self.menu(ui, n, actions);
         });
@@ -231,9 +229,10 @@ impl Panel<'_> {
             actions.extend(self.reset("Reset threshold", &[index]));
         } else if points != 0.0 {
             let turned = self.parts.values[ratio] * (points * RATIO_PER_POINT).exp();
-            actions.push(self.parts.set(ratio, turned));
+            actions.extend(self.parts.roll_to(ui, ratio, turned));
         } else if let Some(place) = shown.place {
             let db = axes.db(place.y);
+            let db = self.parts.settle(ui, index, db);
             let db = match side {
                 Side::Down => db,
                 // The engine never uses a higher one.

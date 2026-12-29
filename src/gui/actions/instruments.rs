@@ -44,6 +44,8 @@ impl InstrumentAction {
             Self::Param(track, index, value) => {
                 controller.set_instrument_param(track, index, value)?;
             }
+            // A handle that waits for the next step of its values makes no undo step.
+            Self::Params(track, changes) if has_values(controller, track, &changes) => {}
             Self::Params(track, changes) => {
                 controller.set_instrument_params(track, &changes)?;
             }
@@ -79,4 +81,15 @@ impl InstrumentAction {
             _ => None,
         }
     }
+}
+
+/// Tell if the instrument of `track` has all values of `changes` now.
+fn has_values(controller: &Controller, track: TrackId, changes: &[(usize, f32)]) -> bool {
+    let track = controller.project().track(track);
+    let instrument = track.and_then(|track| track.instrument.as_ref());
+    instrument.is_some_and(|instrument| {
+        changes
+            .iter()
+            .all(|(index, value)| instrument.params.get(*index) == Some(value))
+    })
 }

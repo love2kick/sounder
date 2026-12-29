@@ -174,3 +174,35 @@ fn the_new_texts_fit_the_cell_of_a_frequency() {
         }
     }
 }
+
+/// The steps of a drag for each value of the program: a hand that does not move changes nothing,
+/// both ends can be reached, and the marks are sorted values inside of the range.
+#[test]
+fn the_steps_and_the_marks_fit_each_value() {
+    for (name, info) in all_params() {
+        if !info.steps.is_empty() {
+            continue;
+        }
+        for part in [0.0, 0.123_4, 0.5, 0.876_5, 1.0] {
+            let value = info.from_normalized(part);
+            for fine in [false, true] {
+                assert_eq!(info.step_toward(value, value, fine), value, "{name}");
+                assert_eq!(info.step_toward(value, info.max, fine), info.max, "{name}");
+                assert_eq!(info.step_toward(value, info.min, fine), info.min, "{name}");
+                assert!(!info.short_text(value, fine).is_empty(), "{name}");
+            }
+        }
+        let marks = info.marks();
+        for mark in &marks {
+            assert!(mark.value > info.min && mark.value < info.max, "{name}");
+        }
+        assert!(
+            marks.windows(2).all(|two| two[0].value < two[1].value),
+            "{name}"
+        );
+        assert!(
+            marks.iter().filter(|mark| mark.strong).count() <= 1,
+            "{name}"
+        );
+    }
+}

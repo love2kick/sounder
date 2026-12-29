@@ -82,10 +82,11 @@ impl Panel<'_> {
             let (hz, to) = FilterSpot::values(axes, values, place);
             let mut changes = Vec::new();
             if hz != values.0 {
-                changes.push((both[0], parts.infos[both[0]].clamp(hz)));
+                changes.push((both[0], parts.settle(ui, both[0], hz)));
             }
             if to != part {
-                changes.push((both[1], quality.from_normalized(to.clamp(0.0, 1.0))));
+                let to = quality.from_normalized(to.clamp(0.0, 1.0));
+                changes.push((both[1], parts.settle(ui, both[1], to)));
             }
             if !changes.is_empty() {
                 actions.push(DeviceAction::Params(parts.id, changes).into());

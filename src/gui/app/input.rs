@@ -2,7 +2,7 @@
 //! which the parts of the window get them.
 
 use eframe::egui::{self, Key};
-use sounder_ui::wheel;
+use sounder_ui::{snap, wheel};
 
 use super::SounderApp;
 use super::edit_keys::{mapped_keys, tab_keys_id};
@@ -24,6 +24,7 @@ impl SounderApp {
             ctx.input_mut(|input| input.events.append(&mut keys));
         }
         wheel::watch(ctx, self.settings.saved().wheel_knobs);
+        snap::watch(ctx, self.settings.saved().knob_marks);
         self.notes.take_field_keys(ctx);
         self.automation.take_keys(ctx);
         self.sounds.take_keys(ctx);

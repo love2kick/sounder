@@ -56,7 +56,10 @@ fn each_parameter_of_a_plugin_has_midi_learn() {
         for row in rows {
             let (missing, found) = walk_area(&mut harness, "Plugin", row.expand(1.0));
             assert_none(&missing);
-            assert!(matches!(found[..], [LearnTarget::Device(of, _)] if of == id));
+            // The slider and the area over it for the drag have one menu.
+            let is_own =
+                |target: &LearnTarget| matches!(target, LearnTarget::Device(of, _) if *of == id);
+            assert!(!found.is_empty() && found.iter().all(is_own), "{found:?}");
         }
         harness.state_mut().plugin_params = Default::default();
     }

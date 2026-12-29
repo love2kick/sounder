@@ -2,10 +2,9 @@
 
 use std::time::Duration;
 
-use eframe::egui::{self, Id, Key, Response, TextEdit, Ui};
-use sounder_dsp::{ParamInfo, Unit};
+use eframe::egui::{self, Key, Response, TextEdit, Ui};
 use sounder_ui::knob::{self, KNOB_CELL, KnobText};
-use sounder_ui::wheel;
+use sounder_ui::{snap, wheel};
 
 use super::cell::cell;
 use super::control::Control;
@@ -31,24 +30,33 @@ pub(super) fn continuous(
         return text_field(ui, control, text, action, actions);
     }
     let position = info.to_normalized(*value);
+    // A drag with Shift shows its fine steps.
+    let is_fine = control.id.with("fine");
+    let fine = ui.data(|d| d.get_temp(is_fine)).unwrap_or(false);
     let response = knob::knob_scaled(
         ui,
         look.scale,
         position,
         &KnobText {
             name: &control.name,
-            value: &info.format(*value),
+            value: &info.short_text(*value, fine),
             mark: &control.mark,
         },
         info.min < 0.0 && (info.min + info.max).abs() < f32::EPSILON,
         &look.style,
     );
+    knob::ticks(ui, response.rect, position, info, &look.style);
+    let now = response.dragged() && ui.input(|i| i.modifiers.shift);
+    if now != fine {
+        ui.data_mut(|d| d.insert_temp(is_fine, now));
+    }
     pointer(ui, control, &response, action, actions);
     open_text_field(ui, control);
     response.hint_with(|| {
         format!(
-            "{}: {}\n{}Drag up or down{}, Shift for fine steps. Click to type a value. \
-         Double-click: default value. Right-click: more.",
+            "{}: {}\n{}Drag up or down{}, Shift for fine steps, \
+             Ctrl to go from mark to mark. Click to type a value. \
+             Double-click: default value. Right-click: more.",
             info.name,
             info.format(*value),
             knob_routes::tooltip(&control.routes, position, &|at| info
@@ -79,7 +87,9 @@ fn text_field(
         }
         if response.lost_focus() {
             ui.data_mut(|d| d.remove::<String>(id.with("text")));
+            // The text has rounded digits: Enter without an edit keeps the exact value.
             if ui.input(|i| i.key_pressed(Key::Enter))
+                && text != control.info.format(control.value)
                 && let Some(typed) = control.info.parse(&text)
             {
                 actions.push(action(typed));
@@ -105,7 +115,7 @@ fn pointer(
     let pending = id.with("pending click");
     let depth = mod_card::takes_drag(ui, id, &control.routes);
     // The depth of a modulation takes the mouse: the value stays.
-    let turned = (!depth).then(|| turned(ui, response, id, info, value));
+    let turned = (!depth).then(|| snap::turned(ui, response, id, info, value));
     let turned = turned.flatten();
     if depth || turned.is_some() {
         ui.data_mut(|d| d.remove::<f64>(pending));
@@ -114,12 +124,7 @@ fn pointer(
         ui.data_mut(|d| d.remove::<f64>(pending));
         actions.push(action(info.default));
     } else if response.dragged() {
-        let fine = ui.input(|i| i.modifiers.shift);
-        let delta = knob::drag_delta(response, fine);
-        if delta != 0.0 {
-            let position = info.to_normalized(value);
-            actions.push(action(info.from_normalized(position + delta)));
-        }
+        actions.extend(snap::dragged(ui, response, id, info, value).map(action));
     } else if response.clicked() {
         let now = ui.input(|i| i.time);
         ui.data_mut(|d| d.insert_temp(pending, now));
@@ -154,23 +159,4 @@ pub fn wheel_hint(ctx: &egui::Context) -> &'static str {
     } else {
         ""
     }
-}
-
-/// Give the new value of a parameter after a turn of the wheel on its control, or
-/// `None`. A parameter with whole values moves by at least 1 for each step.
-pub fn turned(ui: &Ui, response: &Response, id: Id, info: &ParamInfo, value: f32) -> Option<f32> {
-    let whole = matches!(info.unit, Unit::Integer | Unit::Semitones | Unit::Note);
-    let new = if whole || !info.steps.is_empty() {
-        let step = ((info.max - info.min) * wheel::STEP).round().max(1.0);
-        match wheel::turn_steps(ui, response, id) {
-            0 => return None,
-            steps => info.clamp(value.round() + steps as f32 * step),
-        }
-    } else {
-        match wheel::turn(ui, response, id) {
-            0.0 => return None,
-            turned => info.from_normalized((info.to_normalized(value) + turned).clamp(0.0, 1.0)),
-        }
-    };
-    (new != value).then_some(new)
 }

@@ -149,14 +149,14 @@ fn the_wheel_changes_a_ratio_or_the_gain() {
     let at = center(&harness, "High up threshold handle");
     wheel(&mut harness, at);
     let ratio = value(&harness, id, BAND[2].up_ratio);
-    assert!(ratio > 1.1 && ratio < 1.3, "{ratio}");
+    assert!((1.1..1.3).contains(&ratio), "{ratio}");
     let at = center(&harness, "Low threshold handle");
     wheel(&mut harness, at);
     let ratio = value(&harness, id, BAND[0].ratio);
     assert!(ratio > 3.3 && ratio < 3.8, "{ratio}");
     let at = place(&harness, 700.0);
     wheel(&mut harness, at);
-    near(value(&harness, id, BAND[1].gain), 0.8, 0.05);
+    near(value(&harness, id, BAND[1].gain), 0.5, 0.01);
     let changed = [BAND[2].up_ratio, BAND[0].ratio, BAND[1].gain];
     for (index, now) in values(&harness, id).into_iter().enumerate() {
         assert_eq!(now != start[index], changed.contains(&index), "{index}");

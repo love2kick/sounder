@@ -21,6 +21,7 @@ use sounder_dsp::envelope::AdsrCurve;
 use sounder_dsp::spectrogram::{hz_at, place_of};
 use sounder_engine::{PAD_NOTE_SECONDS, TrackId};
 use sounder_ui::handle::{self, GRIP, Grip, Tag};
+use sounder_ui::snap;
 
 use super::super::theme::Palette;
 use super::super::{label_font, label_mono};
@@ -212,18 +213,24 @@ fn handles(plot: &Plot, values: &[f32], length: f64, active: Option<usize>) -> V
     list
 }
 
+/// Limit a new `value` of the start or of the end of the sample to its side of the other one.
+/// Another `param` has no limit.
+fn keep_part(values: &[f32], param: usize, value: f32) -> f32 {
+    let [low, high] = part_params(values);
+    match param {
+        _ if param == low => value.min(values[high] - SMALLEST_PART),
+        _ if param == high => value.max(values[low] + SMALLEST_PART),
+        _ => value,
+    }
+}
+
 /// Give the value of a parameter whose handle a drag moved.
 fn value_at(plot: &Plot, values: &[f32], info: &ParamInfo, drag: &Drag) -> f32 {
     let value = match drag.param {
         START | END => {
             let strip = plot.strip.unwrap_or(plot.wave);
             let place = (drag.at - strip.left()) / strip.width();
-            let [low, high] = part_params(values);
-            if drag.param == low {
-                place.min(values[high] - SMALLEST_PART)
-            } else {
-                place.max(values[low] + SMALLEST_PART)
-            }
+            keep_part(values, drag.param, place)
         }
         CUTOFF => {
             let area = plot.spectrogram;
@@ -342,7 +349,11 @@ impl Handles<'_> {
                 let delta = handle.along(handle::drag_step(ui, &response));
                 if delta != 0.0 || response.drag_started() {
                     drag.at += delta;
-                    shown = value_at(plot, self.values, info, drag);
+                    let wanted = value_at(plot, self.values, info, drag);
+                    let id = self.id.with(("hand", handle.param));
+                    shown = snap::settle(ui, id, info, value, wanted);
+                    // A mark must not bring the handle over the other one.
+                    shown = info.clamp(keep_part(self.values, handle.param, shown));
                     if shown != value {
                         change(shown);
                     }

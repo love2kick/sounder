@@ -218,10 +218,8 @@ impl Panel<'_> {
     /// Change the chance with the wheel over `response`.
     fn turn_chance(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         let points = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
-        if points != 0.0 {
-            let value = self.parts.values[CHANCE] + points * CHANCE_PER_POINT;
-            actions.push(self.parts.set(CHANCE, value));
-        }
+        let value = self.parts.values[CHANCE] + points * CHANCE_PER_POINT;
+        actions.extend(self.parts.roll_to(ui, CHANCE, value));
     }
 
     /// Show the menu of the pictures.

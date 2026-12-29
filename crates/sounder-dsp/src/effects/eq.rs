@@ -14,7 +14,7 @@ use sounder_core::level::db_to_gain;
 use super::Ramps;
 use super::biquad::{Biquad, BiquadShape, CUT_SECTIONS, Turn, cut_qs, process_series};
 use crate::device::Device;
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::smoothed::Switch;
 
 /// The number of points.
@@ -255,6 +255,7 @@ macro_rules! point {
             )
             .in_group(concat!("Point ", $n)),
             ParamInfo::log(concat!("Point ", $n, " Q"), 0.3, 8.0, $q, Unit::None)
+                .snapping(Snap::Q)
                 .in_group(concat!("Point ", $n)),
             ParamInfo::stepped(concat!("Point ", $n, " type"), TYPES, $kind as u8)
                 .in_group(concat!("Point ", $n)),
@@ -304,10 +305,10 @@ const OLD: [ParamInfo; OLD_COUNT] = [
     ParamInfo::linear("Low gain", -18.0, 18.0, 0.0, Unit::Decibels),
     ParamInfo::log("Mid 1 freq", 50.0, 10_000.0, 500.0, Unit::Hertz),
     ParamInfo::linear("Mid 1 gain", -18.0, 18.0, 0.0, Unit::Decibels),
-    ParamInfo::log("Mid 1 Q", 0.3, 8.0, 1.0, Unit::None),
+    ParamInfo::log("Mid 1 Q", 0.3, 8.0, 1.0, Unit::None).snapping(Snap::Q),
     ParamInfo::log("Mid 2 freq", 200.0, 16_000.0, 3_000.0, Unit::Hertz),
     ParamInfo::linear("Mid 2 gain", -18.0, 18.0, 0.0, Unit::Decibels),
-    ParamInfo::log("Mid 2 Q", 0.3, 8.0, 1.0, Unit::None),
+    ParamInfo::log("Mid 2 Q", 0.3, 8.0, 1.0, Unit::None).snapping(Snap::Q),
     ParamInfo::log("High freq", 1_000.0, 20_000.0, 8_000.0, Unit::Hertz),
     ParamInfo::linear("High gain", -18.0, 18.0, 0.0, Unit::Decibels),
     ParamInfo::linear("Output", -18.0, 18.0, 0.0, Unit::Decibels),

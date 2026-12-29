@@ -108,10 +108,10 @@ impl Panel<'_> {
                 let beats = f64::from(seconds) * self.bpm / 60.0;
                 Note::all()[Note::nearest(beats)].changes()
             } else {
-                vec![(echo::TIME, self.parts.infos[echo::TIME].clamp(seconds))]
+                vec![(echo::TIME, self.parts.settle(ui, echo::TIME, seconds))]
             };
             let mix = -place.y * MIX_PER_DRAG;
-            changes.push((echo::MIX, self.parts.infos[echo::MIX].clamp(mix)));
+            changes.push((echo::MIX, self.parts.settle(ui, echo::MIX, mix)));
             actions.push(DeviceAction::Params(self.parts.id, changes).into());
         }
         let mix = self.parts.text(echo::MIX);
@@ -172,7 +172,7 @@ impl Panel<'_> {
                 let near = RATIOS.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
                 near.copied().unwrap_or(ratio)
             };
-            actions.push(self.parts.set(echo::RIGHT_TIME, ratio));
+            actions.extend(self.parts.drag_to(ui, echo::RIGHT_TIME, ratio));
         }
         let value = self.parts.text(echo::RIGHT_TIME);
         let ms = right * 1_000.0;
@@ -224,7 +224,7 @@ impl Panel<'_> {
         if let Some(place) = shown.place {
             let wanted = lanes.gain(side, place.y);
             let value = self.search(echo::FEEDBACK, |response| level(response) < wanted);
-            actions.push(self.parts.set(echo::FEEDBACK, value));
+            actions.extend(self.parts.drag_to(ui, echo::FEEDBACK, value));
         }
         let value = percent(self.parts.values[echo::FEEDBACK]);
         if shown.hot {

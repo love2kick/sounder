@@ -16,7 +16,7 @@ use super::gain_curve::knee_reduction;
 use super::{FLOOR_DB, Ramps, level_db, mix, time_coefficient};
 use crate::delay::DelayLine;
 use crate::device::Device;
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 use crate::trace::TracePoint;
 
 /// The parameter index of the threshold.
@@ -57,7 +57,7 @@ pub const LISTEN: usize = COUNT;
 
 const OLD: [ParamInfo; OLD_COUNT] = [
     ParamInfo::linear("Threshold", -60.0, 0.0, -18.0, Unit::Decibels),
-    ParamInfo::log("Ratio", 1.0, 20.0, 4.0, Unit::None),
+    ParamInfo::log("Ratio", 1.0, 20.0, 4.0, Unit::None).snapping(Snap::Ratio),
     ParamInfo::log("Attack", 0.000_1, 0.1, 0.01, Unit::Seconds),
     ParamInfo::log("Release", 0.01, 2.0, 0.15, Unit::Seconds),
     ParamInfo::linear("Knee", 0.0, 12.0, 6.0, Unit::Decibels),

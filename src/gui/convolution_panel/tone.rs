@@ -72,7 +72,7 @@ impl Panel<'_> {
             };
             let shown = self.handle(ui, axes.rect, &spot, at, actions);
             if let Some(place) = shown.place {
-                actions.push(self.parts.set(index, axes.hz(place.x)));
+                actions.extend(self.parts.drag_to(ui, index, axes.hz(place.x)));
             }
             let value = if is_off {
                 "off".to_owned()
@@ -117,7 +117,10 @@ impl Panel<'_> {
             if let Some(place) = shown.place {
                 let part = (place.y - axes.rect.top()) / axes.rect.height();
                 let db = axes.top_db + (axes.bottom_db - axes.top_db) * part;
-                actions.push(self.set_both([(freq, axes.hz(place.x)), (gain, db)]));
+                actions.push(self.set_both([
+                    (freq, self.parts.settle(ui, freq, axes.hz(place.x))),
+                    (gain, self.parts.settle(ui, gain, db)),
+                ]));
             }
             let [hz, db] = [freq, gain].map(|index| self.parts.text(index));
             let name = self.parts.infos[gain].name;

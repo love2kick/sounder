@@ -243,7 +243,10 @@ impl Picture<'_> {
             } else {
                 level_at(y)
             };
-            set(new_rate, new_level);
+            set(
+                self.synth.settle(ui, rate, new_rate),
+                self.synth.settle(ui, level, new_level),
+            );
         }
         if shown.hot {
             let time = seconds_text(line.seconds[stage]);

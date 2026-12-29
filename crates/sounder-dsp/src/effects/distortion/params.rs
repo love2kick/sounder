@@ -3,7 +3,7 @@
 use super::curve;
 use super::curve::Kind;
 use crate::effects::crossover::{MAX_BANDS, MAX_SPLITS};
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 
 /// The highest number of bands.
 pub const BANDS: usize = MAX_BANDS;
@@ -226,6 +226,7 @@ macro_rules! band {
                 0.707,
                 Unit::None,
             )
+            .snapping(Snap::Q)
             .in_group(GROUP),
             dec(concat!("Band ", $n, " level"), -36.0, 12.0, 0.0),
             part(concat!("Band ", $n, " pan"), -1.0, 0.0),

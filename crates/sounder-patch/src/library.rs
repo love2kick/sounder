@@ -16,7 +16,7 @@
 use serde::{Deserialize, Serialize};
 use sounder_dsp::effects::{compressor, echo, ensemble, eq, phaser, redux, reverb, saturator};
 use sounder_dsp::lfo::{LfoShape, SYNC_NAMES};
-use sounder_dsp::param::{ParamInfo, Unit};
+use sounder_dsp::param::{ParamInfo, Snap, Unit};
 
 /// The rate of a signal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -316,7 +316,7 @@ const LOGIC_MODES: [&str; 4] = ["AND", "OR", "XOR", "NOT A"];
 pub const SEQ_STEPS: usize = 16;
 
 const OPERATOR_PARAMS: [ParamInfo; 4] = [
-    ParamInfo::log("Ratio", 0.125, 32.0, 1.0, Unit::None),
+    ParamInfo::log("Ratio", 0.125, 32.0, 1.0, Unit::None).snapping(Snap::Factor),
     ParamInfo::linear("Detune", -50.0, 50.0, 0.0, Unit::Hertz),
     ParamInfo::linear("Feedback", 0.0, 1.0, 0.0, Unit::Percent),
     ParamInfo::linear("Level", 0.0, 1.0, 1.0, Unit::Percent),

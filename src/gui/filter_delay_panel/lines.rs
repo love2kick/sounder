@@ -216,12 +216,12 @@ impl Panel<'_> {
                 changes.push(if self.is_synced(line) {
                     (sync, time_grid::nearest_step(seconds, self.bpm) as f32)
                 } else {
-                    (time, parts.infos[time].clamp(seconds))
+                    (time, parts.settle(ui, time, seconds))
                 });
             }
             if (place.y - at.y).abs() > 0.01 {
                 let db = gain_to_db(lanes.gain(side, place.y) / full);
-                changes.push((volume, parts.infos[volume].clamp(db)));
+                changes.push((volume, parts.settle(ui, volume, db)));
             }
             if !changes.is_empty() {
                 actions.push(DeviceAction::Params(parts.id, changes).into());
@@ -287,7 +287,7 @@ impl Panel<'_> {
         let shown = parts.handle(ui, axes.rect, &spot, spot.at, actions, menu);
         if let Some(place) = shown.place {
             let value = (lanes.gain(side, place.y) / first).powf(1.0 / turns);
-            actions.push(parts.set(spot.index, value));
+            actions.extend(parts.drag_to(ui, spot.index, value));
         }
         self.turn_feedback(ui, &shown.response, actions);
         let help = "the level of each next repeat of the selected line. Wheel: the same";
@@ -311,7 +311,7 @@ impl Panel<'_> {
         let shown = parts.handle(ui, rect, &spot, spot.at, actions, menu);
         if let Some(place) = shown.place {
             let value = (place.y - rect.center().y) / half;
-            actions.push(parts.set(spot.index, value));
+            actions.extend(parts.drag_to(ui, spot.index, value));
         }
         let help = "up for the left side, down for the right side";
         parts.explain(ui, rect, shown, &spot, help);

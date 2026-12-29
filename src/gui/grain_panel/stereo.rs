@@ -115,11 +115,11 @@ impl Panel<'_> {
         if let Some(to) = shown.place {
             let mut changes = Vec::new();
             if (to.y - place.y).abs() > 0.01 {
-                changes.push((MIX, parts.infos[MIX].clamp(-to.y * MIX_PER_DRAG)));
+                changes.push((MIX, parts.settle(ui, MIX, -to.y * MIX_PER_DRAG)));
             }
             if (to.x - place.x).abs() > 0.01 {
                 let pan = 2.0 * axes.part(to.x) - 1.0;
-                changes.push((SPREAD, parts.infos[SPREAD].clamp(pan)));
+                changes.push((SPREAD, parts.settle(ui, SPREAD, pan)));
             }
             if !changes.is_empty() {
                 actions.push(DeviceAction::Params(parts.id, changes).into());
@@ -162,7 +162,7 @@ impl Panel<'_> {
             } else {
                 db_to_gain(level - first)
             };
-            actions.push(parts.set(FEEDBACK, value));
+            actions.extend(parts.drag_to(ui, FEEDBACK, value));
         }
         self.turn_feedback(ui, &shown.response, actions);
         let help = "the level of each next repeat. Wheel: the same";

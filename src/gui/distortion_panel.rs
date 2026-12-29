@@ -255,6 +255,22 @@ impl Panel<'_> {
 
     /// Give the action that changes the drive by a part in dB, or `None` for
     /// a band without a drive.
+    fn drag_drive(&self, ui: &Ui, n: usize, db: f32) -> Option<Action> {
+        let drive = BAND[n].drive;
+        let wanted = self.parts.values[drive] + db;
+        let action = (self.kind(n) != Kind::Clean).then(|| self.parts.move_to(ui, drive, wanted));
+        action.flatten()
+    }
+
+    /// Change the drive of band `n` by `db` with the wheel. A clean band has none.
+    fn roll_drive(&self, ui: &Ui, n: usize, db: f32) -> Option<Action> {
+        let drive = BAND[n].drive;
+        let wanted = self.parts.values[drive] + db;
+        let action = (self.kind(n) != Kind::Clean).then(|| self.parts.roll_to(ui, drive, wanted));
+        action.flatten()
+    }
+
+    /// Change the drive of band `n` by `db` with a key. A clean band has none.
     fn turn_drive(&self, n: usize, db: f32) -> Option<Action> {
         let drive = BAND[n].drive;
         (self.kind(n) != Kind::Clean).then(|| self.parts.set(drive, self.parts.values[drive] + db))

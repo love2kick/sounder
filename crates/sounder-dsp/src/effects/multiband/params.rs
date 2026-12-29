@@ -1,6 +1,6 @@
 //! The parameters of the multiband compressor and their places.
 
-use crate::param::{ParamInfo, Unit};
+use crate::param::{ParamInfo, Snap, Unit};
 
 /// The number of bands.
 pub const BANDS: usize = 3;
@@ -102,7 +102,7 @@ const fn up_threshold(name: &'static str) -> ParamInfo {
 
 /// Make the parameter of a ratio of the compression up.
 const fn up_ratio(name: &'static str) -> ParamInfo {
-    ParamInfo::log(name, 1.0, 20.0, 1.0, Unit::None)
+    ParamInfo::log(name, 1.0, 20.0, 1.0, Unit::None).snapping(Snap::Ratio)
 }
 
 /// The parameters of the multiband compressor. The defaults of the ones after
@@ -111,13 +111,13 @@ pub static PARAMS: [ParamInfo; COUNT] = [
     ParamInfo::log("Low split", 60.0, 1_000.0, 200.0, Unit::Hertz),
     ParamInfo::log("High split", 1_000.0, 12_000.0, 3_000.0, Unit::Hertz),
     ParamInfo::linear("Low threshold", -60.0, 0.0, -24.0, Unit::Decibels),
-    ParamInfo::log("Low ratio", 1.0, 20.0, 3.0, Unit::None),
+    ParamInfo::log("Low ratio", 1.0, 20.0, 3.0, Unit::None).snapping(Snap::Ratio),
     ParamInfo::linear("Low gain", -24.0, 24.0, 0.0, Unit::Decibels),
     ParamInfo::linear("Mid threshold", -60.0, 0.0, -24.0, Unit::Decibels),
-    ParamInfo::log("Mid ratio", 1.0, 20.0, 3.0, Unit::None),
+    ParamInfo::log("Mid ratio", 1.0, 20.0, 3.0, Unit::None).snapping(Snap::Ratio),
     ParamInfo::linear("Mid gain", -24.0, 24.0, 0.0, Unit::Decibels),
     ParamInfo::linear("High threshold", -60.0, 0.0, -24.0, Unit::Decibels),
-    ParamInfo::log("High ratio", 1.0, 20.0, 3.0, Unit::None),
+    ParamInfo::log("High ratio", 1.0, 20.0, 3.0, Unit::None).snapping(Snap::Ratio),
     ParamInfo::linear("High gain", -24.0, 24.0, 0.0, Unit::Decibels),
     ParamInfo::log("Attack", 0.000_1, 0.1, 0.005, Unit::Seconds),
     ParamInfo::log("Release", 0.01, 2.0, 0.15, Unit::Seconds),

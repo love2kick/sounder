@@ -111,8 +111,8 @@ fn handle(ui: &Ui, axes: &FrequencyAxes, synth: &SynthView<'_>, actions: &mut Ve
     } else if let Some(place) = shown.place {
         let (cutoff, resonance) = FilterSpot::values(axes, (cutoff, resonance), place);
         set(
-            infos[CUTOFF].clamp(cutoff),
-            infos[RESONANCE].clamp(resonance),
+            synth.settle(ui, CUTOFF, cutoff),
+            synth.settle(ui, RESONANCE, resonance),
         );
     }
     if shown.hot {

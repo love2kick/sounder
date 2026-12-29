@@ -605,6 +605,9 @@ pub struct Settings {
     /// Tells if the mouse wheel turns the knob, the slider or the graph handle under the
     /// pointer (see `sounder_ui::wheel`).
     pub wheel_knobs: bool,
+    /// Tells if the marks of a knob, a slider or a graph handle hold its value for a short
+    /// way of a drag (see `sounder_ui::snap`).
+    pub knob_marks: bool,
     /// Tells if the info view under the window shows what the control under the pointer does.
     pub show_info: bool,
     /// Tells if the info view shows the frame rate and the frame time of the window.
@@ -796,6 +799,7 @@ impl Default for Settings {
             heard_marks: true,
             show_last_work: true,
             wheel_knobs: true,
+            knob_marks: true,
             show_info: true,
             show_frame_times: false,
             user_folders: Vec::new(),

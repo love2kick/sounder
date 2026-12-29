@@ -22,7 +22,9 @@ use egui::{
     Align2, Color32, DragValue, FontId, Response, Sense, Slider, TextStyle, Ui, WidgetInfo, vec2,
 };
 
-use crate::wheel;
+use sounder_dsp::{ParamInfo, Unit};
+
+use crate::snap::{self, Rail};
 
 /// The space on each side of the text in a fixed value box, in points.
 const BOX_PADDING: f32 = 4.0;
@@ -98,19 +100,21 @@ pub fn fixed_label(ui: &mut Ui, text: &str, widest: &str, color: Color32) -> Res
     cell_text(ui, text, width, (font, color), Align2::LEFT_CENTER)
 }
 
-/// Show a slider for `value` in `range` without the egui value box. The mouse wheel
-/// turns it as it turns a knob (see [`wheel::turn`]). The response tells if the
-/// value changed.
+/// Show a slider for an amount `value` in `range` without the egui value box. It has the
+/// steps and the marks of an amount (see [`snap`]), and the mouse wheel turns it as it turns
+/// a knob. The response tells if the value changed.
 pub fn plain_slider(ui: &mut Ui, value: &mut f32, range: RangeInclusive<f32>) -> Response {
-    let (min, max) = (*range.start(), *range.end());
-    let mut response = ui.add(Slider::new(value, range).show_value(false));
-    let turned = wheel::turn(ui, &response, response.id) * (max - min);
-    if turned != 0.0 {
-        let new = (*value + turned).clamp(min, max);
-        if new != *value {
-            *value = new;
-            response.mark_changed();
-        }
+    let info = ParamInfo::linear("", *range.start(), *range.end(), 0.0, Unit::Percent);
+    let slider = ui.add(Slider::new(value, range).show_value(false));
+    let rail = Rail {
+        rect: slider.rect,
+        is_vertical: false,
+        handle: snap::handle_half(ui, slider.rect),
+    };
+    let mut response = snap::slide(ui, &slider, rail, &info, value);
+    if let Some(new) = snap::turned(ui, &response, response.id, &info, *value) {
+        *value = new;
+        response.mark_changed();
     }
     response
 }
@@ -170,6 +174,7 @@ pub fn drag_box(ui: &mut Ui, drag: DragValue<'_>, chars: usize) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wheel;
 
     /// Give the rectangle of the value cell of `text` in a fresh frame.
     fn cell_rect(text: &str, chars: usize) -> egui::Rect {

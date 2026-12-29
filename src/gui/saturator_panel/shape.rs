@@ -62,7 +62,7 @@ impl Panel<'_> {
         let menu = |ui: &mut Ui, actions: &mut Vec<Action>| self.menu(ui, actions);
         let shown = parts.handle_of(ui, rect, &spot, (at, resets), actions, menu);
         if let Some(place) = shown.place {
-            let to = parts.infos[index].clamp(axes.output(place.y));
+            let to = parts.settle(ui, index, axes.output(place.y));
             let mut changes = vec![(index, to)];
             if is_mirrored {
                 let step = to - parts.values[index];

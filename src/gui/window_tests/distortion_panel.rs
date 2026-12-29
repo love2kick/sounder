@@ -275,7 +275,10 @@ fn a_split_line_stops_at_its_neighbor() {
     drag(&mut harness, from, Pos2::new(to.x, from.y));
     let after = values(&harness, id);
     let ratio = after[SPLIT + 1] / after[SPLIT];
-    assert!((ratio - MIN_RATIO).abs() < 1e-3, "{ratio}");
+    assert!(
+        ratio > MIN_RATIO - 1e-3 && ratio < MIN_RATIO + 0.01,
+        "{ratio}"
+    );
     assert_eq!(after[SPLIT + 1..=SPLIT + 2], before[SPLIT + 1..=SPLIT + 2]);
     assert_eq!(depth(&harness), steps + 1);
     undo(&mut harness);

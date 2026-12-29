@@ -192,7 +192,7 @@ fn the_picture_follows_the_wheel() {
     let area = control(&harness, TIME);
     wheel(&mut harness, area.min + area.size() * Vec2::new(0.4, 0.3));
     let stretch = value(&harness, id, STRETCH);
-    near(stretch, 1.02, 0.003);
+    near(stretch, 1.05, 0.003);
     let mut expected = defaults(&PARAMS);
     expected[STRETCH] = stretch;
     assert_eq!(values(&harness, id), expected);
@@ -222,7 +222,8 @@ fn the_time_axis_does_not_move_during_a_drag() {
         harness.input_mut().events.push(Event::PointerMoved(at));
         frames(&mut harness, 2);
         let handle = center(&harness, "Stretch handle");
-        assert!((handle.x - at.x).abs() < 1.5, "{handle:?}, {at:?}");
+        // A step of the stretch (0.05 x) is some points long.
+        assert!((handle.x - at.x).abs() < 45.0, "{handle:?}, {at:?}");
     }
     let at = from - Vec2::new(96.0, 0.0);
     harness.input_mut().events.push(press(false, at));

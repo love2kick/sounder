@@ -17,6 +17,7 @@ use eframe::egui::{self, Align2, Color32, Pos2, Rect, Response, Sense, Stroke, U
 use sounder_engine::TrackId;
 use sounder_fm6::algorithms::{ALGORITHMS, OPERATORS, Routing, feedback_amount};
 use sounder_fm6::{index, matrix_values};
+use sounder_ui::handle;
 
 use super::actions::{Action, InstrumentAction};
 use super::learn;
@@ -320,8 +321,9 @@ fn matrix(ui: &mut Ui, synth: &SynthView<'_>, shown: &Shown, actions: &mut Vec<A
             let new = if response.double_clicked() {
                 Some(if value > 0.0 { 0.0 } else { 1.0 })
             } else if response.dragged() {
-                let delta = -response.drag_delta().y / CELL * DRAG_STEP;
-                (delta != 0.0).then(|| (value + delta).clamp(0.0, 1.0))
+                let way = -handle::drag_step(ui, &response).y / CELL * DRAG_STEP;
+                actions.extend(synth.move_by(ui, param, way));
+                None
             } else {
                 None
             };

@@ -344,10 +344,8 @@ impl Panel<'_> {
     /// Change the mix with the wheel over `response`.
     fn turn_mix(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         let points = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
-        if points != 0.0 {
-            let value = self.parts.values[MIX] + points * MIX_PER_POINT;
-            actions.push(self.parts.set(MIX, value));
-        }
+        let value = self.parts.values[MIX] + points * MIX_PER_POINT;
+        actions.extend(self.parts.roll_to(ui, MIX, value));
     }
 
     /// Show the menu of the picture or of a point.

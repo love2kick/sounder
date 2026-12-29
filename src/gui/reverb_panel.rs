@@ -207,11 +207,15 @@ impl Panel<'_> {
     /// Give the action that sets the decay time in seconds of the tail on the
     /// picture. The damping makes it a little shorter than Decay.
     fn set_length(&self, seconds: f32) -> Action {
-        let index = self.length_param();
-        let value = self.search(index, |response| {
+        self.parts
+            .set(self.length_param(), self.length_value(seconds))
+    }
+
+    /// Give the value of the length parameter for a tail of `seconds`.
+    fn length_value(&self, seconds: f32) -> f32 {
+        self.search(self.length_param(), |response| {
             response.decay_seconds(LINES_HZ[1]) < seconds
-        });
-        self.parts.set(index, value)
+        })
     }
 
     /// Give the value of the parameter `index` at which `under` changes from

@@ -95,8 +95,19 @@ impl SettingsUi {
             ui.checkbox(&mut self.draft.wheel_knobs, "The mouse wheel turns knobs")
                 .hint(
                     "Put the pointer on a knob, a slider or a handle of a graph, wait for a \
-                     moment, then turn the wheel: 1 % for each step, with Shift 0.1 %. A panel \
+                     moment, then turn the wheel: 1 % of the range for each step, with Shift \
+                     0.1 %. A panel \
                      that scrolls under the pointer changes no value. Off: the wheel only scrolls.",
+                );
+            ui.end_row();
+
+            ui.label("Knobs");
+            ui.checkbox(&mut self.draft.knob_marks, "Marks hold a knob")
+                .hint(
+                    "A drag stops for a short way at the default value and at useful values, for \
+                     example 0 dB or 50 %, then it goes on. This is also for sliders, faders and \
+                     the handles of graphs. Shift: fine steps without marks. Ctrl: only from \
+                     mark to mark.",
                 );
             ui.end_row();
 
@@ -130,6 +141,7 @@ impl SettingsUi {
         draft.heard_marks = new.heard_marks;
         draft.show_last_work = new.show_last_work;
         draft.wheel_knobs = new.wheel_knobs;
+        draft.knob_marks = new.knob_marks;
         // Off as at the first start, but an answered question does not come again.
         draft.updates.allowed = draft.updates.allowed.map(|_| false);
     }

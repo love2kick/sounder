@@ -105,7 +105,8 @@ impl Panel<'_> {
         self.turn_size(ui, &shown.response, actions);
         if let Some(place) = shown.place {
             let seconds = axes.seconds_at(place.x) - start;
-            actions.push(self.set_length(seconds));
+            let value = self.length_value(seconds);
+            actions.extend(self.parts.drag_to(ui, self.length_param(), value));
         }
         let [low, _, high] = LINES_HZ.map(|hz| self.response.decay_seconds(hz));
         let length = self.length();
@@ -153,7 +154,7 @@ impl Panel<'_> {
         let shown = self.handle(ui, axes.rect, &spot, at, actions);
         self.turn_size(ui, &shown.response, actions);
         if let Some(place) = shown.place {
-            actions.push(self.parts.set(index, axes.seconds_at(place.x)));
+            actions.extend(self.parts.drag_to(ui, index, axes.seconds_at(place.x)));
         }
         if shown.hot {
             tags.push((shown.grip, format!("Pre-delay {}", self.parts.text(index))));
@@ -202,7 +203,7 @@ impl Panel<'_> {
                 (reverb::BALANCE, balance),
                 (reverb::SIZE, place.x * SIZE_PER_DRAG),
             ]
-            .map(|(index, value)| (index, self.parts.infos[index].clamp(value)));
+            .map(|(index, value)| (index, self.parts.settle(ui, index, value)));
             actions.push(DeviceAction::Params(self.parts.id, changes.to_vec()).into());
         }
         let [balance, size] = [reverb::BALANCE, reverb::SIZE].map(|index| self.parts.text(index));
@@ -224,7 +225,7 @@ impl Panel<'_> {
             let step = handle::drag_step(ui, response).x;
             if step != 0.0 {
                 let size = self.parts.values[reverb::SIZE] + step * SIZE_PER_DRAG;
-                actions.push(self.parts.set(reverb::SIZE, size));
+                actions.extend(self.parts.move_to(ui, reverb::SIZE, size));
             }
         }
     }
@@ -232,9 +233,7 @@ impl Panel<'_> {
     /// Change the size with the wheel over `response`.
     fn turn_size(&self, ui: &Ui, response: &Response, actions: &mut Vec<Action>) {
         let wheel = wheel::turn_points(ui, response, self.parts.part_id("wheel"));
-        if wheel != 0.0 {
-            let size = self.parts.values[reverb::SIZE] + wheel * SIZE_PER_POINT;
-            actions.push(self.parts.set(reverb::SIZE, size));
-        }
+        let size = self.parts.values[reverb::SIZE] + wheel * SIZE_PER_POINT;
+        actions.extend(self.parts.roll_to(ui, reverb::SIZE, size));
     }
 }

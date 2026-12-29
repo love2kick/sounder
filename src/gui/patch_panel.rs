@@ -22,6 +22,7 @@ use sounder_patch::Patch;
 use sounder_patch::library::KNOBS;
 use sounder_patch::panel::{COLUMNS, Control, MAX_DISPLAYS, PanelItem, ROWS, Source, auto_panel};
 use sounder_patch::probe::{ProbeKey, Probes, probes};
+use sounder_ui::snap;
 
 use super::actions::{Action, SynthAction};
 use super::params::{Knobs, ParamTarget};
@@ -311,22 +312,19 @@ where
     );
     let enabled = ui.is_enabled();
     response.widget_info(|| egui::WidgetInfo::slider(enabled, f64::from(value), name));
-    if (response.dragged() || response.clicked())
-        && let Some(pos) = response.interact_pointer_pos()
+    let info = &sounder_patch::library::DEVICE_PARAMS[index.min(KNOBS - 1)];
+    let (id, pos) = (response.id, response.interact_pointer_pos());
+    let new = if (response.dragged() || response.clicked())
+        && let Some(pos) = pos
     {
         let position = ((track.bottom() - pos.y) / track.height()).clamp(0.0, 1.0);
-        actions.push((target.action)(index, position));
-    }
-    let turned = sounder_ui::wheel::turn(ui, &response, response.id);
-    let position = (value + turned).clamp(0.0, 1.0);
-    if turned != 0.0 && position != value {
-        actions.push((target.action)(index, position));
-    }
+        Some(snap::settle(ui, id, info, value, position)).filter(|new| *new != value)
+    } else {
+        snap::turned(ui, &response, id, info, value)
+    };
+    actions.extend(new.map(|new| (target.action)(index, new)));
     if response.double_clicked() {
-        actions.push((target.action)(
-            index,
-            sounder_patch::library::DEVICE_PARAMS[index.min(KNOBS - 1)].default,
-        ));
+        actions.push((target.action)(index, info.default));
     }
     let visuals = ui.visuals();
     let painter = ui.painter();
