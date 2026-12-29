@@ -166,9 +166,8 @@ fn a_thousand_versions_fit_in_the_window() {
     let at = rects_of(&harness, &row)[0].center();
     click_at(&mut harness, at, Modifiers::NONE);
     // The text "x" is no project.
-    wait_for(&mut harness, "the error", |h| {
-        shows_text(h, "The version /")
-    });
+    let error = format!("The version {}", dir.join("archive").display());
+    wait_for(&mut harness, "the error", |h| shows_text(h, &error));
     assert_eq!(buttons.map(|button| rects_of(&harness, button)[0]), before);
 }
 

@@ -213,7 +213,7 @@ fn a_convolution_reverb_of_version_38_keeps_its_values_and_its_controls() {
     let [old, _] = [&old_values, &new_values].map(|values| {
         (project.add_device(master, DeviceKind::Convolution, values.clone())).unwrap()
     });
-    project.device_mut(old).unwrap().impulse = Some(PathBuf::from("/ir/hall.wav"));
+    project.device_mut(old).unwrap().impulse = Some(absolute("/ir/hall.wav"));
     let lfo = (project.add_device(master, DeviceKind::Lfo, Vec::new())).unwrap();
     let pre_delay = AutomationTarget::Device(old, 1);
     project.set_modulation(lfo, pre_delay, Some(0.3)).unwrap();

@@ -1,9 +1,9 @@
 //! Version 58 keeps the ID of the project and the paths of the impulse files relative to the
 //! project folder. An older file has no ID and full paths.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use super::transport;
+use super::{absolute, transport};
 use crate::device::{DeviceKind, DeviceModel};
 use crate::project::{ChannelTarget, Project};
 use crate::project_file::{FORMAT_VERSION, ProjectFile, ProjectId, file_version};
@@ -62,7 +62,7 @@ fn impulse_files_have_relative_paths_and_full_paths_still_open() {
     let mut project = Project::new();
     let track = project.add_track("A");
     let bus = project.add_return("Hall");
-    let file = PathBuf::from("/music/song/audio/hall.wav");
+    let file = absolute("/music/song/audio/hall.wav");
     let chains = [
         ChannelTarget::Track(track),
         ChannelTarget::Return(bus),

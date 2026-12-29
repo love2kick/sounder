@@ -15,9 +15,14 @@ const CERTIFICATE: &[u8] = include_bytes!("test_certificate.der");
 const KEY: &[u8] = include_bytes!("test_key.der");
 
 /// Give an answer with the status line `status`, more header lines and a body.
+///
+/// The server closes each connection after its answer. It must say so: else the client can send
+/// the request after a redirect on the connection that closes.
 fn reply(status: &str, headers: &str, body: &str) -> String {
     let length = body.len();
-    format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {length}\r\n\r\n{body}")
+    format!(
+        "HTTP/1.1 {status}\r\n{headers}Connection: close\r\nContent-Length: {length}\r\n\r\n{body}"
+    )
 }
 
 /// Read the head of a request.

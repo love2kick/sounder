@@ -203,7 +203,7 @@ fn zones_routes_and_impulses_round_trip_and_version_13_files_have_none() {
             Vec::new(),
         )
         .unwrap();
-    project.device_mut(reverb).unwrap().impulse = Some(PathBuf::from("/ir/hall.wav"));
+    project.device_mut(reverb).unwrap().impulse = Some(absolute("/ir/hall.wav"));
     let (file, _) = ProjectFile::new(&project, transport(), None);
     let text = file.to_text().unwrap();
     let loaded = ProjectFile::from_text(&text).unwrap().into_project(None);
@@ -213,7 +213,7 @@ fn zones_routes_and_impulses_round_trip_and_version_13_files_have_none() {
     assert_eq!(track.midi_input.track, Some(source));
     assert_eq!(
         loaded.project.device(reverb).unwrap().impulse,
-        Some(PathBuf::from("/ir/hall.wav"))
+        Some(absolute("/ir/hall.wav"))
     );
 
     // A version 13 file has none of the new fields.
