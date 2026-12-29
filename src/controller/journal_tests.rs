@@ -144,7 +144,10 @@ impl Journal<'_> {
 
     /// Give the text of the project file, with the numbers of [`steady`], and its hash.
     fn state(&self) -> State {
-        let text = self.c.document(Some(self.folder)).0.to_text().unwrap();
+        let mut file = self.c.document(Some(self.folder)).0;
+        // Each run has another ID.
+        file.id = None;
+        let text = file.to_text().unwrap();
         let text = steady(&self.without_folder(&readable(&text)));
         assert!(
             !text.contains(env!("CARGO_MANIFEST_DIR")),

@@ -148,6 +148,7 @@ mod tuner_panel;
 mod ui_driver;
 mod updates;
 mod utility_panel;
+mod versions;
 mod vocoder_panel;
 mod wake_watch;
 mod warp_view;

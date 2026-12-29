@@ -188,10 +188,13 @@
 //! 57. Slot clips: the repeats on the grid of the line (`line`). A clip of an older file has none.
 //! 58. MIDI learn connections of notes and transport messages: `source` in place of `channel` and
 //!     `controller` (`midi_map`). A connection of an older file has a controller as its source.
+//!     The ID of the project (`id`): an older file has none. The paths of the impulse files are
+//!     relative as the paths of the clips. The full paths of an older file stay correct.
 
 use std::io;
 
 mod file_types;
+mod id;
 mod migrate;
 mod paths;
 mod read;
@@ -201,7 +204,9 @@ pub use file_types::{
     AudioRef, ClipContentFile, ClipFile, InstrumentFile, ProjectFile, SlotContentFile, SlotFile,
     TakeLaneFile, TrackFile, TransportFile,
 };
+pub use id::{ProjectId, file_version};
 pub use migrate::migrate;
+pub(crate) use paths::change_impulse_files;
 pub use paths::{change_rack_files, relative_path, resolve_path};
 pub use read::LoadedProject;
 pub use write::write_atomic;

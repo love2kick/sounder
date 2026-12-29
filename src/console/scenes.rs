@@ -8,6 +8,7 @@ use super::args::{
 use super::follow::{FollowSpec, parse_follow};
 use super::{Access, Line, Subject};
 use crate::controller::{ArrangeError, ArrangePlace, Controller, GridPart};
+use crate::project_io::archive::version_key;
 use crate::views;
 
 /// The help lines of this subject.
@@ -235,8 +236,9 @@ fn copy_to_song(
             say!("{}", made.text);
             if let Some(copy) = made.copy {
                 say!(
-                    "`undo` takes it back. A copy of the project from before: {}",
-                    copy.display()
+                    "`undo` takes it back. The project from before is the version {}: type \
+                     `versions`.",
+                    version_key(&copy)
                 );
             }
         })

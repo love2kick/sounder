@@ -550,7 +550,7 @@ fn unauthorized() -> HttpResponse {
 /// Gives a message if the system has no random source.
 pub fn new_token() -> Result<String, String> {
     let mut bytes = [0u8; 16];
-    getrandom(&mut bytes)?;
+    crate::random::fill(&mut bytes)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
@@ -597,21 +597,6 @@ pub fn test_connection(port: u16, token: &str) -> Result<String, String> {
         Some(code) => Err(format!("The server answered with HTTP status {code}.")),
         None => Err("The server gave no HTTP answer.".into()),
     }
-}
-
-/// Fill `bytes` from the random source of the system.
-#[cfg(unix)]
-fn getrandom(bytes: &mut [u8]) -> Result<(), String> {
-    use std::io::Read;
-    std::fs::File::open("/dev/urandom")
-        .and_then(|mut file| file.read_exact(bytes))
-        .map_err(|e| format!("Cannot read /dev/urandom: {e}"))
-}
-
-/// Fill `bytes` from the random source of the system.
-#[cfg(not(unix))]
-fn getrandom(bytes: &mut [u8]) -> Result<(), String> {
-    getrandom::fill(bytes).map_err(|e| format!("Cannot read the random source of the system: {e}"))
 }
 
 #[cfg(test)]

@@ -327,7 +327,8 @@ impl Controller {
         };
         // The last step before the change: a copy that nobody needs is not written.
         let copy = if place == ArrangePlace::Replace && self.arrangement_content().is_some() {
-            Some(self.write_replace_copy().map_err(ArrangeError::NoCopy)?)
+            self.archive_before_replace()
+                .map_err(ArrangeError::NoCopy)?
         } else {
             None
         };

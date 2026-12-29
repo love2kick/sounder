@@ -28,6 +28,8 @@ const TEXTS: &[&str] = &[
     "Plugin::AddPlugin",
     "Plugin::PluginTrack",
     "Plugin::SavePreset",
+    "Project::KeepVersion",
+    "Project::OpenVersion",
     "Project::SaveTemplate",
     "Project::SaveTrackPreset",
     "Rack::ChainPlugin",

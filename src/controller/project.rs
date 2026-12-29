@@ -9,12 +9,12 @@
 //! unsaved changes and the autosave make it on a worker thread from a copy of
 //! the project, so the window never waits for it (see `text_maker`).
 
+mod archive;
 mod audio_files;
 mod autosave;
 mod exports;
 mod open_save;
 mod unsaved;
-mod versions;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,24 +23,25 @@ use std::thread;
 
 use sounder_core::time::TimeSignature;
 use sounder_engine::LoopRange;
+use sounder_model::project_file::ProjectId;
 use sounder_model::{LoadedProject, Project, ProjectFile, TransportFile};
 
 use super::Controller;
 use super::compare::saved::drop_equal;
-use crate::{program_folder, project_io};
+use crate::project_io::archive::TextMaker;
+use crate::{program_folder, random};
+use archive::ArchiveState;
 use audio_files::AudioFiles;
 use autosave::Autosave;
 use exports::Exports;
 use unsaved::Unsaved;
 
 pub use crate::project_io::Exporter;
+pub use archive::BrokenFile;
 pub use exports::{export_text, threads_text};
 
 /// The name of a project without a file.
 const UNTITLED: &str = "Untitled";
-
-/// The work that gives a project file text on another thread.
-type TextMaker = Box<dyn FnOnce() -> Result<String, String> + Send>;
 
 /// The project file state of the controller.
 pub(super) struct ProjectState {
@@ -48,6 +49,9 @@ pub(super) struct ProjectState {
     path: Option<PathBuf>,
     /// The name for people: the file name, or a name for a project without a file.
     name: String,
+    /// The ID of the project: the archive finds its versions with it.
+    id: ProjectId,
+    archive: ArchiveState,
     unsaved: Unsaved,
     autosave: Autosave,
     /// Tells if the calling thread makes the project file texts, not a worker thread.
@@ -59,8 +63,6 @@ pub(super) struct ProjectState {
     inline_texts: bool,
     /// The autosave file to offer after a crash.
     recovery: Option<PathBuf>,
-    /// The folder of the copies before "Replace the arrangement".
-    replace_copies: PathBuf,
     exports: Exports,
     audio: AudioFiles,
     /// The number of project loads (open, new, recover). A new number tells
@@ -73,11 +75,12 @@ impl Default for ProjectState {
         Self {
             path: None,
             name: UNTITLED.to_owned(),
+            id: new_id(),
+            archive: ArchiveState::default(),
             unsaved: Unsaved::default(),
             autosave: Autosave::default(),
             inline_texts: cfg!(test),
             recovery: None,
-            replace_copies: project_io::replace_copies_dir(),
             exports: Exports::default(),
             audio: AudioFiles::default(),
             loads: 0,
@@ -129,6 +132,7 @@ impl Controller {
         let mut project = self.project_to_save();
         drop_equal(&mut project);
         let (mut file, warnings) = ProjectFile::new(&project, transport_file(&self.settings), base);
+        file.id = Some(self.file.id);
         file.midi_map = self.midi_map();
         file.key_map = self.key_map();
         (file.notes, file.last_edits) = self.notes.for_file();
@@ -167,6 +171,11 @@ impl Controller {
     }
 }
 
+/// Give the ID of a new project.
+fn new_id() -> ProjectId {
+    ProjectId::new(random::unique_number())
+}
+
 /// Give engine settings with the transport settings of a project file.
 pub fn engine_settings(transport: &TransportFile) -> sounder_engine::EngineSettings {
     let defaults = sounder_engine::EngineSettings::default();
@@ -203,10 +212,15 @@ pub fn transport_file(settings: &sounder_engine::EngineSettings) -> TransportFil
 ///
 /// Gives a message if the file cannot be read or is not a correct project file.
 pub fn read_project(path: &Path) -> Result<LoadedProject, String> {
+    Ok(read_project_text(path)?.0)
+}
+
+/// Read a project file like [`read_project`]. Give also its text.
+fn read_project_text(path: &Path) -> Result<(LoadedProject, String), String> {
     let text =
         fs::read_to_string(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     let file = ProjectFile::from_text(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(project_of(file, path.parent()))
+    Ok((project_of(file, path.parent()), text))
 }
 
 /// Give the project of a file with the project folder `base`. A file of the program that is
@@ -223,6 +237,8 @@ fn project_name_of(path: &Path) -> String {
     )
 }
 
+#[cfg(test)]
+mod archive_tests;
 #[cfg(test)]
 mod file_tests;
 #[cfg(test)]

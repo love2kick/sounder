@@ -8,7 +8,9 @@ use super::startup::{window_from_env, window_size_from_env};
 use crate::controller::{Controller, Notice, NoticeKind};
 use crate::gui::actions::{Action, BrowserAction};
 use crate::gui::file::FileRequest;
-use crate::gui::{again, browser, commands, monitor, notes, palette, updates, window_state};
+use crate::gui::{
+    again, browser, commands, monitor, notes, palette, updates, versions, window_state,
+};
 use crate::settings::DetailTab;
 
 /// The floating windows with no other state, and the one that Escape closes.
@@ -83,6 +85,7 @@ impl SounderApp {
             monitor::TITLE => Some(&mut self.monitor.open),
             updates::TITLE => Some(&mut self.updates.notes_open),
             "Mappings" => Some(&mut self.windows.mappings),
+            versions::TITLE => Some(&mut self.file.versions.open),
             "MIDI" => Some(&mut self.windows.midi),
             _ => None,
         }
@@ -282,7 +285,7 @@ impl SounderApp {
 }
 
 /// The titles of the floating windows that Escape closes.
-const FLOATING_WINDOWS: [&str; 9] = [
+const FLOATING_WINDOWS: [&str; 10] = [
     "Help",
     "Messages",
     "Settings",
@@ -290,6 +293,7 @@ const FLOATING_WINDOWS: [&str; 9] = [
     notes::TITLE,
     monitor::TITLE,
     updates::TITLE,
+    versions::TITLE,
     "Mappings",
     "MIDI",
 ];

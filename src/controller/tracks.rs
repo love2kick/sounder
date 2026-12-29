@@ -337,6 +337,7 @@ impl Controller {
             .ok_or_else(|| format!("Track {id} is gone. Select another track."))?;
         // Undo gives back the plugins of the track with their current state.
         self.store_plugin_states();
+        self.archive_before_delete();
         self.checkpoint("Remove track", None);
         let removed = self
             .project

@@ -12,6 +12,8 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `project_new` | - | Start a new empty project. The old project closes without a save. | a `summary` text only (`result` is empty). |
 | `project_open` | `path`* | Open a project file (`.sounder`). | the fields of `project_info`. |
 | `project_save` | `path` | Save the project. A new project without a path goes into the agent folder of Sounder. | `saved` (the path). |
+| `versions_list` | `path` | List the versions of the open project, or of another project file, the newest first. Sounder writes them at a save, at a close, while a person works and before a large step. | `items` (list of `version`, `time`, `reason`, `name`, `project`, `bytes`, `tracks`, `tempo`, `saved`). |
+| `version_open` | `version`*, `path` | Open a version as a copy: a project without a file. | `project`, `missing_files`. |
 | `undo` | - | Undo the last change. A tool call is one undo step. | a `summary` text only (`result` is empty). |
 | `redo` | - | Do the last undone change again. | a `summary` text only (`result` is empty). |
 
@@ -58,7 +60,7 @@ Numbers of tracks, scenes, clips, devices and bars start at 1.
 | `section_move` | `before`, `section`* | Move a section of the song before another section (without `before`: to the end). A section goes from its locator to the next locator, the last one to the end of the song. Its clips, take lanes, automation, tempo points, time signatures and locators on all tracks move with it. | `sections` (list of `section`, `name`, `start_beat`, `end_beat`). |
 | `section_duplicate` | `before`, `section`* | Put a copy of a section of the song after it, or before another section. The later sections move later. | `sections`. |
 | `section_delete` | `section`* | Delete a section of the song with its time on all tracks. The later sections move earlier. | `sections`. |
-| `scenes_to_arrangement` | `bar`, `replace`, `scenes`, `tracks` | Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator, its tempo and its time signature. Or copy only the clips of some tracks. | `text`, `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`, `copy` (with `replace`: the path of the copy of the project from before, or null). |
+| `scenes_to_arrangement` | `bar`, `replace`, `scenes`, `tracks` | Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator, its tempo and its time signature. Or copy only the clips of some tracks. | `text`, `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`, `copy` (with `replace`: the version from before for `version_open`, or null). |
 | `section_to_scene` | `section`* | Make a new scene from a section of the song, with one clip for each track. The arrangement does not change. | `text`, `scene`, `name`, `tempo`, `signature`, `bars`, `bars_auto`, `repeats`. |
 | `sampler_warp` | `bpm`, `mode`, `on`, `sample`, `track`* | Make a sampler sample follow the project tempo with its pitch (warp), or play at its own speed. | `track`, `sample`, `warp` (`bpm`, `mode`). |
 

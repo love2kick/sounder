@@ -33,6 +33,7 @@ mod process_mark;
 mod program_folder;
 mod project_io;
 mod project_views;
+mod random;
 mod sample_info;
 mod settings;
 mod stop_watch;
@@ -145,6 +146,7 @@ fn run() -> anyhow::Result<()> {
     let importer = Importer::new(cache_dir.clone(), settings.stream_threshold)
         .context("cannot start the disk thread")?;
     let mut controller = Controller::new(request, importer, Some(cache_dir));
+    controller.start_archive(settings.archive_limit_mb);
     controller.use_plugin_folders(settings.plugin_folders.clone());
     if let Some(message) = program_folder::missing_message() {
         controller.start_problem(message);

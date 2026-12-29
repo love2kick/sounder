@@ -8,11 +8,20 @@ use std::path::{Path, PathBuf};
 
 /// The methods without an entry in the journal, with the reason.
 const NOT_IN_THE_JOURNAL: &[(&str, &str)] = &[
+    ("answer_open_elsewhere", "another project, no edit"),
     ("autosave_now", "writes files, no edit"),
     ("collect_and_save", "writes files, no edit"),
     ("export_task", "writes files, no edit"),
     ("import_sysex", "writes presets into the folder of the user"),
     ("import_vstpreset", "needs a VST3 plugin"),
+    ("name_version", "writes a version, no edit"),
+    ("new_default_project", "another project, no edit"),
+    ("new_from_template", "another project, no edit"),
+    ("new_project", "another project, no edit"),
+    ("open_project", "another project, no edit"),
+    ("open_template", "another project, no edit"),
+    ("open_version", "another project, no edit"),
+    ("recover", "another project, no edit"),
     ("save_preset", "writes a preset into the folder of the user"),
     ("save_project", "writes files, no edit"),
     ("save_template", "writes files, no edit"),
@@ -25,6 +34,7 @@ const NOT_IN_THE_JOURNAL: &[(&str, &str)] = &[
     ("set_output_request", "starts the audio output again"),
     ("set_realtime", "starts the audio output again"),
     ("set_threads", "starts the audio output again"),
+    ("shutdown", "stops the program, no edit"),
     ("start_export", "writes files, no edit"),
     ("stop_all_sound", "starts the audio output again"),
     ("tick", "each part has its own tests"),

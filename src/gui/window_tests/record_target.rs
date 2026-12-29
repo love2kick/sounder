@@ -286,7 +286,7 @@ fn song_window() -> (WithDir<Harness<'static, SounderApp>>, TrackId) {
     assert!(live.project().clip(clip).is_some());
     live.add_locator(9.0 * BAR, "Old part");
     let dir = TestDir::new("song-copies");
-    live.set_replace_copies_dir(dir.to_path_buf());
+    live.use_archive(&dir, false);
     let owner = AutomationOwner::Track(synth);
     let pan = AutomationTarget::Pan;
     live.add_automation_lane(owner, pan).unwrap();
@@ -332,10 +332,13 @@ fn a_replace_tells_what_goes_and_its_message_takes_it_back() {
     frames(&mut harness, 2);
     assert_eq!(controller(&harness).project_file_text(), before);
 
-    let copies = controller(&harness).replace_copies().len();
+    let copies = controller(&harness).versions(None).unwrap().len();
     replace(&mut harness);
     assert_ne!(controller(&harness).project_file_text(), before);
-    assert_eq!(controller(&harness).replace_copies().len(), copies + 1);
+    assert_eq!(
+        controller(&harness).versions(None).unwrap().len(),
+        copies + 1
+    );
     assert!(message(&harness).ends_with("The arrangement from before is in File → Versions…."));
     // Another message waits: the "Undo" stays at least 10 seconds.
     harness.state_mut().add_notice(Notice {
@@ -382,14 +385,21 @@ fn the_undo_of_the_message_goes_away_with_the_next_edit() {
 #[test]
 fn the_versions_window_opens_the_copy_from_before_a_replace() {
     let (mut harness, _) = song_window();
-    let dir = TestDir::new("versions");
-    controller_mut(&mut harness).set_replace_copies_dir(dir.to_path_buf());
     replace(&mut harness);
     click_exact(&mut harness, "File");
     frames(&mut harness, 3);
     click_label(&mut harness, "Versions…");
     frames(&mut harness, 3);
-    assert!(shows_text(&harness, "Untitled, 20"));
+    wait_for(&mut harness, "the list", |h| {
+        !labels_with(h, "")
+            .iter()
+            .all(|label| !label.ends_with("Before Replace"))
+    });
+    let row = labels_with(&harness, "")
+        .into_iter()
+        .find(|l| l.ends_with("Before Replace"));
+    click_exact(&mut harness, &row.unwrap());
+    frames(&mut harness, 3);
     click_exact(&mut harness, "Open as copy");
     frames(&mut harness, 3);
     click_label(&mut harness, "Do not save");
@@ -397,7 +407,7 @@ fn the_versions_window_opens_the_copy_from_before_a_replace() {
     let live = controller(&harness);
     assert!(live.project_path().is_none());
     assert!(
-        live.project_name().starts_with("Untitled, 20"),
+        live.project_name().starts_with("Untitled ("),
         "{}",
         live.project_name()
     );
@@ -413,9 +423,10 @@ fn the_versions_window_opens_the_copy_from_before_a_replace() {
 #[test]
 fn a_replace_without_its_copy_asks_again() {
     let (mut harness, _) = song_window();
-    let file = harness.dir().join("no-copy");
-    std::fs::write(&file, "a file, not a folder").unwrap();
-    controller_mut(&mut harness).set_replace_copies_dir(file.clone());
+    let folder = harness.dir().join("no-copy");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("archive"), "a file, not a folder").unwrap();
+    controller_mut(&mut harness).use_archive(&folder, false);
     let before = controller(&harness).project_file_text();
     replace(&mut harness);
     assert!(shows_text(&harness, "Replace without a copy?"));

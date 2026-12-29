@@ -146,6 +146,7 @@ mod try_sample;
 mod try_sound;
 mod updates;
 mod value_texts;
+mod versions;
 mod vocoder_panel;
 mod warp_quality;
 mod wave_pages;

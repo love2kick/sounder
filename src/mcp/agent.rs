@@ -166,6 +166,12 @@ impl Agent {
                 if let Err(message) = self.check_window_call(&call.tool) {
                     return self.refuse(call, &message, &message);
                 }
+                if self
+                    .companion
+                    .starts_to_change(tools::effect_of(&call.tool))
+                {
+                    controller.archive_before_agent();
+                }
                 self.calls.add(&call.tool, Ok(()), None);
                 Handled {
                     window_call: Some(call),
@@ -235,10 +241,18 @@ impl Agent {
             Ok(guard) => guard,
             Err(message) => return self.refuse(call, &message, &message),
         };
+        if self
+            .companion
+            .starts_to_change(tools::effect_of(&call.tool))
+        {
+            c.archive_before_agent();
+        }
         let mark = c.history_mark();
         let prints = c.begin_agent_edit();
         let started = self.start(c, tool, &call.tool, call.args, call.progress);
         c.end_agent_edit(&prints);
+        // The agent gets the message: the window does not ask the person about the file.
+        c.take_broken_file();
         let result = match started {
             Ok(Started::Task(task)) => {
                 self.calls.add(&call.tool, Ok(()), None);

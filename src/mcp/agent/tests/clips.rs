@@ -64,7 +64,9 @@ fn an_agent_call_ends_a_try() {
 /// L-4 to L-6: the order, the song from the scenes, and a scene from a section.
 #[test]
 fn scenes_play_in_order_and_go_into_the_arrangement_and_back() {
+    let dir = sounder_test_dir::TestDir::new("agent-scenes");
     let mut c = crate::controller::offline_controller();
+    c.use_archive(&dir, false);
     let mut agent = Agent::new(Roots::default());
     call(&mut agent, &mut c, "track_add", json!({ "kind": "midi" }));
     let none = json!({ "in_order": true });
@@ -97,8 +99,11 @@ fn scenes_play_in_order_and_go_into_the_arrangement_and_back() {
     assert_eq!(cell["copy"], Value::Null, "nothing goes away: {cell}");
     let song = json(&mut c, "scenes_to_arrangement", json!({ "replace": true }));
     assert_eq!(c.project().tracks()[0].clips.len(), 2);
-    let copy = std::path::Path::new(song["copy"].as_str().unwrap());
-    assert!(copy.is_file(), "the copy from before the replace: {song}");
+    let args = json!({ "version": song["copy"] });
+    assert!(
+        args["version"].is_string(),
+        "the version from before the replace: {song}"
+    );
     let scene = json(&mut c, "section_to_scene", json!({ "section": 2 }));
     assert_eq!((&scene["scene"], &scene["bars"]), (&json!(3), &json!(4)));
     assert_eq!(scene["name"], "Verse 2");

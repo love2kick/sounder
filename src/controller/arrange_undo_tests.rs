@@ -287,7 +287,7 @@ fn a_frozen_track_stops_the_replace_and_nothing_changes() {
     super::renders::tests::wait_render(&mut c);
     assert!(c.is_frozen(bass));
     let dir = sounder_test_dir::TestDir::new("frozen");
-    c.set_replace_copies_dir(dir.to_path_buf());
+    c.use_archive(&dir, false);
     let (before, steps) = (c.project_file_text(), c.history_depth());
     for place in [ArrangePlace::Replace, ArrangePlace::End] {
         let error = c
@@ -297,7 +297,7 @@ fn a_frozen_track_stops_the_replace_and_nothing_changes() {
     }
     assert_same(&c.project_file_text(), &before, "frozen");
     assert_eq!(c.history_depth(), steps);
-    assert!(c.replace_copies().is_empty());
+    assert!(c.versions(None).unwrap().is_empty());
     // A freeze is an edit as each other: the undo of a Replace after an unfreeze keeps it.
     c.unfreeze(bass).unwrap();
     c.unfreeze(lead).unwrap();
@@ -314,8 +314,8 @@ fn a_frozen_track_stops_the_replace_and_nothing_changes() {
 fn a_replace_keeps_a_copy_that_opens_with_the_old_arrangement() {
     let (mut c, ids) = rich();
     let temp = sounder_test_dir::TestDir::new("replace");
-    let dir = temp.join("copies");
-    c.set_replace_copies_dir(dir.clone());
+    let dir = temp.join("archive");
+    c.use_archive(&temp, false);
     let clips = clip_ids(&c).len();
     let steps = c.history_depth();
 
@@ -332,7 +332,12 @@ fn a_replace_keeps_a_copy_that_opens_with_the_old_arrangement() {
         .copy_to_arrangement(&GridPart::AllLines, ArrangePlace::Replace)
         .unwrap();
     let copy = made.copy.expect("a copy");
-    assert_eq!(c.replace_copies(), std::slice::from_ref(&copy));
+    let versions = c.versions(None).unwrap();
+    assert_eq!(versions.len(), 1);
+    assert_eq!(
+        (&versions[0].path, versions[0].reason().as_str()),
+        (&copy, "Before Replace")
+    );
     assert!(copy.starts_with(&dir));
     assert!(c.project_path().is_none(), "the project keeps its own file");
     for place in [ArrangePlace::End, ArrangePlace::ReplaceNoCopy] {
@@ -343,13 +348,13 @@ fn a_replace_keeps_a_copy_that_opens_with_the_old_arrangement() {
             None
         );
     }
-    assert_eq!(c.replace_copies().len(), 1);
+    assert_eq!(c.versions(None).unwrap().len(), 1);
 
     let mut other = offline_controller();
     other.stop_autosave();
-    other.open_version(&copy).unwrap();
+    other.open_version(&versions[0]).unwrap();
     assert!(
-        other.project_name().starts_with("Untitled, 20"),
+        other.project_name().starts_with("Untitled ("),
         "{}",
         other.project_name()
     );
@@ -362,7 +367,7 @@ fn a_replace_keeps_a_copy_that_opens_with_the_old_arrangement() {
 
     // An empty arrangement has nothing to lose: the envelopes of the grid clips do not count.
     let (mut c, _) = rich();
-    c.set_replace_copies_dir(dir.clone());
+    c.use_archive(&temp, false);
     super::arrange_lines::clear_arrangement(&mut c.project);
     assert_eq!(c.arrangement_content(), None);
     let made = c.copy_to_arrangement(&GridPart::AllLines, ArrangePlace::Replace);

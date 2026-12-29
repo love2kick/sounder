@@ -9,6 +9,7 @@ use super::scenes::scene_json;
 use crate::controller::{ArrangePlace, Controller, GridPart};
 use crate::mcp::args::beats;
 use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
+use crate::project_io::archive::version_key;
 
 /// Give the tools of this module.
 pub(super) fn tools() -> Vec<Tool> {
@@ -43,7 +44,7 @@ pub(super) fn tools() -> Vec<Tool> {
         Tool {
             name: "scenes_to_arrangement",
             about: "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step.",
-            answer: "`text`, `copy` (the project file from before a `replace`), `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`",
+            answer: "`text`, `copy` (the version from before a `replace`, for `version_open`), `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`",
             transport: Transport::Never,
             paths: NO_PATHS,
             effect: Effect::Edits,
@@ -92,8 +93,8 @@ pub struct ScenesToArrangementArgs {
     /// Put them at the start of this bar (1 is the first bar). Without it: at the end of the song.
     pub bar: Option<u64>,
     /// `true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo
-    /// map) and start at bar 1. `undo` brings it back, and `copy` of the answer is a project file
-    /// with the state before.
+    /// map) and start at bar 1. `undo` brings it back, and `copy` of the answer is the version
+    /// with the state before (see `version_open`).
     pub replace: Option<bool>,
 }
 
@@ -202,7 +203,7 @@ pub(in crate::mcp) fn scenes_to_arrangement(
         .collect();
     Ok(json!({
         "text": made.text,
-        "copy": made.copy.map(|path| path.display().to_string()),
+        "copy": made.copy.map(|path| version_key(&path)),
         "start_beat": beats(made.start),
         "end_beat": beats(made.end),
         "clips": clips,

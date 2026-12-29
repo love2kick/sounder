@@ -140,6 +140,12 @@ fn path_cases(track: u32) -> Vec<(&'static str, &'static str, Value)> {
     vec![
         ("project_open", "path", json!({ "path": OUTSIDE })),
         ("project_save", "path", json!({ "path": OUTSIDE })),
+        ("versions_list", "path", json!({ "path": OUTSIDE })),
+        (
+            "version_open",
+            "path",
+            json!({ "version": "2026-12-17_18-30-05", "path": OUTSIDE }),
+        ),
         (
             "candidates",
             "paths[]",
@@ -429,8 +435,9 @@ fn without_a_person_the_agent_takes_the_transport() {
 fn extreme_numbers_in_each_tool_argument_change_nothing_bad() {
     // The tools that use files, the window or the renders have their own tests.
     // `task_next` waits for a task of the person: the tests of `companion` check it.
-    const SKIP: [&str; 12] = [
+    const SKIP: [&str; 13] = [
         "task_next",
+        "version_open",
         "project_open",
         "project_save",
         "render",

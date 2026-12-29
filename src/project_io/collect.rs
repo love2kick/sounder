@@ -8,9 +8,14 @@ use sounder_core::file_name;
 use sounder_model::Project;
 
 /// Give the audio files of a project: the timeline clips (also of the take
-/// lanes), the clip slots and the samples, each one time.
+/// lanes), the clip slots, the samples and the impulse files, each one time.
 pub fn used_files(project: &Project) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = Vec::new();
+    for file in project.impulse_files() {
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    }
     for track in project.tracks() {
         let clips = track
             .clips
@@ -34,6 +39,7 @@ pub fn used_files(project: &Project) -> Vec<PathBuf> {
 
 /// Change the file paths in a project: each path that is a key of `paths` gets the value.
 pub fn replace_files(project: &mut Project, paths: &HashMap<PathBuf, PathBuf>) {
+    project.change_impulse_files(&|file| paths.get(file).cloned().unwrap_or(file.to_owned()));
     let replace = |file: &mut Option<PathBuf>| {
         if let Some(new) = file.as_ref().and_then(|f| paths.get(f)) {
             *file = Some(new.clone());

@@ -25,6 +25,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod ids;
 mod migration;
 mod paths;
 mod round_trip;

@@ -392,3 +392,31 @@ fn context_read_gives_the_scope_tracks_and_the_live_values() {
     };
     assert_eq!(list["tasks"][0]["task"], id);
 }
+
+/// The archive gets the project one time for each task, before its first change.
+#[test]
+fn a_task_keeps_a_version_before_its_first_change() {
+    let dir = sounder_test_dir::TestDir::new("task-version");
+    let mut c = two_tracks();
+    c.use_archive(&dir, false);
+    let mut agent = Agent::new(Roots::default());
+    let versions = |c: &Controller| c.version_lister(true, true)().versions;
+    let id = take(&mut agent, &mut c, Level::ReadOnly);
+    rename(&mut agent, &mut c, 1, "X");
+    assert!(versions(&c).is_empty());
+    let args = json!({ "task": id, "report": "Done." });
+    call(&mut agent, &mut c, "task_done", args);
+
+    take(&mut agent, &mut c, Level::Apply);
+    call(&mut agent, &mut c, "project_info", json!({}));
+    assert!(versions(&c).is_empty());
+    let before = c.project_file_text();
+    for name in ["A", "B"] {
+        rename(&mut agent, &mut c, 1, name);
+    }
+    let versions = versions(&c);
+    assert_eq!(versions.len(), 1);
+    assert_eq!(versions[0].reason(), "Before an agent task");
+    let text = crate::project_io::archive::read_version_text(&versions[0].path);
+    assert_eq!(text.unwrap(), before);
+}

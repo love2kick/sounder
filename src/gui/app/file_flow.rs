@@ -8,8 +8,11 @@ use super::SounderApp;
 use super::dialogs::DialogTarget;
 use crate::controller::{Controller, Notice, NoticeKind};
 use crate::gui::file;
-use crate::gui::file::{Answer, ExportClick, ExportStatus, FileRequest, MissingAnswer, Pending};
+use crate::gui::file::{
+    Answer, BrokenAnswer, ExportClick, ExportStatus, FileRequest, MissingAnswer, Pending,
+};
 use crate::gui::midi::MidiPorts;
+use crate::gui::versions::VersionsClick;
 use crate::project_io::ExportRequest;
 
 impl SounderApp {
@@ -59,12 +62,7 @@ impl SounderApp {
             FileRequest::SaveTemplate => self.file.template_name = Some(String::new()),
             FileRequest::LoadFiles => self.dialog.open(ctx, DialogTarget::Tracks),
             FileRequest::MidiWindow => self.toggle_midi_window(controller),
-            FileRequest::Versions => {
-                self.file.versions = Some(file::Versions {
-                    saves: controller.versions(),
-                    copies: controller.replace_copies(),
-                });
-            }
+            FileRequest::Versions => self.file.versions.show_now(false),
         }
     }
 
@@ -121,8 +119,8 @@ impl SounderApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
             Pending::New => controller.new_default_project(),
-            Pending::Version(path) => {
-                if let Err(text) = controller.open_version(&path) {
+            Pending::Version(version) => {
+                if let Err(text) = controller.open_version(&version) {
                     self.add_error(text);
                 }
             }
@@ -143,8 +141,9 @@ impl SounderApp {
     /// Show the windows of the project file: export, unsaved changes, recovery and missing files.
     pub(super) fn file_windows(&mut self, ctx: &egui::Context, controller: &mut Controller) {
         self.export_window(ctx, controller);
-        if let Some(version) = file::versions_window(ctx, &mut self.file.versions) {
-            self.ask_unsaved(ctx, controller, Pending::Version(version));
+        let limit = self.settings.saved().archive_limit_mb;
+        if let Some(click) = self.file.versions.show(ctx, controller, limit) {
+            self.versions_click(ctx, controller, click);
         }
         if let Some(name) = file::template_window(ctx, &mut self.file.template_name)
             && let Err(text) = controller.save_template(&name)
@@ -158,6 +157,64 @@ impl SounderApp {
             }
         }
         self.start_questions(ctx, controller);
+    }
+
+    /// Do what a click in the window "Versions" asks for.
+    fn versions_click(
+        &mut self,
+        ctx: &egui::Context,
+        controller: &mut Controller,
+        click: VersionsClick,
+    ) {
+        match click {
+            VersionsClick::Open(version) => {
+                self.ask_unsaved(ctx, controller, Pending::Version(Box::new(version)));
+            }
+            VersionsClick::Keep(name) => {
+                if let Err(text) = controller.name_version(&name) {
+                    self.add_error(text);
+                }
+            }
+            VersionsClick::Rename(path, name) => controller.rename_version(&path, &name),
+            VersionsClick::Delete(path) => controller.delete_version(&path),
+            VersionsClick::Empty => controller.empty_archive(),
+            VersionsClick::Limit(limit) => {
+                self.update_settings(|s| s.archive_limit_mb = limit);
+                controller.set_archive_limit(limit);
+            }
+            VersionsClick::ShowFolder => {
+                let folder = controller.archive_dir();
+                // The first version makes the folder.
+                let opened = std::fs::create_dir_all(folder).and_then(|()| open_folder(folder));
+                if let Err(error) = opened {
+                    self.add_error(format!(
+                        "Cannot open the folder {}: {error}. Open it in your file manager.",
+                        folder.display()
+                    ));
+                }
+            }
+        }
+    }
+
+    /// Tell about a file that does not open, and offer its newest good version.
+    fn broken_question(&mut self, ctx: &egui::Context, controller: &mut Controller) {
+        if let Some(broken) = controller.take_broken_file() {
+            self.file.broken = Some(broken);
+        }
+        let Some(broken) = &self.file.broken else {
+            return;
+        };
+        let Some(answer) = file::broken_modal(ctx, broken) else {
+            return;
+        };
+        self.file.broken = None;
+        match answer {
+            BrokenAnswer::Open(version) => {
+                self.ask_unsaved(ctx, controller, Pending::Version(version));
+            }
+            BrokenAnswer::Versions => self.file.versions.show_now(true),
+            BrokenAnswer::Close => {}
+        }
     }
 
     /// Show the export window, and do what a click in it asks for.
@@ -264,6 +321,7 @@ impl SounderApp {
                 None => {}
             }
         }
+        self.broken_question(ctx, controller);
         if !controller.missing_files().is_empty() {
             match file::missing_window(ctx, controller.missing_files()) {
                 Some(MissingAnswer::Relink(old)) => {

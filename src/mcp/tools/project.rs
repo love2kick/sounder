@@ -1,5 +1,7 @@
 //! The tools of the project, the undo history and the transport.
 
+use std::path::Path;
+
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -12,6 +14,8 @@ use crate::mcp::agent::Files;
 use crate::mcp::args::NoArgs;
 use crate::mcp::paths::{AgentPath, agent_dir, unix_seconds};
 use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
+use crate::project_io::archive::{Version, check_version, find_version};
+use crate::project_io::local_time_text;
 
 /// Give the tools of this module.
 pub(super) fn tools() -> Vec<Tool> {
@@ -58,6 +62,28 @@ pub(super) fn tools() -> Vec<Tool> {
             paths: &["path"],
             effect: Effect::Edits,
             body: Body::now(|agent, c, args: SaveArgs| save(&agent.files, c, args)),
+        },
+        Tool {
+            name: "versions_list",
+            about: "List the versions of the open project, or of another project file, the newest first. Sounder writes a version at a save, at a close, while a person works and before a large step. You cannot delete or name a version.",
+            answer: "`items` (list of `version`, `time`, `reason`, `name`, `project`, `bytes`, `tracks`, `tempo`, `saved`)",
+            transport: Transport::Never,
+            paths: &["path"],
+            effect: Effect::Reads,
+            body: Body::now(|agent, c, args: VersionsArgs| {
+                let versions = versions(&agent.files, c, args.path.as_ref())?;
+                let items: Vec<Value> = versions.iter().map(version_value).collect();
+                Ok(json!({ "items": items }))
+            }),
+        },
+        Tool {
+            name: "version_open",
+            about: "Open a version of versions_list as a copy: a project without a file. The project file and the versions do not change.",
+            answer: "`project` (its name), `missing_files` (the audio files that are not there now)",
+            transport: Transport::Never,
+            paths: &["path"],
+            effect: Effect::Edits,
+            body: Body::now(|agent, c, args: VersionArgs| open_version(&agent.files, c, &args)),
         },
         Tool {
             name: "undo",
@@ -109,6 +135,25 @@ pub struct SaveArgs {
     pub path: Option<AgentPath>,
 }
 
+/// The input of `versions_list`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VersionsArgs {
+    /// Another project file (`.sounder`), also one that does not open. Leave it out for the open
+    /// project.
+    pub path: Option<AgentPath>,
+}
+
+/// The input of `version_open`.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct VersionArgs {
+    /// The `version` of an item of `versions_list`.
+    pub version: String,
+    /// The `path` of the `versions_list` call, if it had one.
+    pub path: Option<AgentPath>,
+}
+
 /// Play or stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -155,6 +200,50 @@ fn save(files: &Files, c: &mut Controller, args: SaveArgs) -> Result<Value, Stri
     };
     let path = c.save_project(path)?;
     Ok(json!({ "saved": path }))
+}
+
+/// Give the versions that the agent can see. A copy of the project in another folder has the
+/// same ID: its versions need the same folder check as its file.
+fn versions(
+    files: &Files,
+    c: &Controller,
+    path: Option<&AgentPath>,
+) -> Result<Vec<Version>, String> {
+    let path = files.optional_path(c, path)?;
+    let mut versions = c.versions(path.as_deref())?;
+    versions.retain(|version| {
+        let file = version.facts.as_ref().and_then(|facts| facts.file.as_ref());
+        file.is_none_or(|file| {
+            let file = file.to_string_lossy();
+            files.path(c, &file.as_ref().into()).is_ok()
+        })
+    });
+    Ok(versions)
+}
+
+/// Give a version for the answer of `versions_list`.
+fn version_value(version: &Version) -> Value {
+    let facts = version.facts.as_ref();
+    json!({
+        "version": version.key(),
+        "time": local_time_text(version.time),
+        "reason": version.reason(),
+        "name": facts.and_then(|facts| facts.name.as_deref()),
+        "project": version.project(),
+        "bytes": version.size,
+        "tracks": facts.map(|facts| facts.tracks),
+        "tempo": facts.map(|facts| facts.tempo),
+        "saved": facts.map(|facts| !facts.unsaved),
+    })
+}
+
+fn open_version(files: &Files, c: &mut Controller, args: &VersionArgs) -> Result<Value, String> {
+    let versions = versions(files, c, args.path.as_ref())?;
+    let version = find_version(&versions, &args.version)?;
+    let folder = c.project_path().and_then(Path::parent);
+    let check = check_version(&version.path, folder)?;
+    c.open_version(version)?;
+    Ok(json!({ "project": c.project_name(), "missing_files": check.missing }))
 }
 
 pub(in crate::mcp) fn transport(c: &mut Controller, args: TransportArgs) -> Result<Value, String> {

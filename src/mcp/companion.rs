@@ -153,6 +153,8 @@ pub struct Task {
     /// Tells if the person edited the project while the agent worked: then
     /// the edits of the agent cannot be one undo step.
     mixed: bool,
+    /// Tells if the archive has the project from before the first change of the task.
+    archived: bool,
 }
 
 /// The side of a proposal that plays.
@@ -338,6 +340,7 @@ impl Companion {
             start_mark: None,
             agent_depth: 0,
             mixed: false,
+            archived: false,
         });
         id
     }
@@ -401,6 +404,20 @@ impl Companion {
             // The agent is gone if the receiver is gone: no answer is needed.
             let _ = waiter.reply.send(answer);
         }
+    }
+
+    /// Tell if a call with this effect is the first change of the active task: the archive
+    /// keeps the project before it.
+    pub(super) fn starts_to_change(&mut self, effect: Effect) -> bool {
+        let changes = matches!(
+            effect,
+            Effect::Edits | Effect::EditsSynth | Effect::WindowInput
+        );
+        let task = self.active.and_then(|id| self.task_mut(id));
+        let task = task.filter(|task| {
+            changes && task.state == TaskState::Running && task.level != Level::ReadOnly
+        });
+        task.is_some_and(|task| !std::mem::replace(&mut task.archived, true))
     }
 
     /// Check an agent call before it runs. Gives an error text when the call

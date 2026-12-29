@@ -62,6 +62,53 @@
     }
   },
   {
+    "name": "versions_list",
+    "description": "List the versions of the open project, or of another project file, the newest first. Sounder writes a version at a save, at a close, while a person works and before a large step. You cannot delete or name a version. Answer `result`: `items` (list of `version`, `time`, `reason`, `name`, `project`, `bytes`, `tracks`, `tempo`, `saved`).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `versions_list`.",
+      "properties": {
+        "path": {
+          "description": "Another project file (`.sounder`), also one that does not open. Leave it out for the open\nproject.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "title": "VersionsArgs",
+      "type": "object"
+    }
+  },
+  {
+    "name": "version_open",
+    "description": "Open a version of versions_list as a copy: a project without a file. The project file and the versions do not change. Answer `result`: `project` (its name), `missing_files` (the audio files that are not there now).",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The input of `version_open`.",
+      "properties": {
+        "path": {
+          "description": "The `path` of the `versions_list` call, if it had one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "The `version` of an item of `versions_list`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
+      ],
+      "title": "VersionArgs",
+      "type": "object"
+    }
+  },
+  {
     "name": "undo",
     "description": "Undo the last change. A tool call is one undo step. Answer `result`: a `summary` text only (`result` is empty).",
     "inputSchema": {
@@ -3337,7 +3384,7 @@
   },
   {
     "name": "scenes_to_arrangement",
-    "description": "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step. Answer `result`: `text`, `copy` (the project file from before a `replace`), `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`.",
+    "description": "Make the song from the scenes: copy them one after the other into the arrangement, each with its repeats, a locator with its name, its tempo and its time signature. The result sounds like the Session. Or copy only the clips of some tracks. One undo step. Answer `result`: `text`, `copy` (the version from before a `replace`, for `version_open`), `start_beat`, `end_beat`, `clips` (list of `clip`, `track`, `start_beat`, `end_beat`), `sections`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -3353,7 +3400,7 @@
           ]
         },
         "replace": {
-          "description": "`true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo\nmap) and start at bar 1. `undo` brings it back, and `copy` of the answer is a project file\nwith the state before.",
+          "description": "`true`: remove the full arrangement first (clips, take lanes, automation, locators, tempo\nmap) and start at bar 1. `undo` brings it back, and `copy` of the answer is the version\nwith the state before (see `version_open`).",
           "type": [
             "boolean",
             "null"

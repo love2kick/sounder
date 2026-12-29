@@ -58,8 +58,8 @@ works inside.
   clock, MIDI file import and export, Mackie Control and Launchpad control
   surfaces.
 - **Projects**: project files with versions and migration, autosave and
-  recovery, backups, a copy from before each "Replace the arrangement", templates, track
-  presets, collect.
+  recovery, an archive of versions (at each save and close, while you work, before large steps),
+  templates, track presets, collect.
 - **Export**: WAV, FLAC and MP3, with dither, bar ranges, stems, session
   clips and a loudness target with a true peak limit. An offline render with the worker pool.
 - **Window**: three themes (Dark, Light, High contrast), lines that move with

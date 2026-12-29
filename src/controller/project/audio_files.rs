@@ -28,7 +28,7 @@ impl Controller {
         &self.file.audio.missing
     }
 
-    /// Copy all audio files of the project into the `audio` folder next to
+    /// Copy all audio files of the project, also the impulse files, into the `audio` folder next to
     /// `path`, then save the project to `path`. The source files do not change.
     ///
     /// # Errors
@@ -45,6 +45,7 @@ impl Controller {
             self.notice(NoticeKind::Error, error);
         }
         let count = copied.len();
+        self.copy_impulse_audio(&copied);
         self.apply_everywhere(|project| project_io::replace_files(project, &copied));
         let saved = self.save_project(Some(path))?;
         self.notice(
@@ -67,6 +68,10 @@ impl Controller {
         self.start_project_import(new.clone(), ImportKind::Open)?;
         for (track, index) in samples {
             self.start_project_import(new.clone(), ImportKind::ReloadSample(track, index))?;
+        }
+        if self.project.impulse_files().contains(&new) {
+            // The new graph loads the impulse.
+            self.rebuild_graph();
         }
         Ok(())
     }

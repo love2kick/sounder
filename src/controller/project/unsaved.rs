@@ -202,9 +202,11 @@ impl Controller {
         let midi_map = self.midi_map();
         let key_map = self.key_map();
         let (notes, last_edits) = self.notes.for_file();
+        let id = self.file.id;
         Box::new(move || {
             drop_equal(&mut project);
             let (mut file, _) = ProjectFile::new(&project, transport, base.as_deref());
+            file.id = Some(id);
             file.midi_map = midi_map;
             file.key_map = key_map;
             file.notes = notes;
@@ -214,7 +216,7 @@ impl Controller {
     }
 
     /// Give the key of the current project file text.
-    fn document_key(&self) -> DocumentKey {
+    pub(super) fn document_key(&self) -> DocumentKey {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::hash::DefaultHasher::new();
         // The mappings of the program buttons are not in the file.

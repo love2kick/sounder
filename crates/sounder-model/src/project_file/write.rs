@@ -5,8 +5,9 @@ use std::io::{self, Write};
 use std::path::Path;
 
 use crate::clip::ClipModel;
+use crate::device::DeviceModel;
 use crate::midi::{InstrumentModel, MidiClip};
-use crate::project::{ChannelTarget, Project, TrackId, TrackModel};
+use crate::project::{ChannelTarget, Project, ReturnModel, TrackId, TrackModel};
 use crate::session::{SlotClip, SlotModel};
 use crate::timeline::{TimelineClip, TimelineContent};
 
@@ -14,7 +15,7 @@ use super::file_types::{
     AudioRef, ClipContentFile, ClipFile, InstrumentFile, ProjectFile, SlotContentFile, SlotFile,
     TakeLaneFile, TrackFile, TransportFile,
 };
-use super::paths::{plugin_paths, rack_paths, relative_path};
+use super::paths::{change_impulse_files, plugin_paths, rack_paths, relative_path};
 use super::{FORMAT_NAME, FORMAT_VERSION, ProjectFileError};
 
 /// The depth of the values that the text puts on separate lines.
@@ -37,18 +38,23 @@ impl ProjectFile {
         };
         let tracks = writer.tracks(project.tracks());
         let frozen = writer.tracks(project.frozen_originals());
+        let master_devices = project.devices(ChannelTarget::Master).unwrap_or_default();
+        let master_devices = writer.devices(master_devices);
+        let returns = project.returns().iter().map(|item| ReturnModel {
+            devices: writer.devices(&item.devices),
+            ..item.clone()
+        });
+        let returns = returns.collect();
         let song = project.song();
         let file = Self {
             format: FORMAT_NAME.to_owned(),
             version: FORMAT_VERSION,
             saved_by: Some(format!("Sounder {}", env!("CARGO_PKG_VERSION"))),
+            id: None,
             transport,
             master: *project.master(),
-            master_devices: project
-                .devices(ChannelTarget::Master)
-                .unwrap_or_default()
-                .to_vec(),
-            returns: project.returns().to_vec(),
+            master_devices,
+            returns,
             scenes: project.scenes().to_vec(),
             tracks,
             midi_map: Vec::new(),
@@ -124,7 +130,7 @@ impl Writer<'_> {
             midi_output: track.midi_output.clone(),
             channel: track.channel,
             sends: track.sends.clone(),
-            devices: track.devices.clone(),
+            devices: self.devices(&track.devices),
             automation: track.automation.clone(),
             clips,
             slots,
@@ -200,6 +206,13 @@ impl Writer<'_> {
         })
     }
 
+    /// Give the devices with the paths of their impulse files for the project folder.
+    fn devices(&self, devices: &[DeviceModel]) -> Vec<DeviceModel> {
+        let mut devices = devices.to_vec();
+        change_impulse_files(&mut devices, &|file| relative_path(file, self.base));
+        devices
+    }
+
     fn audio(&self, file: &Path, clip: &ClipModel) -> AudioRef {
         AudioRef {
             file: relative_path(file, self.base),
@@ -226,7 +239,9 @@ impl Writer<'_> {
                 .collect(),
             plugin: plugin_paths(instrument.plugin.clone(), path),
             rack: rack_paths(instrument.rack.clone(), path),
-            pad_chains: instrument.pad_chains.clone(),
+            pad_chains: (instrument.pad_chains.iter())
+                .map(|devices| self.devices(devices))
+                .collect(),
             zones: instrument.zones.clone(),
             sample_warps,
             mods: instrument.mods.clone(),

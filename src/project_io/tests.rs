@@ -2,20 +2,18 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
 use sounder_engine::EngineSettings;
 use sounder_io::export::{FileType, WavFormat};
 use sounder_io::import::ImportOptions;
-use sounder_model::{Project, SlotClip};
+use sounder_model::{ChannelTarget, DeviceKind, Project, SlotClip};
 use sounder_plugin::Catalog;
 
 use super::autosave_lock::{
     AutosaveLock, lock_owner, lock_path, process_runs, read_lock, recovery_candidate, recovery_with,
 };
 use super::backups::{
-    MAX_BACKUPS, MAX_REPLACE_COPIES, backup_label, backup_name, backups, backups_dir,
-    is_backup_name, replace_copies, replace_copy_label, write_backup, write_replace_copy,
+    backups, backups_dir, replace_copies, replace_copy_project, stamp, stamp_parts,
 };
 use super::collect::{copy_files, free_name, replace_files, used_files};
 use super::export::{EXPORT_CANCELLED, ExportContext, ExportProgress, Exporter, export_in};
@@ -25,7 +23,7 @@ use super::export_request::{ExportContent, ExportRange, ExportRequest, Mp3Option
 use super::export_summary::ExportSummary;
 use super::loudness::LoudnessTarget;
 use super::memory::memory_project;
-use super::times::{local_date, local_time_text, time_text};
+use super::times::{days_of, local_date, local_day, local_time_text, time_text};
 use super::{autosave_path, template_path, templates_dir, with_project_extension};
 use crate::process_mark::ProcessMark;
 
@@ -97,111 +95,115 @@ fn dropping_a_lock_keeps_the_lock_of_another_sounder() {
 
 #[test]
 fn version_names_have_the_utc_time() {
-    let time = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_797_532_205);
-    assert_eq!(backup_name(time, 1), "2026-12-17_18-30-05.sounder");
-    assert_eq!(backup_name(time, 3), "2026-12-17_18-30-05-3.sounder");
-    assert_eq!(
-        backup_name(SystemTime::UNIX_EPOCH, 1),
-        "1970-01-01_00-00-00.sounder"
-    );
-    // A leap day.
-    let leap = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(951_782_400);
-    assert_eq!(backup_name(leap, 1), "2000-02-29_00-00-00.sounder");
-    assert!(is_backup_name("2026-12-17_18-30-05.sounder"));
-    assert!(is_backup_name("2026-12-17_18-30-05-12.sounder"));
-    for other in [
-        "song.sounder",
-        "2026-12-17_18-30-05.wav",
-        "2026-12-17 18-30-05.sounder",
-        "2026-12-17_18-30-05-.sounder",
-        "2026-12-17_18-30-05-x.sounder",
-        "notes.txt",
+    let time = 1_797_532_205;
+    assert_eq!(stamp(time, 1), "2026-12-17_18-30-05");
+    assert_eq!(stamp(time, 3), "2026-12-17_18-30-05-3");
+    // Each second of some days, leap days too, reads back from its name.
+    for time in [
+        0,
+        time,
+        951_782_400,
+        951_868_799,
+        1_709_164_800,
+        4_102_444_800,
     ] {
-        assert!(!is_backup_name(other), "{other}");
+        for number in [1, 2, 12] {
+            assert_eq!(stamp_parts(&stamp(time, number)), Some((time, number)));
+        }
     }
-    assert_eq!(
-        backup_label(Path::new("/a/2026-12-17_18-30-05-2.sounder")),
-        "2026-12-17 18:30:05 UTC (2)"
-    );
+    for other in [
+        "",
+        "song",
+        "2026-12-17 18-30-05",
+        "2026-12-17_18-30-05-",
+        "2026-12-17_18-30-05-x",
+        "2026-12-17_18-30-05-1",
+        "2026-13-17_18-30-05",
+        "2026-02-31_18-30-05",
+        "2026-12-17_25-30-05",
+        "+026-12-17_18-30-05",
+        "2026-12-17_18-30-0ä",
+    ] {
+        assert_eq!(stamp_parts(other), None, "{other}");
+    }
     assert_eq!(
         backups_dir(Path::new("/music/song.sounder")),
         PathBuf::from("/music/song.sounder.backups")
     );
 }
 
+/// Two days of the local calendar have two numbers in a row, also at the change of the clock.
 #[test]
-fn twenty_five_saves_keep_twenty_versions_and_other_files() {
-    let dir = dir("versions");
-    let project = dir.join("song.sounder");
-    let folder = backups_dir(&project);
-    fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join("notes.txt"), "mine").unwrap();
-    fs::write(folder.join("old take.sounder"), "mine").unwrap();
-    let start = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_797_532_205);
-    let mut written = Vec::new();
-    for i in 0..25_u64 {
-        // Two saves in the same second get two files.
-        let time = start + std::time::Duration::from_secs(i / 2);
-        written.push(write_backup(&project, &format!("{i}"), time).unwrap());
+fn local_days_count_up() {
+    let first = local_day(1_797_532_205);
+    for day in 0..400 {
+        // Noon plus or minus the change of the clock is the same day.
+        assert_eq!(
+            local_day(1_797_532_205 + day * 86_400).abs_diff(first + day) / 2,
+            0
+        );
     }
-    let list = backups(&project);
-    assert_eq!(list.len(), MAX_BACKUPS);
-    // The newest first: the last write is the first item.
-    assert_eq!(list[0], written[24]);
-    assert_eq!(fs::read_to_string(&list[0]).unwrap(), "24");
-    assert_eq!(list[MAX_BACKUPS - 1], written[5]);
-    assert!(!written[4].exists());
-    assert!(folder.join("notes.txt").exists());
-    assert!(folder.join("old take.sounder").exists());
+    assert_eq!(days_of(1970, 1, 1), Some(0));
+    assert_eq!(days_of(2000, 2, 29), Some(951_782_400 / 86_400));
 }
 
-/// R-3: the copies before "Replace" keep their names and their limit, and no
-/// other file of the autosave folder goes away.
+/// The versions of older Sounders stay readable: only files with their name form.
 #[test]
-fn copies_before_replace_have_a_limit_and_leave_other_files() {
-    let dir = dir("replace-copies");
-    assert!(replace_copies(&dir).is_empty());
-    let time = |seconds: u64| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
-    let write = |name: &str, seconds| write_replace_copy(&dir, name, name, time(seconds));
-    let first = write("My: song", 0).unwrap();
-    assert_eq!(
-        first.file_name().unwrap(),
-        "1970-01-01_00-00-00 My- song before Replace.sounder"
-    );
-    let same = write("My: song", 0).unwrap();
-    assert_ne!(first, same);
-    assert_eq!(
-        replace_copy_label(&same).as_deref(),
-        Some("My- song, 1970-01-01 00:00:00 UTC (2)")
-    );
-    assert_eq!(replace_copies(&dir), [same.clone(), first.clone()]);
-    let others = [
-        "untitled.sounder",
-        "1970-01-01_00-00-00.sounder",
-        "x before Replace.sounder",
+fn the_versions_of_older_sounders_are_found() {
+    let dir = dir("versions");
+    let project = dir.join("song.sounder");
+    assert!(backups(&project).is_empty());
+    let folder = backups_dir(&project);
+    fs::create_dir_all(&folder).unwrap();
+    let names = [
+        "2026-12-17_18-30-05-10.sounder",
+        "2026-12-17_18-30-05-2.sounder",
+        "2026-12-17_18-30-05.sounder",
+        "2026-12-16_18-30-05.sounder",
     ];
-    for other in others {
-        fs::write(dir.join(other), "").unwrap();
-        assert_eq!(replace_copy_label(&dir.join(other)), None);
+    for name in names
+        .iter()
+        .chain(&["notes.txt", "old take.sounder", "2026-12-17_18-30-05.wav"])
+    {
+        fs::write(folder.join(name), "").unwrap();
     }
-    for second in 1..=25 {
-        write("Song", second).unwrap();
+    assert_eq!(backups(&project), names.map(|name| folder.join(name)));
+
+    let copies = dir.join("autosave");
+    fs::create_dir_all(&copies).unwrap();
+    let copy = "2026-12-17_18-30-05 My song before Replace.sounder";
+    let others = ["untitled.sounder", "x before Replace.sounder", names[0]];
+    for name in others.iter().chain(&[copy]) {
+        fs::write(copies.join(name), "").unwrap();
     }
-    let copies = replace_copies(&dir);
-    assert_eq!(copies.len(), MAX_REPLACE_COPIES);
-    assert_eq!(
-        replace_copy_label(&copies[0]).as_deref(),
-        Some("Song, 1970-01-01 00:00:25 UTC")
-    );
-    assert!(!first.exists() && !same.exists());
-    // The clock went back: the new copy stays.
-    let late = write("Song", 1).unwrap();
-    assert!(late.exists());
-    assert_eq!(replace_copies(&dir).len(), MAX_REPLACE_COPIES);
-    assert!(others.iter().all(|other| dir.join(other).exists()));
-    // The folder is a file: an error and no copy.
-    let file = dir.join("untitled.sounder");
-    assert!(write_replace_copy(&file, "Song", "", time(0)).is_err());
+    assert_eq!(replace_copies(&copies), [copies.join(copy)]);
+    let name = replace_copy_project(&copies.join(copy));
+    assert_eq!(name.as_deref(), Some("My song"));
+}
+
+/// D223: "Collect and save" takes the impulse files of all channels too.
+#[test]
+fn used_files_and_replace_files_see_the_impulses() {
+    let mut project = Project::new();
+    let track = project.add_track("a");
+    let bus = project.add_return("Hall");
+    let old = PathBuf::from("/x/hall.wav");
+    let chains = [
+        ChannelTarget::Track(track),
+        ChannelTarget::Return(bus),
+        ChannelTarget::Master,
+    ];
+    for chain in chains {
+        let kind = DeviceKind::Convolution;
+        let id = project
+            .insert_device(chain, None, kind, Vec::new(), None)
+            .unwrap();
+        project.device_mut(id).unwrap().impulse = Some(old.clone());
+    }
+    assert_eq!(used_files(&project), std::slice::from_ref(&old));
+    let new = PathBuf::from("/y/hall.wav");
+    replace_files(&mut project, &HashMap::from([(old, new.clone())]));
+    assert_eq!(used_files(&project), [new]);
 }
 
 #[test]
@@ -312,18 +314,6 @@ fn copies_get_names_for_all_systems() {
         assert_eq!(name("/x/what?.wav"), "what_.wav");
         assert_eq!(name("/x/...wav"), "file.wav");
     }
-}
-
-#[test]
-fn a_copy_before_replace_has_a_name_for_all_systems() {
-    let dir = dir("replace-names");
-    let time = SystemTime::UNIX_EPOCH;
-    let path = write_replace_copy(&dir, " a:b? ", "text", time).unwrap();
-    assert_eq!(
-        path.file_name().unwrap(),
-        "1970-01-01_00-00-00 a-b- before Replace.sounder"
-    );
-    assert!(replace_copy_label(&path).unwrap().starts_with("a-b-, "));
 }
 
 #[test]

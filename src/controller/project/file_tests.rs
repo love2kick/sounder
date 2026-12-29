@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use sounder_io::export::{FileType, WavExport, WavFormat};
 use sounder_model::{
-    AudioTimelineClip, ClipModel, ClipParams, ClipSource, MidiClip, Monitor, Project, SlotClip,
-    SlotModel, TimelineContent,
+    AudioTimelineClip, ChannelTarget, ClipModel, ClipParams, ClipSource, MidiClip, Monitor,
+    Project, SlotClip, SlotModel, TimelineContent,
 };
 use sounder_test_dir::TestDir;
 
@@ -18,16 +18,13 @@ use super::tests::saved_edit_project;
 use crate::controller::{Controller, NewTrack, NoticeKind, offline_controller};
 use crate::project_io::{self, ExportContent, ExportRange, ExportRequest, autosave_path};
 
-/// Give the paths of all files below `dir`, sorted. The versions of a project are one name with
-/// their number, because their names have the time.
+/// Give the paths of all files below `dir`, sorted.
 fn files(dir: &Path) -> Vec<String> {
     let mut found = Vec::new();
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        if name.ends_with(".backups") {
-            found.push(format!("{name} {}", fs::read_dir(&path).unwrap().count()));
-        } else if path.is_dir() {
+        if path.is_dir() {
             found.extend(files(&path).iter().map(|file| format!("{name}/{file}")));
         } else {
             found.push(name);
@@ -81,8 +78,7 @@ fn each_step_leaves_the_files_of_the_project() {
     let (mut c, ..) = saved_edit_project();
     let song = c.save_project(Some(dir.join("song"))).unwrap();
     let saved = ["song.sounder", "song.sounder.autosave.lock"];
-    let backups = |n: usize| format!("song.sounder.backups {n}");
-    assert_eq!(files(&dir), [saved[0], saved[1], &backups(1)]);
+    assert_eq!(files(&dir), [saved[0], saved[1]]);
     let text = fs::read_to_string(&song).unwrap();
     assert_eq!(text, c.project_file_text());
 
@@ -91,10 +87,7 @@ fn each_step_leaves_the_files_of_the_project() {
     c.autosave_now();
     let autosave = autosave_path(Some(&song));
     let changed = ["song.sounder", "song.sounder.autosave", saved[1]];
-    assert_eq!(
-        files(&dir),
-        [changed[0], changed[1], changed[2], &backups(1)]
-    );
+    assert_eq!(files(&dir), [changed[0], changed[1], changed[2]]);
     assert_eq!(
         fs::read_to_string(&autosave).unwrap(),
         c.project_file_text()
@@ -107,29 +100,22 @@ fn each_step_leaves_the_files_of_the_project() {
     assert_eq!(fs::read_to_string(&autosave).unwrap(), "a mark");
     c.undo().unwrap();
     c.autosave_now();
-    assert_eq!(files(&dir), [saved[0], saved[1], &backups(1)]);
+    assert_eq!(files(&dir), [saved[0], saved[1]]);
 
-    // A save removes the autosave and adds a version.
+    // A save removes the autosave. It writes no copy next to the project.
     change(&mut c);
     c.autosave_now();
     assert!(autosave.is_file());
     c.save_project(None).unwrap();
-    assert_eq!(files(&dir), [saved[0], saved[1], &backups(2)]);
+    assert_eq!(files(&dir), [saved[0], saved[1]]);
     let text = fs::read_to_string(&song).unwrap();
 
     // A save under a new name removes the autosave and the lock of the old file only.
     change(&mut c);
     c.autosave_now();
     c.save_project(Some(dir.join("other"))).unwrap();
-    let other = [
-        "other.sounder",
-        "other.sounder.autosave.lock",
-        "other.sounder.backups 1",
-    ];
-    assert_eq!(
-        files(&dir),
-        [other[0], other[1], other[2], "song.sounder", &backups(2)]
-    );
+    let other = ["other.sounder", "other.sounder.autosave.lock"];
+    assert_eq!(files(&dir), [other[0], other[1], "song.sounder"]);
     assert_eq!(fs::read_to_string(&song).unwrap(), text);
 
     // An open leaves the autosave of the project before it. The lock goes to the new file.
@@ -138,14 +124,7 @@ fn each_step_leaves_the_files_of_the_project() {
     c.open_project(&song).unwrap();
     assert_eq!(
         files(&dir),
-        [
-            other[0],
-            "other.sounder.autosave",
-            other[2],
-            saved[0],
-            saved[1],
-            &backups(2)
-        ]
+        [other[0], "other.sounder.autosave", saved[0], saved[1]]
     );
 
     // A new project removes the autosave of the project before it.
@@ -155,16 +134,7 @@ fn each_step_leaves_the_files_of_the_project() {
     c.new_project();
     assert!(!autosave.exists());
     drop(c);
-    assert_eq!(
-        files(&dir),
-        [
-            other[0],
-            "other.sounder.autosave",
-            other[2],
-            saved[0],
-            &backups(2)
-        ]
-    );
+    assert_eq!(files(&dir), [other[0], "other.sounder.autosave", saved[0]]);
 }
 
 /// D214: another Sounder can open the old project without a question.
@@ -220,7 +190,7 @@ fn a_save_that_fails_keeps_the_autosave_and_the_state() {
     fs::create_dir(&song).unwrap();
     let edits = c.last_edits().cloned();
     let before = files(&dir);
-    assert_eq!(before.len(), 3, "{before:?}");
+    assert_eq!(before.len(), 2, "{before:?}");
     c.take_notices();
     let error = c.save_project(None).unwrap_err();
     assert!(error.starts_with("Cannot save"), "{error}");
@@ -290,6 +260,14 @@ fn a_collect_copies_the_sounds_and_changes_the_paths_also_in_the_undo_history() 
     let hit = sounds.join("hit.wav");
     write_sound(&hit, 0.5);
     let mut c = song_with_clip(&hit);
+    // D223: the impulse file of a reverb goes along.
+    let hall = sounds.join("hall.wav");
+    write_sound(&hall, 0.3);
+    let kind = sounder_engine::DeviceKind::Convolution;
+    let reverb = c
+        .project
+        .add_device(ChannelTarget::Master, kind, Vec::new());
+    c.project.device_mut(reverb.unwrap()).unwrap().impulse = Some(hall);
     change(&mut c);
     // Another sound with the same name is in the folder already.
     fs::create_dir_all(dir.join("set/audio")).unwrap();
@@ -304,9 +282,17 @@ fn a_collect_copies_the_sounds_and_changes_the_paths_also_in_the_undo_history() 
     // The message has the separators of the system.
     let folder = dir.join("set").join("audio");
     let last = told(&mut c).pop().unwrap();
-    assert_eq!(last, format!("Copied 1 file(s) into {}.", folder.display()));
+    assert_eq!(last, format!("Copied 2 file(s) into {}.", folder.display()));
+    let hall = folder.join("hall.wav");
+    assert!(hall.is_file());
+    let text = fs::read_to_string(&saved).unwrap();
+    assert!(
+        text.contains("\"audio/hall.wav\"") && !text.contains("sounds"),
+        "{text}"
+    );
     c.undo().unwrap();
     assert_eq!(clip_file(c.project()), Some(copy));
+    assert_eq!(c.project().impulse_files(), [hall]);
 
     // A sound that is gone gives a message. The project is saved with its old path.
     let gone = sounds.join("gone.wav");

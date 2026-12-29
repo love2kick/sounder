@@ -63,15 +63,13 @@ pub(super) fn plugin_paths(
     })
 }
 
-/// Give `rack` with the sample file paths of the plugin states of its chain
-/// instruments changed by `change` (see [`plugin_paths`]), also in the other
-/// side of an A/B compare.
+/// Give `rack` with all its file paths changed by `change` (see [`change_rack_files`]).
 pub(super) fn rack_paths(
     rack: Option<Box<RackModel>>,
     change: impl Fn(&Path) -> PathBuf,
 ) -> Option<Box<RackModel>> {
     rack.map(|mut rack| {
-        change_sample_files(&mut rack, &change);
+        change_rack_files(&mut rack, &change);
         rack
     })
 }
@@ -94,7 +92,7 @@ pub fn change_rack_files(rack: &mut RackModel, change: &dyn Fn(&Path) -> PathBuf
 }
 
 /// Change the impulse files of the convolution reverbs in `list` and in the racks in it.
-pub(super) fn change_impulse_files(list: &mut [DeviceModel], change: &dyn Fn(&Path) -> PathBuf) {
+pub(crate) fn change_impulse_files(list: &mut [DeviceModel], change: &dyn Fn(&Path) -> PathBuf) {
     for device in list {
         if let Some(file) = &mut device.impulse {
             *file = change(file);

@@ -1595,7 +1595,7 @@ After "Replace the arrangement":
 
 - A message with an "Undo" button shows for 15 seconds. The button takes back only this step.
   When you make another edit, the message goes away. Then use Ctrl+Z step by step.
-- Sounder keeps a copy of the project from before. File → "Versions…" opens it, also after you
+- Sounder keeps a version of the project from before. File → "Versions…" opens it, also after you
   close Sounder. See "Versions" in [Projects and export](#11-projects-and-export).
 - If Sounder cannot write the copy, nothing changes, and a window asks again.
 
@@ -7123,9 +7123,9 @@ The File menu (in the window) and the shortcuts:
 | Open recent         |              | Open one of the last 8 projects. |
 | Save                | Ctrl+S       | Save the project. A project without a file asks for a file. |
 | Save as…            | Ctrl+Shift+S | Save the project to a new file. |
-| Collect and save…   |              | Copy all audio files (also of the take lanes and the samples) into the `audio` folder next to the new project file, then save. The source files do not change. |
+| Collect and save…   |              | Copy all audio files (also of the take lanes, the samples and the impulse files) into the `audio` folder next to the new project file, then save. The source files do not change. |
 | Save as template…   |              | Save the project as a template. See "Templates" below. |
-| Versions…           |              | List the saved versions of the project and open one as a copy. See "Versions" below. |
+| Versions…           |              | List the versions of the project and open one as a copy. See "Versions" below. |
 | Export…             | Ctrl+Shift+R | Render the mix, the stems or the session clips to WAV, FLAC or MP3. |
 
 - The window title shows the project name. `*` shows unsaved changes.
@@ -7177,23 +7177,59 @@ File names:
 
 Versions:
 
-- Each save also writes a copy of the project into the folder
-  `<project>.sounder.backups` next to the project file. The name of a copy
-  is the UTC time of the save, for example `2026-12-17_18-30-05.sounder`.
-- The folder keeps the 20 newest copies. Sounder removes only its own
-  copies (files with this name form). Your other files in the folder stay.
-- File → "Versions…" lists the copies, the newest first. "Open as copy"
-  opens one: the project has no file after the load, so a save asks for a
-  path. The project file and the copies do not change.
-- The copies have absolute paths to the audio files: move the audio files
-  and a copy cannot find them (use "Relink…").
-- If Sounder cannot write a copy, a message tells it. The save of the
+Sounder keeps versions of all your projects in one archive: the folder `archive` in the data
+folder. The archive is not next to the project, so it stays when you delete or move the project
+folder. A version has the project only, not the audio files.
+
+Sounder writes a version:
+
+- when you save, and when you open a project (the state before your work),
+- when you close Sounder, start a new project or open another one. After "Do not save", the
+  version has the mark "Close, not saved",
+- after each 15 minutes of work with changes,
+- before "Replace the arrangement", before you delete tracks (one version for a series of deletes)
+  and before the first change of an agent task,
+- before the first save of a file from an older Sounder: the file as it was,
+- when you delete the autosave after a crash,
+- when you ask for it: type a name and click "Keep a version now".
+
+If nothing changed since the last version, Sounder writes no new one. An export from the command line
+writes no versions. The console and the MCP server write them as the window does.
+
+File → "Versions…" shows the list, the newest first:
+
+- "This project" shows the versions of the open project. The project keeps its versions when you
+  rename, move or copy its file, or save it under a new name. "All projects" shows all versions.
+- Click a version: Sounder reads it and tells if it is good and which of its audio files are missing.
+- "Open as copy" opens the version as a project without a file: a save asks for a place. The
+  project file and the versions do not change.
+- "Set the name" gives the version a name. "Delete…" removes it, after a question.
+- The last row shows the size of the archive and its limit (500 MB if you do not change it).
+  "Open the folder" shows the files. "Empty…" deletes all versions of all projects, after a question.
+  The next save or close writes a new version of the open project.
+
+Sounder removes old versions by itself:
+
+- All versions of today and of the last 24 hours stay.
+- Then one version stays for each day of the last two weeks, and all versions with the mark "not saved".
+- Then one version stays for each week.
+- Over the size limit, the oldest versions go away first.
+- A version with a name stays until you delete it. The newest version of each project stays too.
+
+If something goes wrong:
+
+- Sounder reads each version back after the write and compares it. If a version cannot be written (a
+  full disk, a folder without write access), a message tells it one time. The save of the
   project itself is done.
-- "Before "Replace the arrangement"" in the same window lists the copies from before each
-  "Replace the arrangement", of all projects, the newest first. Sounder writes them into
-  the `autosave` folder of the data folder, for example
-  `2026-12-23_18-30-05 My song before Replace.sounder`, and keeps the 20 newest. The folder
-  of your project does not change.
+- If a project or an autosave does not open, a window offers the newest good version. Sounder does
+  not change or delete the damaged file. If you save to its name, the damaged file first gets
+  the name `<file>.unreadable`. An autosave that does not open gets such a name too.
+- A version is a gzip file with the text of the project. Without Sounder, each program for gzip files
+  gives back a project file (`.sounder`). Its audio paths are relative to the old project folder.
+- Older versions of Sounder kept copies in the folder `<project>.sounder.backups` next to the project,
+  and copies from before "Replace the arrangement" in the `autosave` folder of the data folder.
+  The window shows them too ("older Sounder"). Sounder writes no new ones there and does not
+  delete the old ones. You can delete them yourself.
 
 Templates:
 
@@ -7768,7 +7804,7 @@ Session. `<SCENE>` is a scene number from 1:
 | `scenelength <SCENE> <BARS>\|auto` | The length of a scene (1 to 128 bars): new clips and recordings get it. `auto`: its longest clip. |
 | `scenerepeats <SCENE> <TIMES>`   | How many times a scene plays in order and in the song (1 to 32). |
 | `playlines [SCENE]\|off`         | Play the scenes in order from a scene, or on from the scene that plays. `off`: end the order, the scene goes on in a loop. |
-| `tosong all\|<SCENE> [end\|replace [nocopy]\|<BAR>]` | Copy all scenes or one scene into the arrangement: at the end (the default), at a bar, or in place of the arrangement. `replace` keeps a copy of the project first and shows its path. `nocopy`: replace without this copy. |
+| `tosong all\|<SCENE> [end\|replace [nocopy]\|<BAR>]` | Copy all scenes or one scene into the arrangement: at the end (the default), at a bar, or in place of the arrangement. `replace` first keeps a version of the project and shows its time (`versions`). `nocopy`: replace without this copy. |
 | `sectiontoscene <SECTION>`       | Make a scene from a section of the song (1 is the first section). |
 | `scenetempo <SCENE> <BPM>\|off`  | The tempo that a launch of the scene sets.                  |
 | `samplewarp <TRACK> on\|off\|<BPM>` | The first sample of a sampler follows the project tempo (on: its tempo from the name, the beat or the length). |
@@ -7992,6 +8028,9 @@ Project:
 | `missing`                  | Show the files that the last load did not find.           |
 | `relink <N> <PATH>`        | Use another file for missing file N.                      |
 | `skip`                     | Forget the missing files. Their clips stay silent.        |
+| `versions`, `versions all` | Show the versions of this project, or of all projects.    |
+| `openversion <VERSION>`    | Open a version as a copy: its time in the list, for example `2026-12-17_18-30-05`. The project file does not change. |
+| `keepversion <NAME>`       | Write a version now. It stays until you delete it in the window "Versions". |
 | `recover`, `discard`       | Open or delete the autosave after a crash.                |
 
 `quit` with unsaved changes gives a warning. A second `quit` stops without a save.
@@ -8182,6 +8221,7 @@ during the call. The description of each tool names the main fields of
 |------|----------|
 | `project_info` | Read the project: the `source` that plays (`arrangement` or `session`), tempo, tracks, devices, clips, scenes, undo history. The `kind` of a track is `midi`, `audio` or `group`. `audio_buffers` lists the decoded audio in memory: each buffer one time, with its file, the number of clips, slots and samples that use it (`uses`) and its size in MB. |
 | `project_new`, `project_open`, `project_save` | Make, open and save projects. |
+| `versions_list`, `version_open` | List the versions of the open project or of a project file in an allowed folder, and open one as a copy. An agent cannot name or delete a version, or empty the archive. |
 | `undo`, `redo` | Undo and redo. Each tool call is one undo step "Agent: <tool>". |
 | `transport` | Play, stop, tempo, time signature, position, loop, metronome. |
 | `track_add`, `track_remove`, `track_set` | Add and remove tracks. With `after`, the new track goes next to a track, in the same group (`in_group: false`: after the group). The answer has its `group`. Name, mute, solo, arm, volume, pan. With `pad`: the mute and the solo of a drum pad. |
@@ -8198,7 +8238,7 @@ during the call. The description of each tool names the main fields of
 | `track_input` | Set the input monitor of a track, record the master output on an audio track (resampling), or let a MIDI track play the notes of another MIDI track (`midi_from_track`). |
 | `chain_instrument` | Set the instrument of a chain of an instrument rack. |
 | `plugin_restart` | Start a crashed plugin process again, with the last state or the default values. |
-| `scenes_to_arrangement` | Make the song from the scenes: one after the other into the arrangement, with repeats, locators and tempo. `scenes` selects some scenes, `tracks` only the clips of some tracks. `bar` is the place (without it: the end of the song), `replace: true` removes the arrangement first. Sounder keeps a copy of the project from before, `copy` in the answer is its path. |
+| `scenes_to_arrangement` | Make the song from the scenes: one after the other into the arrangement, with repeats, locators and tempo. `scenes` selects some scenes, `tracks` only the clips of some tracks. `bar` is the place (without it: the end of the song), `replace: true` removes the arrangement first. Sounder keeps a version of the project from before: `copy` in the answer opens with `version_open`. |
 | `section_to_scene` | Make a new scene from a section of the song, with one clip for each track. |
 | `launch`, `stop_clips` | Launch and stop scenes and clips in the Session view. `in_order: true` plays the scenes in order, from `scene` on, and `in_order: false` ends the order. A launch makes the arrangement silent on all tracks. `transport` with `play` plays the arrangement again. |
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |

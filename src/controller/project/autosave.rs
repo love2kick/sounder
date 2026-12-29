@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use sounder_model::project_file::write_atomic;
 
-use super::{TextMaker, project_name_of};
+use super::archive::id_of_path;
+use super::{TextMaker, project_name_of, read_project};
 use crate::controller::Controller;
 use crate::project_io::{AutosaveLock, autosave_path, lock_owner, process_runs};
 
@@ -121,7 +122,9 @@ impl Controller {
         };
         if copy {
             let name = format!("{} (copy)", project_name_of(&path));
-            self.open_template(&path, &name)?;
+            let mut loaded = read_project(&path)?;
+            loaded.id = loaded.id.or_else(|| Some(id_of_path(&path)));
+            self.apply_copy(loaded, name);
         } else {
             self.file.autosave.share = true;
         }
@@ -273,6 +276,7 @@ impl Controller {
         self.autosave_tick();
         self.file.inline_texts = inline;
         self.file.autosave.keep = *self.file.autosave.text != **self.file.unsaved.saved_text();
+        self.file.archive.system_stops = self.file.autosave.keep;
     }
 
     /// Delete the autosave file at a clean stop, unless [`Self::autosave_now`]

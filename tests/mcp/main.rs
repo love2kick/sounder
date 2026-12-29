@@ -25,5 +25,6 @@ mod limits;
 mod song;
 mod support;
 mod tracks;
+mod versions;
 
 use support::*;

@@ -15,6 +15,8 @@ The documentation uses these terms. Each term has one meaning.
 | Clip       | A part of audio or MIDI data that a track can play.                     |
 | Project file | A `.sounder` file: the model of a project as RON text, with paths to the audio files. |
 | Autosave   | A copy of a project with unsaved changes that Sounder writes every 30 seconds. |
+| Version    | The state of a project at a time, as a file in the archive. It opens as a copy. |
+| Archive    | The folder in the data folder with the versions of all projects. |
 | Collect    | The copy of all audio files of a project into the `audio` folder of the project. |
 | Stem       | An export file with one track only.                                     |
 | Offline render | A render of the project by its own engine, without an audio device, faster than real time. |

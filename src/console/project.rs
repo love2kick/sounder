@@ -8,7 +8,8 @@ use super::args::{parse_number, parse_track, path_after, unquoted_path};
 use super::export::parse_export;
 use super::{Access, Line, Subject};
 use crate::controller::Controller;
-use crate::project_io::ExportRequest;
+use crate::project_io::archive::find_version;
+use crate::project_io::{ExportRequest, local_time_text};
 
 /// The help lines of the templates.
 pub(super) const HELP_TEMPLATES: &str = "  templates           Show the project templates.
@@ -35,6 +36,9 @@ pub(super) const HELP_MISSING: &str =
     "  missing             Show the audio files that the last load did not find.
   relink <N> <PATH>   Use another file for missing file N.
   skip                Forget the missing files. Their clips stay silent.
+  versions [all]      Show the versions of this project, or of all projects.
+  openversion <VERSION>  Open a version as a copy. The project file does not change.
+  keepversion <NAME>  Write a version now. It stays until you delete it in the window.
   recover             Open the autosave after a crash.
   discard             Delete the autosave after a crash.
 ";
@@ -60,6 +64,12 @@ pub enum ProjectCommand {
     Relink(usize, PathBuf),
     /// Forget the missing files.
     Skip,
+    /// Show the versions of this project, or of all projects (`true`).
+    Versions(bool),
+    /// Open the version with this time as a copy.
+    OpenVersion(String),
+    /// Write a version with this name.
+    KeepVersion(String),
     /// Open the autosave after a crash.
     Recover,
     /// Delete the autosave after a crash.
@@ -84,6 +94,9 @@ impl Subject for ProjectCommand {
         "new",
         "missing",
         "skip",
+        "versions",
+        "openversion",
+        "keepversion",
         "recover",
         "discard",
         "save",
@@ -136,6 +149,10 @@ impl Subject for ProjectCommand {
             ("new", []) => Self::New,
             ("missing", []) => Self::Missing,
             ("skip", []) => Self::Skip,
+            ("versions", []) => Self::Versions(false),
+            ("versions", ["all"]) => Self::Versions(true),
+            ("openversion", [version]) => Self::OpenVersion((*version).to_owned()),
+            ("keepversion", name) if !name.is_empty() => Self::KeepVersion(name.join(" ")),
             ("recover", []) => Self::Recover,
             ("discard", []) => Self::Discard,
             _ => return Ok(None),
@@ -169,6 +186,18 @@ impl Subject for ProjectCommand {
                 controller.skip_missing();
                 Ok(())
             }
+            Self::Versions(all) => show_versions(controller, all),
+            Self::OpenVersion(key) => {
+                let own = controller.version_lister(false, false)().versions;
+                let version = find_version(&own, &key).cloned().or_else(|_| {
+                    let all = controller.version_lister(true, false)().versions;
+                    find_version(&all, &key).cloned()
+                })?;
+                controller.open_version(&version)
+            }
+            Self::KeepVersion(name) => controller.name_version(&name).map(|path| {
+                say!("Wrote the version {}.", path.display());
+            }),
             Self::Recover => controller.recover(),
             Self::Discard => {
                 controller.discard_recovery();
@@ -186,6 +215,10 @@ impl Subject for ProjectCommand {
                 .as_mut()
                 .map_or(Access::Free, |path| Access::Paths(vec![path])),
             Self::Export(request) => Access::Paths(vec![&mut request.path]),
+            Self::Versions(_) | Self::OpenVersion(_) => {
+                Access::Refused("Use the tools versions_list and version_open.")
+            }
+            Self::KeepVersion(_) => Access::Refused("Agents cannot name a version. Ask the user."),
             Self::ProjectInfo
             | Self::New
             | Self::Missing
@@ -223,6 +256,29 @@ fn show_project(controller: &mut Controller) -> Result<(), String> {
         "saved"
     };
     say!("Project: {} ({file}), {state}.", controller.project_name());
+    Ok(())
+}
+
+/// Show the versions of this project, or of `all` projects.
+fn show_versions(controller: &Controller, all: bool) -> Result<(), String> {
+    let versions = controller.version_lister(all, true)().versions;
+    if versions.is_empty() {
+        say!("No versions. Sounder writes them at a save and at a close.");
+    }
+    for version in &versions {
+        let facts = version.facts.as_ref();
+        let content = facts.map_or_else(
+            || "cannot be read".to_owned(),
+            |facts| format!("{} tracks, {:.1} BPM", facts.tracks, facts.tempo),
+        );
+        let name = match version.name() {
+            "" => String::new(),
+            name => format!(", \"{name}\""),
+        };
+        let (key, time) = (version.key(), local_time_text(version.time));
+        let (project, reason) = (version.project(), version.reason());
+        say!("{key}  {time}  {project}: {reason}{name}, {content}");
+    }
     Ok(())
 }
 

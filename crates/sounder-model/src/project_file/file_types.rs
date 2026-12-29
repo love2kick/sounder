@@ -22,6 +22,8 @@ use crate::session::{ClipLaunch, LaunchMode, Quantization, SceneModel};
 use crate::song::{Groove, Locator, SignatureChange, TempoPoint};
 use crate::timeline::ClipId;
 
+use super::id::ProjectId;
+
 /// The transport settings in a project file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TransportFile {
@@ -280,6 +282,13 @@ pub struct ProjectFile {
     /// files have none. Sounder does not read it: it is for people.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_by: Option<String>,
+    /// The ID of the project (version 58 and later), for the archive of its versions.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "ProjectId::read"
+    )]
+    pub id: Option<ProjectId>,
     /// The transport settings.
     pub transport: TransportFile,
     /// The master channel.

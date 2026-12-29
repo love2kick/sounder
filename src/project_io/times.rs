@@ -17,6 +17,26 @@ pub(super) fn civil_date(days: u64) -> (u64, u64, u64) {
     (year, month, day)
 }
 
+/// Give the count of days since 1970-01-01 of a date, the reverse of [`civil_date`]. `None`: no
+/// such date.
+pub(super) fn days_of(year: u64, month: u64, day: u64) -> Option<u64> {
+    if year < 1970 || !(1..=12).contains(&month) || !(1..=31).contains(&day) {
+        return None;
+    }
+    let y = if month <= 2 { year - 1 } else { year };
+    let (era, yoe) = (y / 400, y % 400);
+    let doy = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    (era * 146_097 + doe).checked_sub(719_468)
+}
+
+/// Give the number of the local day of a time in seconds since 1970-01-01 (UTC): two times of
+/// the same day have the same number, and the next day has the next number.
+pub(super) fn local_day(seconds: u64) -> u64 {
+    let (year, month, day, ..) = local_date(seconds);
+    days_of(year, month, day).unwrap_or(0)
+}
+
 /// Give a time in seconds since 1970-01-01 (UTC) for people, in the time zone of the
 /// computer: "24 Dec, 23:10". A time in another year than now has its year.
 pub fn local_time_text(seconds: u64) -> String {

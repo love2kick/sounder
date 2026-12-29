@@ -12,6 +12,7 @@ mod envelope;
 mod limits;
 mod renders;
 mod tracks;
+mod versions;
 
 /// Run one tool call and give its answer.
 pub(crate) fn call(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> Answer {

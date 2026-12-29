@@ -20,6 +20,7 @@ use super::file_types::{
     AudioRef, ClipContentFile, ClipFile, InstrumentFile, ProjectFile, SlotContentFile, SlotFile,
     TrackFile, TransportFile,
 };
+use super::id::ProjectId;
 use super::migrate::migrate;
 use super::paths::{change_impulse_files, change_rack_files, plugin_paths, resolve_path};
 use super::{FORMAT_NAME, FORMAT_VERSION, ProjectFileError};
@@ -37,6 +38,8 @@ struct Header {
 /// A project from a file, with the audio files to import.
 #[derive(Debug, Clone)]
 pub struct LoadedProject {
+    /// The ID of the project, or `None` for a file from before the IDs.
+    pub id: Option<ProjectId>,
     /// The project. Its audio clips and sampler samples have placeholder audio.
     pub project: Project,
     /// The number of new scenes at the bottom, for clips that the file keeps after its last
@@ -157,6 +160,7 @@ impl ProjectFile {
             last
         });
         LoadedProject {
+            id: self.id,
             added_scenes: project.scenes().len() - scene_count,
             project,
             moved_files: reader.moved.get(),

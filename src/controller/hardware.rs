@@ -1,7 +1,7 @@
 //! Instruments and hardware: sampler zones from a folder, the impulse files of
 //! convolution reverbs, the latency measure of external instruments.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -242,6 +242,20 @@ impl Controller {
             store.insert((path.to_owned(), buffer.sample_rate()), sides);
         }
         self.rebuild_graph();
+    }
+
+    /// Use the loaded audio of the impulse files also for their copies (`copied`: the old and
+    /// the new path), so a reverb does not stop until its copy loads.
+    pub(super) fn copy_impulse_audio(&self, copied: &HashMap<PathBuf, PathBuf>) {
+        if let Ok(mut store) = impulses().lock() {
+            let copies: Vec<_> = (store.iter())
+                .filter_map(|((file, rate), audio)| {
+                    let new = copied.get(file)?.clone();
+                    Some(((new, *rate), std::sync::Arc::clone(audio)))
+                })
+                .collect();
+            store.extend(copies);
+        }
     }
 
     /// Start the latency measure of the external instrument of a track. Connect

@@ -213,7 +213,7 @@ The text names the development phase that added or measured a function
 - A copy of the grid into the arrangement (`Controller::copy_to_arrangement`) is one undo step
   of the full project. `src/controller/arrange_undo_tests.rs` compares the text of the project
   file before the copy and after the undo. `ArrangePlace::Replace` first writes this text into the
-  autosave folder (`project_io::write_replace_copy`, 20 files for all projects). Without the file
+  archive (`Controller::archive_before_replace`) and waits for it. Without the version
   it changes nothing and gives `ArrangeError::NoCopy`. `ReplaceNoCopy` is the answer of the person
   to the second question.
 - The "Undo" of a message has the number of its edit (`History::last_edit`). It acts only while
@@ -882,6 +882,38 @@ limit: a first test with `alsa:null` (a device that never waits) got
 - `cpal` has the feature `realtime` for Windows. Sounder does not use it: it has no choice for the
   user and gives no answer.
 - The workers do not join the audio workgroup of macOS: `cpal` does not give the audio unit.
+
+## The archive of versions
+
+`src/project_io/archive.rs` and `archive/` keep the versions of all projects in the data folder:
+`archive/<project name> <project ID>/<UTC time>.sounder.gz`.
+
+- One place: until phase 220, a save wrote into `<project>.sounder.backups` and a Replace into the
+  autosave folder, each with a limit of 20 files. Now all writes go into the archive, with one
+  rule for old files. The old copies stay a source of the list (`src/project_io/backups.rs`).
+  Sounder never writes or removes them.
+- The ID (`ProjectId`) is in the project file. "Save as", "Collect" and a copy keep it, so the
+  versions stay together. A new project, a template and a song of the program get a new one. An older file
+  has none: its ID is a hash of its path until the next save writes it. Each version tells its project
+  file, and the thinning rule counts each file apart.
+- A version file is the text of the project file, with the same relative paths, so a save, a
+  close and an open of the same state have the same text and make one version. The comment in the gzip
+  header has the `Facts` (JSON): a list reads 1 KB of each file.
+- `Archive::write` takes the name with an empty file (`create_new`), writes a temporary file, syncs
+  it, reads it back and renames it. A list ignores empty files. Leftovers go away after a day.
+- `ArchiveWriter` runs all orders on one worker thread. The window thread only copies the project
+  (`Controller::text_maker`). `Controller::shutdown` gives the last version before the fade-out
+  and waits for it at the end: 10 s at most, 1.5 s after a stop by the system, because the autosave
+  has the changes then. Only a Replace and a version by hand wait for the write.
+- `src/controller/project/archive.rs` has the moments of the versions. `archive_tick` compares the
+  `DocumentKey` each 30 s. An error shows one time, until a write works again.
+- `thinning.rs` has the rule as a function of a list (`groups`, `oldest`). It reads the version
+  that stays before it removes the others of its group. It never removes a damaged file.
+- `read_version` looks for the relative paths in the recorded folder of the project, or in the folder of the
+  open project if the recorded one is gone.
+- Agents: `Roots::check` refuses all paths in the archive. The tools `versions_list` and
+  `version_open` give only versions whose project file is in an allowed folder.
+- Tests: `Controller` has no archive until `start_archive` (the program) or `use_archive` (a test).
 
 ## Stop by the system
 
@@ -2229,10 +2261,7 @@ audio thread does not use it: it has the processor. The tests in
 
 ## Project files
 
-- Versions: each save writes a copy with absolute paths into
-  `<project>.sounder.backups/<UTC time>.sounder` (`project_io::write_backup`).
-  The folder keeps 20 copies. The cleanup removes only files with the name
-  form of a copy. A failed copy gives a notice and does not stop the save.
+- Versions are in the [archive](#the-archive-of-versions).
 
 - `sounder-model/src/project_file/file_types.rs` has the file data: `ProjectFile`. The
   plain model types (channels, devices, automation, notes, clip settings) use
@@ -2473,6 +2502,9 @@ audio thread does not use it: it has the processor. The tests in
   a controller, with no step in `migrate`. A version 57 build cannot open a version 58 file.
   - Since phase 237 each instrument in a rack chain has an ID (`id`), before only plugins and patches had one. An older file gets
     the IDs at the load (`Project::from_parts`), with no other change.
+  - Since phase 220 the file has the ID of the project (`id`, see
+    [The archive of versions](#the-archive-of-versions)). An older file gets none. The paths of the impulse files
+    (`impulse`) are relative as the paths of the clips. The full paths of an older file stay correct.
   - The paths of the sample zones in the state become relative as in the state that plays.
 - A built-in device or instrument of an older file can have fewer values than now, also in a rack
   chain and in a rack preset. The engine uses the defaults for the missing values. The first write to
@@ -2607,12 +2639,13 @@ Start, files and settings of the program, in `src/`.
 | `src/midi_io/choices.rs`, `activity.rs` | Which input ports open by themselves; the lights of the ports and the notes that are down |
 | `src/midi_io/learned.rs` | Which MIDI messages go only to MIDI learn |
 | `src/demo.rs` | Finds the demo folder |
-| `src/project_io/` | Autosave lock, backups, collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
+| `src/project_io/` | Autosave lock, the archive of versions (`archive.rs`, `archive/`: facts, files, list, thinning rule, worker), the copies of older Sounders (`backups.rs`), collect, memory copy of a project, export (`export.rs`: `Exporter`; jobs, render, request, summary, loudness) |
 | `src/project_io.rs` | Data folder, autosave path, templates, recent projects |
 | `src/project_io/loudness.rs` | Loudness target of an export: the gain, the passes, the result text, the temporary file of the render |
 | `src/importer.rs` | Background import of files and the disk thread |
 | `src/overview.rs` | Waveform overviews (peak levels) of clips in memory and of clips that stream from disk, kept in `<cache file>.peaks` |
 | `src/settings.rs` | User settings file and platform folders |
+| `src/random.rs` | Random numbers of the system: tokens, project IDs |
 | `src/project_views.rs` | The view of each project in the state folder: zoom, scroll, tab, selected track |
 | `src/presets.rs` | Preset files of plugins and built-in devices: list, read, save, the state text of built-in devices |
 | `src/factory_presets.rs`, `src/factory_presets/` | The factory presets of the built-in devices: the test that writes and checks the files, and the tables of the presets |
@@ -2651,7 +2684,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/feedback.rs` | Device meters, MIDI activity and the spectrum of one device |
 | `src/controller/plugin_links.rs` | The drags in plugin windows, the automated values of the plugins, the window of a new plugin |
 | `src/controller/plugins.rs` | Plugin scan, plugin devices and instruments, plugin windows and callbacks |
-| `src/controller/project.rs`, `project/` | Project file state; open and save, unsaved changes, autosave and its lock, versions, audio files (missing, relink, collect), exports |
+| `src/controller/project.rs`, `project/` | Project file state; open and save, unsaved changes, autosave and its lock, versions (`archive.rs`), audio files (missing, relink, collect), exports |
 | `src/controller/track_presets.rs` | Track presets: save, add, the default MIDI track |
 | `src/controller/track_place.rs` | The place and the group of a new track |
 | `src/controller/try_sound.rs` | A try: hear a sound in the song, then keep it or drop it |
@@ -2723,6 +2756,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/menus/` | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
 | `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
 | `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` (keys of one view, for the Help list) |
+| `src/gui/versions.rs` | The window "Versions" |
 | `src/gui/updates.rs` | The question of the first start, the line about a new version, "Check now" |
 | `src/gui/info.rs` | Info view and the `Hint` trait (tooltip and info text) |
 | `src/gui/again.rs` | "Again": the last command for another clip, track or device |

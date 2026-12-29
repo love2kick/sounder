@@ -6,6 +6,8 @@
 //! - the data folder of Sounder (presets, templates, agent projects and renders),
 //! - the folders that the user allows in the settings or with `--allow-path`.
 //!
+//! The archive of versions in the data folder is closed for agents: they use its tools.
+//!
 //! A path with `..` is refused before any check, so a path cannot leave a
 //! folder by name. Links are followed: the real path of the nearest folder
 //! that exists must be inside an allowed folder.
@@ -98,6 +100,12 @@ impl Roots {
             project_dir(project).unwrap_or_else(agent_dir).join(path)
         };
         let real = real_path(&path);
+        if real.starts_with(real_path(&crate::project_io::archive_dir())) {
+            return Err(
+                "Agents do not use the files of the archive. Use versions_list and version_open."
+                    .into(),
+            );
+        }
         let inside = self
             .folders(project)
             .iter()

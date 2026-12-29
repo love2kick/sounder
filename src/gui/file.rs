@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{self, Ui};
 
 pub use self::export_window::{ExportClick, ExportForm, ExportStatus, export_window};
+use super::versions::VersionsUi;
+use crate::controller::BrokenFile;
 use crate::gui::info::Hint;
+use crate::project_io::archive::Version;
+use crate::project_io::local_time_text;
 
 pub mod export_window;
 
@@ -54,8 +58,8 @@ pub enum Pending {
     Open(Option<PathBuf>),
     /// Start a new project from a template file.
     Template(PathBuf),
-    /// Open a version of the project as a copy.
-    Version(PathBuf),
+    /// Open a version of a project as a copy.
+    Version(Box<Version>),
 }
 
 /// The answer about unsaved changes.
@@ -78,6 +82,17 @@ pub enum MissingAnswer {
     Skip,
 }
 
+/// The answer about a file that does not open.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BrokenAnswer {
+    /// Open this good version as a copy.
+    Open(Box<Version>),
+    /// Show the versions of all projects.
+    Versions,
+    /// Close the message.
+    Close,
+}
+
 /// The state of the file views.
 #[derive(Debug, Default)]
 pub struct FileUi {
@@ -95,17 +110,10 @@ pub struct FileUi {
     pub templates: Vec<PathBuf>,
     /// The name in the "Save as template" window while it is open.
     pub template_name: Option<String>,
-    /// The files of the "Versions" window while it is open.
-    pub versions: Option<Versions>,
-}
-
-/// The files of the "Versions" window, the newest first.
-#[derive(Debug)]
-pub struct Versions {
-    /// The versions of the project file: one for each save.
-    pub saves: Vec<PathBuf>,
-    /// The copies of all projects from before "Replace the arrangement".
-    pub copies: Vec<PathBuf>,
+    /// The window "Versions".
+    pub versions: VersionsUi,
+    /// The project file or the autosave that does not open, until the person answers.
+    pub broken: Option<BrokenFile>,
 }
 
 /// Give the window title: the project name, with `*` for unsaved changes.
@@ -199,71 +207,6 @@ fn template_label(path: &Path) -> String {
     )
 }
 
-/// Show the "Versions" window: the saved versions of the project file, and the copies from
-/// before "Replace the arrangement", the newest first. Gives the file that the user
-/// opens as a copy.
-pub fn versions_window(ctx: &egui::Context, versions: &mut Option<Versions>) -> Option<PathBuf> {
-    let mut result = None;
-    let mut open = versions.is_some();
-    if let Some(Versions { saves, copies }) = versions.as_ref() {
-        egui::Window::new("Versions")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.strong("Saves of this project");
-                if saves.is_empty() {
-                    ui.label("No versions yet. Each save of the project keeps a version.");
-                } else {
-                    ui.label(format!(
-                        "Each save keeps a version, at most {}. A version opens as a copy: \
-                         the project file does not change.",
-                        crate::project_io::MAX_BACKUPS
-                    ));
-                    file_rows(ui, saves, crate::project_io::backup_label, &mut result);
-                }
-                ui.add_space(8.0);
-                ui.strong("Before \"Replace the arrangement\"");
-                ui.label(format!(
-                    "\"Make song\" keeps the full project here before it replaces an \
-                     arrangement, at most {} for all projects.",
-                    crate::project_io::MAX_REPLACE_COPIES
-                ));
-                let label = |path: &Path| {
-                    crate::project_io::replace_copy_label(path).unwrap_or_else(|| path_label(path))
-                };
-                file_rows(ui, copies, label, &mut result);
-            });
-    }
-    if !open || result.is_some() {
-        *versions = None;
-    }
-    result
-}
-
-/// Show a row for each file: its label and a button that puts it into `result`.
-fn file_rows(
-    ui: &mut Ui,
-    files: &[PathBuf],
-    label: impl Fn(&Path) -> String,
-    result: &mut Option<PathBuf>,
-) {
-    let id = files.first();
-    egui::ScrollArea::vertical()
-        .id_salt(id)
-        .max_height(220.0)
-        .show(ui, |ui| {
-            for path in files {
-                ui.horizontal(|ui| {
-                    ui.label(label(path)).hint(path.display().to_string());
-                    if ui.button("Open as copy").clicked() {
-                        *result = Some(path.clone());
-                    }
-                });
-            }
-        });
-}
-
 /// Show the "Save as template" window. Gives the name when the user pushes "Save".
 pub fn template_window(ctx: &egui::Context, name: &mut Option<String>) -> Option<String> {
     let mut result = None;
@@ -351,6 +294,47 @@ pub fn recovery_modal(ctx: &egui::Context, autosave: &Path) -> Option<bool> {
             }
         });
     });
+    answer
+}
+
+/// Tell that a project file or an autosave does not open, and offer its newest good version.
+/// Gives `None` before an answer.
+pub fn broken_modal(ctx: &egui::Context, broken: &BrokenFile) -> Option<BrokenAnswer> {
+    let mut answer = None;
+    let shown = egui::Modal::new(egui::Id::unique("broken file")).show(ctx, |ui| {
+        ui.set_max_width(520.0);
+        ui.heading("The project does not open");
+        ui.label("Sounder cannot read this file. It does not change or delete it:");
+        ui.monospace(broken.file.display().to_string());
+        ui.label(&broken.error);
+        ui.add_space(4.0);
+        match &broken.copy {
+            Some(copy) => {
+                let (time, reason) = (local_time_text(copy.time), copy.reason());
+                ui.label(format!("The newest good version is of {time} ({reason})."));
+            }
+            None => {
+                ui.label("The archive has no good version of this project.");
+            }
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if let Some(copy) = &broken.copy
+                && ui.button("Open the version as copy").clicked()
+            {
+                answer = Some(BrokenAnswer::Open(Box::new(copy.clone())));
+            }
+            if ui.button("Show all versions").clicked() {
+                answer = Some(BrokenAnswer::Versions);
+            }
+            if ui.button("Close").clicked() {
+                answer = Some(BrokenAnswer::Close);
+            }
+        });
+    });
+    if answer.is_none() && shown.should_close() {
+        answer = Some(BrokenAnswer::Close);
+    }
     answer
 }
 

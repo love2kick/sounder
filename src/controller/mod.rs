@@ -162,7 +162,7 @@ pub use plugins::{
 
 pub use preview::{PREVIEW_TEMPO, PresetFacts};
 pub use project::{
-    Exporter, engine_settings, export_text, read_project, threads_text, transport_file,
+    BrokenFile, Exporter, engine_settings, export_text, read_project, threads_text, transport_file,
 };
 
 pub use racks::ChainChange;
@@ -392,6 +392,7 @@ impl Controller {
         self.monitor_tick();
         self.phrase_tick();
         self.autosave_tick();
+        self.archive_tick();
         self.poll_export();
         self.poll_render();
         self.check_band_solo();
@@ -444,6 +445,8 @@ impl Controller {
     /// export stops first and removes its unfinished file (D104).
     pub fn shutdown(mut self) {
         self.wait_export(true);
+        // The archive writes while the sound fades out.
+        self.archive_close();
         // Stop the transport too: no new metronome click starts, and the last click ends.
         self.send(Command::SetVolume(0.0));
         if self.settings.playing {
@@ -453,6 +456,7 @@ impl Controller {
             thread::sleep(FADE_OUT);
         }
         self.output.close();
+        self.finish_archive();
         // A clean stop: no recovery is necessary at the next start.
         self.remove_autosave_at_stop();
         tracing::info!("Sounder stopped");

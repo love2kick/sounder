@@ -9,8 +9,11 @@ use sounder_engine::{Command, LoopRange};
 use sounder_model::project_file::write_atomic;
 use sounder_model::{LoadedProject, Project, ProjectFile, TransportFile};
 
+use super::archive::id_of_path;
 use super::audio_files::AudioFiles;
-use super::{UNTITLED, project_name_of, project_of, read_project, transport_file};
+use super::{
+    UNTITLED, new_id, project_name_of, project_of, read_project, read_project_text, transport_file,
+};
 use crate::controller::{Controller, ImportKind, NoticeKind};
 use crate::program_folder;
 use crate::project_io::{self, add_recent_project};
@@ -41,6 +44,7 @@ impl Controller {
                 .clone()
                 .ok_or("The project has no file. Give a path.")?,
         };
+        self.keep_unreadable_file(&path)?;
         self.store_plugin_states();
         let last_edits = self.last_edits_now();
         let old_edits = self.notes.replace_last_edits(last_edits);
@@ -61,10 +65,10 @@ impl Controller {
         for warning in warnings {
             self.notice(NoticeKind::Error, warning);
         }
-        self.write_version(&path);
         // The old autosave belongs to the state before this save.
         self.remove_autosave();
         self.set_project_file_with_text(Some(path.clone()), Some(text));
+        self.archive_save();
         add_recent_project(&path);
         self.notice(NoticeKind::Info, format!("Saved {}.", path.display()));
         Ok(path)
@@ -86,9 +90,13 @@ impl Controller {
             );
             return Ok(());
         }
-        let loaded = read_project(path)?;
+        self.file.archive.broken = None;
+        let (mut loaded, text) =
+            read_project_text(path).map_err(|error| self.broken_file(path, error))?;
+        loaded.id = loaded.id.or_else(|| Some(id_of_path(path)));
         self.apply_loaded(loaded);
         self.set_project_file(Some(path.to_owned()));
+        self.archive_open(text);
         add_recent_project(path);
         // The open notes come first: the status bar cuts a long path.
         let text = match self.open_notes_text() {
@@ -106,11 +114,19 @@ impl Controller {
     ///
     /// Gives a message if the file cannot be read or is not a correct project file.
     pub fn open_template(&mut self, path: &Path, name: &str) -> Result<(), String> {
-        let loaded = read_project(path)?;
+        let mut loaded = read_project(path)?;
+        // A new song: it does not belong to the versions of the template.
+        loaded.id = None;
+        self.apply_copy(loaded, name.to_owned());
+        Ok(())
+    }
+
+    /// Put a loaded project in place of the current project as a project without a file.
+    pub(super) fn apply_copy(&mut self, loaded: LoadedProject, name: String) {
         self.apply_loaded(loaded);
         self.set_project_file(None);
-        self.file.name = name.to_owned();
-        Ok(())
+        self.file.name = name;
+        self.archive_known();
     }
 
     /// Save the project as the template `name` in the templates folder. The
@@ -142,6 +158,7 @@ impl Controller {
     pub(super) fn template_document(&self, dir: &Path) -> (ProjectFile, Vec<String>) {
         let (mut file, warnings) = self.document(Some(dir));
         // The notes and the last edits are about this song, not about the next ones.
+        file.id = None;
         file.notes.clear();
         file.last_edits = None;
         (file, warnings)
@@ -182,6 +199,7 @@ impl Controller {
     fn start_project(&mut self, project: Project) {
         let transport = transport_file(&sounder_engine::EngineSettings::default());
         self.apply_loaded(LoadedProject {
+            id: None,
             project,
             added_scenes: 0,
             moved_files: 0,
@@ -195,6 +213,7 @@ impl Controller {
         });
         self.remove_autosave();
         self.set_project_file(None);
+        self.archive_known();
     }
 
     /// Set the autosave file to offer after a crash. `main` calls this at the start.
@@ -217,17 +236,24 @@ impl Controller {
             .take()
             .ok_or("There is no autosave to recover.")?;
         let project = project_of_autosave(&autosave);
-        let text = fs::read_to_string(&autosave)
-            .map_err(|e| format!("Cannot read {}: {e}", autosave.display()))?;
+        self.file.archive.broken = None;
+        let file = fs::read_to_string(&autosave)
+            .map_err(|e| format!("Cannot read {}: {e}", autosave.display()))
+            .and_then(|text| {
+                ProjectFile::from_text(&text).map_err(|e| format!("{}: {e}", autosave.display()))
+            })
+            .map_err(|error| self.broken_autosave(&autosave, project.as_deref(), error))?;
         let base = project.as_deref().and_then(Path::parent);
-        let file = ProjectFile::from_text(&text).map_err(|e| e.to_string())?;
-        self.apply_loaded(project_of(file, base));
+        let mut loaded = project_of(file, base);
+        loaded.id = loaded.id.or_else(|| project.as_deref().map(id_of_path));
+        self.apply_loaded(loaded);
         let name = project
             .as_deref()
             .map_or_else(|| "Recovered".to_owned(), project_name_of);
         self.file.path = project;
         self.file.name = name;
         self.file.unsaved.forget_saved();
+        self.file.archive.check_file = true;
         self.notice(
             NoticeKind::Info,
             format!("Recovered {}.", autosave.display()),
@@ -238,13 +264,16 @@ impl Controller {
     /// Delete the autosave file that [`Controller::recovery`] offers.
     pub fn discard_recovery(&mut self) {
         if let Some(autosave) = self.file.recovery.take() {
+            self.archive_autosave(&autosave, project_of_autosave(&autosave));
             let _ = fs::remove_file(autosave);
         }
     }
 
     /// Put a loaded project in place of the current project and start the imports of its audio.
     pub(super) fn apply_loaded(&mut self, loaded: LoadedProject) {
+        self.archive_close();
         let LoadedProject {
+            id,
             project,
             added_scenes,
             moved_files,
@@ -273,6 +302,7 @@ impl Controller {
         self.project = project;
         self.check_compares();
         self.file.loads += 1;
+        self.file.id = id.unwrap_or_else(new_id);
         self.history.clear();
         self.session.clear();
         self.record.clear();

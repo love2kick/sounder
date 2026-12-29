@@ -316,34 +316,6 @@ fn a_stop_by_sigterm_keeps_the_autosave_of_unsaved_changes() {
 }
 
 #[test]
-fn each_save_makes_a_version_that_opens_as_a_copy() {
-    let dir = sounder_test_dir::TestDir::new("versions");
-    let (mut c, ..) = saved_edit_project();
-    assert!(c.versions().is_empty());
-    let path = c.save_project(Some(dir.join("song"))).unwrap();
-    let tracks = c.project().tracks().len();
-    c.add_track(NewTrack::Audio, None).unwrap();
-    c.save_project(None).unwrap();
-    let versions = c.versions();
-    assert_eq!(versions.len(), 2);
-    assert!(
-        versions
-            .iter()
-            .all(|v| v.starts_with(project_io::backups_dir(&path)))
-    );
-    // The older version has one track less. It opens without a file.
-    c.open_version(&versions[1]).unwrap();
-    assert_eq!(c.project().tracks().len(), tracks);
-    assert_eq!(c.project_path(), None);
-    assert!(
-        c.project_name().starts_with("song ("),
-        "{}",
-        c.project_name()
-    );
-    assert!(path.exists());
-}
-
-#[test]
 fn a_project_open_in_another_sounder_opens_as_a_copy_or_stays() {
     let dir = sounder_test_dir::TestDir::new("elsewhere");
     let (mut c, ..) = saved_edit_project();
@@ -400,22 +372,6 @@ fn file_open_of_a_project_of_another_sounder_asks_and_keeps_its_autosave() {
     let _ = other.kill();
     let _ = other.wait();
     assert_eq!(text.unwrap(), "the autosave of the other Sounder");
-}
-
-#[test]
-fn a_version_that_cannot_be_written_does_not_stop_the_save() {
-    let dir = sounder_test_dir::TestDir::new("noversion");
-    // A file with the name of the backups folder: the folder cannot exist.
-    std::fs::write(dir.join("song.sounder.backups"), "mine").unwrap();
-    let (mut c, ..) = saved_edit_project();
-    let path = c.save_project(Some(dir.join("song"))).unwrap();
-    assert!(path.exists());
-    assert_eq!(c.project_path(), Some(path.as_path()));
-    assert!(c.versions().is_empty());
-    assert_eq!(
-        std::fs::read_to_string(dir.join("song.sounder.backups")).unwrap(),
-        "mine"
-    );
 }
 
 #[test]

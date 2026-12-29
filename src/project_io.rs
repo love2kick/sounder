@@ -1,11 +1,7 @@
-//! Project files on disk: the data folder, autosave files, versions (backup
-//! copies of each save), recent projects, templates, and the export of the
-//! mix, the stems and the session clips.
+//! Project files on disk: the data folder, autosave files, versions, recent
+//! projects, templates, and the export of the mix, the stems and the session clips.
 //!
-//! Versions: each save also writes a copy to `<project file>.backups/` with
-//! the UTC time of the save as its name (`2026-12-17_18-30-05.sounder`). The
-//! folder keeps the newest [`MAX_BACKUPS`] copies. The cleanup removes only
-//! files with this name form: other files in the folder stay.
+//! The versions of all projects are in the [`archive`].
 //!
 //! The export renders a copy of the project with all audio in memory (see
 //! [`memory::memory_project`]) through its own engine ([`sounder_engine::render_with`]),
@@ -18,6 +14,7 @@
 //! the output limiter do not. Thus the stems add up to the mix when the
 //! master chain is linear: no master effects and no limiting.
 
+pub mod archive;
 mod autosave_lock;
 mod backups;
 mod collect;
@@ -40,10 +37,7 @@ use sounder_model::PROJECT_EXTENSION;
 #[cfg(test)]
 pub use autosave_lock::lock_path;
 pub use autosave_lock::{AutosaveLock, lock_owner, process_runs, recovery_candidate};
-pub use backups::{
-    MAX_BACKUPS, MAX_REPLACE_COPIES, backup_label, backups, backups_dir, replace_copies,
-    replace_copies_dir, replace_copy_label, write_backup, write_replace_copy,
-};
+pub use backups::{backups_dir, replace_copies_dir};
 pub use collect::{copy_files, replace_files, used_files};
 pub use export::{EXPORT_CANCELLED, EXPORT_RATE, ExportProgress, Exporter, export_threads};
 pub(crate) use export_jobs::slot_content;
@@ -63,6 +57,9 @@ const AUTOSAVE_SUFFIX: &str = ".autosave";
 /// The name of the autosave file of a project without a file.
 const UNTITLED_AUTOSAVE: &str = "untitled.sounder";
 
+/// The name of the folder of the archive in the data folder.
+const ARCHIVE_DIR: &str = "archive";
+
 /// The largest number of recent projects.
 const MAX_RECENT: usize = 8;
 
@@ -73,6 +70,11 @@ const RECENT_FILE: &str = "recent.txt";
 /// folder in the system temporary folder if the system gives no data folder.
 pub fn data_dir() -> PathBuf {
     crate::settings::data_dir().unwrap_or_else(|| std::env::temp_dir().join("sounder"))
+}
+
+/// Give the folder of the archive: `archive` in the data folder.
+pub fn archive_dir() -> PathBuf {
+    data_dir().join(ARCHIVE_DIR)
 }
 
 /// Give the autosave file of a project: `<project file>.autosave` next to the

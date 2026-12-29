@@ -4414,6 +4414,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "egui_system_font_provider",
+ "flate2",
  "getrandom 0.4.4",
  "hound",
  "http-body-util",

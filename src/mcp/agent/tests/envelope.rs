@@ -79,8 +79,9 @@ fn each_tool_answers_in_one_envelope() {
     // The window tools answer in the window (the server wraps them, see
     // `server::tests`). `task_next` waits for a task of the person.
     // `project_new` would clear the project of the other tools.
-    const SKIP: [&str; 11] = [
+    const SKIP: [&str; 12] = [
         "task_next",
+        "version_open",
         "track_remove",
         "freeze_all",
         "project_save",

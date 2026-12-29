@@ -455,6 +455,12 @@ pub struct WindowState {
 /// The frame rates of the window while the transport plays, in frames per second.
 pub const PLAY_FRAME_RATES: [u32; 3] = [60, 30, 20];
 
+/// The choices for the size limit of the archive of versions, in megabytes.
+pub const ARCHIVE_LIMITS: [u32; 6] = [100, 250, 500, 1_000, 2_000, 5_000];
+
+/// The default size limit of the archive: some thousand versions of a large song.
+const DEFAULT_ARCHIVE_LIMIT: u32 = 500;
+
 /// The default frame rate of the window while the transport plays: half of
 /// the screen rate, with half of the drawing work.
 const DEFAULT_PLAY_FRAME_RATE: u32 = 30;
@@ -512,6 +518,9 @@ pub struct Settings {
     pub threads: usize,
     /// Ask the system for real-time priority for the audio thread and the worker threads.
     pub realtime: bool,
+    /// The size limit of the archive of versions in megabytes (see
+    /// [`crate::project_io::archive`]).
+    pub archive_limit_mb: u32,
     /// Audio files longer than this (in seconds) stream from disk.
     pub stream_threshold: f64,
     /// Tells if an imported loop gets warp with its tempo (see
@@ -751,6 +760,7 @@ impl Default for Settings {
             open_plugin_windows: true,
             threads: suggested_threads(),
             realtime: true,
+            archive_limit_mb: DEFAULT_ARCHIVE_LIMIT,
             stream_threshold: DEFAULT_STREAM_THRESHOLD,
             warp_new_loops: true,
             cue_output: false,
@@ -836,6 +846,8 @@ impl Settings {
         if settings.browser_uses.is_none() && !settings.recent.is_empty() {
             settings.browser_uses = Some(Uses::from_recent(&settings.recent));
         }
+        // A small number in the file must not empty the archive.
+        settings.archive_limit_mb = settings.archive_limit_mb.max(ARCHIVE_LIMITS[0]);
         settings.zoom = clamp_zoom(settings.zoom);
         settings.mixer_strip_width = clamp_strip_width(settings.mixer_strip_width);
         settings.line_light = settings.line_light.checked();
