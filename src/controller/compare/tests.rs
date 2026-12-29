@@ -1,9 +1,11 @@
-//! Tests of the A/B compare and of "Mutate".
+//! Tests of the A/B compare.
 
 use std::path::{Path, PathBuf};
 
-use sounder_dsp::param::Unit;
-use sounder_engine::{Engine, InstrumentKind, TrackId};
+use sounder_dsp::param::ParamInfo;
+use sounder_engine::{
+    DeviceId, Engine, InstrumentKind, TrackId, instrument_model_params, instrument_params,
+};
 use sounder_model::RackOwner;
 use sounder_test_dir::TestDir;
 use sounder_test_plugins::SINE_ID;
@@ -15,39 +17,6 @@ use super::*;
 
 /// The sample rate of the plugins that the tests start.
 const RATE: u32 = 48_000;
-
-fn infos() -> Vec<ParamInfo> {
-    vec![
-        ParamInfo::linear("Cutoff", 0.0, 100.0, 50.0, Unit::None),
-        ParamInfo::linear("Volume", -48.0, 6.0, 0.0, Unit::Decibels),
-        ParamInfo::stepped("Wave", &["Saw", "Square"], 0),
-        ParamInfo::linear("Osc 2 coarse", -24.0, 24.0, 0.0, Unit::None),
-    ]
-}
-
-#[test]
-fn mutate_moves_only_free_continuous_values_within_the_amount() {
-    let infos = infos();
-    let values = [50.0, 0.0, 1.0, 7.0];
-    for seed in 1..50 {
-        let changes = mutation(&infos, &values, 0.1, seed);
-        assert!(changes.iter().all(|(index, _)| *index == 0), "{changes:?}");
-        for (_, value) in changes {
-            assert!((value - 50.0).abs() <= 10.0 + 1e-4, "{value}");
-        }
-    }
-    // The same seed gives the same steps, another seed other steps.
-    assert_eq!(
-        mutation(&infos, &values, 0.5, 7),
-        mutation(&infos, &values, 0.5, 7)
-    );
-    assert_ne!(
-        mutation(&infos, &values, 0.5, 7),
-        mutation(&infos, &values, 0.5, 8)
-    );
-    // No amount, no change.
-    assert!(mutation(&infos, &values, 0.0, 3).is_empty());
-}
 
 /// Play the project for some blocks without an audio device: the plugins start
 /// and take the values of the project.

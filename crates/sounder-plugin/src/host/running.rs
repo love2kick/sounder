@@ -73,6 +73,12 @@ pub(super) trait RunningPlugin {
         None
     }
 
+    /// Read the live values of a Sounder synth into `out` and give the count of their write. A
+    /// plugin in its own process has none.
+    fn live_values(&self, _out: &mut [f32]) -> Option<u32> {
+        None
+    }
+
     /// Give a VST3 controller the new value of `param`. The other forms need no call.
     fn show_value(&mut self, _param: &PluginParam, _value: f32) {}
 

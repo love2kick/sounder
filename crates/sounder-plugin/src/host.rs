@@ -212,6 +212,13 @@ impl PluginHost {
         self.records.get(&owner)?.plugin.live_step()
     }
 
+    /// Read the live values of the Sounder synth of `owner` into `out`, for the pictures in the
+    /// window, and ask for new ones. Give the count of the write: the same count means the same
+    /// values. `None` if there are no values, also for a synth in its own process.
+    pub fn live_values(&self, owner: Owner, out: &mut [f32]) -> Option<u32> {
+        self.records.get(&owner)?.plugin.live_values(out)
+    }
+
     /// Give a VST3 controller the new value of parameter `index` of `owner`
     /// (a plain value of the device). Sounder sends the value to the
     /// processor through the render graph. Other formats need no call.

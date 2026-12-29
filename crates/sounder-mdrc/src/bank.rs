@@ -2,6 +2,7 @@
 
 use crate::chip::Chip;
 use crate::clock::Clock;
+use crate::probe::Probe;
 use crate::rate_converter::{MAX_FRAMES, MAX_INPUT, RateConverter};
 use crate::tables::Version;
 
@@ -165,16 +166,32 @@ impl ChipBank {
 
     /// Write the next frames. Both sides have the same length.
     pub fn render(&mut self, left: &mut [f32], right: &mut [f32]) {
+        self.render_with(left, right, None);
+    }
+
+    /// Write the next frames. The probe reads the chip with the index `watched.0`.
+    pub(crate) fn render_with(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mut watched: Option<(usize, &mut Probe)>,
+    ) {
         let sides = left
             .chunks_mut(MAX_FRAMES)
             .zip(right.chunks_mut(MAX_FRAMES));
         for (left, right) in sides {
-            self.render_part(left, right);
+            let watched = watched.as_mut().map(|(chip, probe)| (*chip, &mut **probe));
+            self.render_part(left, right, watched);
         }
     }
 
     /// Write at most [`MAX_FRAMES`] frames.
-    fn render_part(&mut self, left: &mut [f32], right: &mut [f32]) {
+    fn render_part(
+        &mut self,
+        left: &mut [f32],
+        right: &mut [f32],
+        mut watched: Option<(usize, &mut Probe)>,
+    ) {
         let converter = &mut self.converters[self.clock as usize];
         let count = converter.input_len(left.len());
         let [sum_left, sum_right] = &mut *self.sum;
@@ -182,9 +199,11 @@ impl ChipBank {
         let samples = &mut self.chip[..count];
         sum_left.fill(0.0);
         sum_right.fill(0.0);
-        for (chip, levels) in self.chips.iter_mut().zip(&mut self.levels) {
+        let chips = self.chips.iter_mut().zip(&mut self.levels);
+        for (index, (chip, levels)) in chips.enumerate() {
             let rests = chip.is_resting() && levels.left == 0;
-            chip.render(samples);
+            let probe = watched.as_mut().filter(|(chip, _)| *chip == index);
+            chip.render_with(samples, probe.map(|(_, probe)| &mut **probe));
             if rests {
                 continue;
             }

@@ -317,8 +317,21 @@ fn the_knob_texts_follow_larger_text() {
         if synth == sounder_workstation::ID {
             synth_ui::set_plugin_page(&harness.ctx, track, 1);
         }
+        // The low device panel has the small knobs of MDRC: they have no room for a larger name.
+        let is_mdrc = synth == sounder_mdrc::ID;
+        if is_mdrc {
+            harness.set_size(Vec2::new(1_900.0, 1_000.0));
+            frames(harness, 3);
+            click_exact(harness, "Open as a tab");
+            frames(harness, 3);
+        }
         let all = |harness: &Window| -> Vec<Knob> {
-            let knobs = panel_knobs(harness).into_iter();
+            let knobs = if is_mdrc {
+                super::mdrc_large::knobs_in(harness, harness.ctx.content_rect())
+            } else {
+                panel_knobs(harness)
+            };
+            let knobs = knobs.into_iter();
             knobs
                 .map(|rect| (rect.size(), knob_texts(harness, rect)))
                 .collect()

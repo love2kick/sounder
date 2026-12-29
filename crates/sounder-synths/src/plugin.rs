@@ -40,6 +40,7 @@ use crate::engine::{StateData, SynthDef, SynthEngine};
 use crate::expression::{Expression, MidiAction};
 use crate::kit::{KitMailbox, decode_kit, encode_kit};
 use crate::live_step::{LiveStep, LiveStepSource, PluginLiveStep};
+use crate::live_view::{LiveView, LiveViewSource, PluginLiveView, WRITE_FRAMES};
 use crate::mailbox::Mailbox;
 use crate::params::{Params, decode_extra, encode_extra};
 use crate::waves::{WaveBanks, decode_waves, encode_waves, encoded_line};
@@ -61,7 +62,8 @@ impl<D: SynthDef> Plugin for SynthPlugin<D> {
             .register::<PluginNotePorts>()
             .register::<PluginParams>()
             .register::<PluginState>()
-            .register::<PluginLiveStep>();
+            .register::<PluginLiveStep>()
+            .register::<PluginLiveView>();
     }
 }
 
@@ -105,6 +107,8 @@ pub struct SynthShared {
     data: Mailbox<Box<dyn std::any::Any + Send>>,
     /// The step that the sequencer of the synth plays now.
     live_step: LiveStep,
+    /// The live values of the synth ([`SynthDef::LIVE_VALUES`]).
+    live_view: LiveView,
 }
 
 impl SynthShared {
@@ -124,6 +128,7 @@ impl SynthShared {
             data_line: Mutex::new(String::new()),
             data: Mailbox::default(),
             live_step: LiveStep::default(),
+            live_view: LiveView::new(D::LIVE_VALUES),
         }
     }
 
@@ -213,6 +218,12 @@ impl PluginShared<'_> for SynthShared {}
 impl LiveStepSource for SynthShared {
     fn live_step(&self) -> &LiveStep {
         &self.live_step
+    }
+}
+
+impl LiveViewSource for SynthShared {
+    fn live_view(&self) -> &LiveView {
+        &self.live_view
     }
 }
 
@@ -379,6 +390,12 @@ pub struct SynthProcessor<'a, D: SynthDef> {
     extra_seen: u32,
     /// A buffer for the extra state at a load, made at the activation.
     extra: Vec<f32>,
+    /// A buffer for the live values, made at the activation.
+    live: Vec<f32>,
+    /// Tells if a window looks at the live values.
+    is_watched: bool,
+    /// The frames since the last write of the live values.
+    unwritten: u32,
 }
 
 impl<D: SynthDef> SynthProcessor<'_, D> {
@@ -399,6 +416,29 @@ impl<D: SynthDef> SynthProcessor<'_, D> {
             for (slot, value) in self.shared.extra.iter().zip(self.engine.extra_state()) {
                 slot.store(value.to_bits(), Ordering::Relaxed);
             }
+        }
+    }
+
+    /// Tell the engine if a window looks at its live values in a block of `frames`.
+    fn watch(&mut self, frames: u32) {
+        let watched = self.shared.live_view.pass(frames);
+        if watched != self.is_watched {
+            self.is_watched = watched;
+            self.unwritten = 0;
+            self.engine.watch(watched);
+        }
+    }
+
+    /// Write the live values after a block of `frames` while a window looks at them.
+    fn show_live(&mut self, frames: u32) {
+        if !self.is_watched {
+            return;
+        }
+        self.unwritten = self.unwritten.saturating_add(frames);
+        if self.unwritten >= WRITE_FRAMES {
+            self.unwritten = 0;
+            self.engine.live_values(&mut self.live);
+            self.shared.live_view.write(&self.live);
         }
     }
 
@@ -563,6 +603,9 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
                 .load(Ordering::Acquire)
                 .wrapping_sub(1),
             extra: vec![0.0; D::EXTRA_STATE],
+            live: vec![0.0; D::LIVE_VALUES],
+            is_watched: false,
+            unwritten: 0,
         })
     }
 
@@ -591,6 +634,7 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             self.shared.data.take(|data| engine.swap_data(data));
         }
         let frames = (audio.frames_count() as usize).min(self.left.len());
+        self.watch(frames as u32);
         let mut start = 0;
         for event in events.input {
             let time = (event.header().time() as usize).min(frames);
@@ -613,6 +657,7 @@ impl<'a, D: SynthDef> PluginAudioProcessor<'a, SynthShared, SynthMainThread<'a>>
             );
         }
         self.shared.live_step.set(self.engine.live_step());
+        self.show_live(frames as u32);
 
         let mut port = audio
             .output_port(0)

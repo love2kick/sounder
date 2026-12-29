@@ -175,6 +175,12 @@ impl TableRun {
         self.wave.on || self.pitch.on || self.pulse.on || self.cutoff.on
     }
 
+    /// Give the steps of the wave, pitch, pulse and cutoff table that play or hold.
+    pub(super) fn steps(&self) -> [Option<u8>; 4] {
+        [self.wave, self.pitch, self.pulse, self.cutoff]
+            .map(|cursor| cursor.on.then_some(cursor.step))
+    }
+
     /// The frames until the next move of a table, or `None` without one.
     pub(super) fn next_timer(&self) -> Option<u32> {
         [self.wave, self.pitch, self.pulse, self.cutoff]

@@ -874,3 +874,12 @@ fn the_vocoder_presets_need_no_side_chain() {
         assert!(peak > 0.05 && peak < 2.0, "{name}: {peak}");
     }
 }
+
+/// Give the name and the values of some presets of the synth version 2 for the tests of "Mutate".
+pub fn synth2_starts() -> Vec<(&'static str, Vec<f32>)> {
+    let infos = instrument_params(InstrumentKind::Synth2);
+    let presets = synth2::PRESETS.iter().step_by(4);
+    presets
+        .map(|(name, _, changes)| (*name, values(infos, changes)))
+        .collect()
+}

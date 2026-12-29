@@ -500,13 +500,19 @@ fn each_synth_has_its_skin_and_a_cap_knob_turns() {
             });
             assert!(filled, "{synth} ({theme:?}): the panel fill of the skin");
             let cell = sounder_ui::knob::KNOB_CELL * skin.density;
-            // The hero knobs of Supernova are larger, the level strip of FM6 smaller.
-            let sizes = [
-                skin.density,
-                synth_skin::HERO_DENSITY,
-                synth_skin::LEVEL_DENSITY,
-            ]
-            .map(|density| sounder_ui::knob::KNOB_CELL * density);
+            // The hero knobs of Supernova are larger, the level strip of FM6 smaller. MDRC has
+            // its small knobs only in the low device panel (see `mdrc_large`).
+            let sizes = if synth == sounder_mdrc::ID {
+                vec![synth_skin::CHIP_DENSITY]
+            } else {
+                vec![
+                    skin.density,
+                    synth_skin::HERO_DENSITY,
+                    synth_skin::LEVEL_DENSITY,
+                ]
+            };
+            let sizes = sizes.into_iter();
+            let sizes: Vec<_> = sizes.map(|n| sounder_ui::knob::KNOB_CELL * n).collect();
             for rect in &panel_knobs(harness) {
                 assert!(
                     sizes

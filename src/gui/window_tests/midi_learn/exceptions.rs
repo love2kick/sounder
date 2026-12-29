@@ -105,6 +105,14 @@ pub(super) const EXCEPTIONS: &[Exception] = &[
             "Button Reverb @ Synth2 page 6",
             "Button Time @ TimeShaper",
             "Button Volume @ TimeShaper",
+            "Button Wave table @ org.sounder.chip page 1",
+            "Button Pitch table @ org.sounder.chip page 1",
+            "Button Pulse table @ org.sounder.chip page 1",
+            "Button Cutoff table @ org.sounder.chip page 1",
+            "Button Wave lane @ org.sounder.chip page 1",
+            "Button Pitch lane @ org.sounder.chip page 1",
+            "Button Pulse lane @ org.sounder.chip page 1",
+            "Button Cutoff lane @ org.sounder.chip page 1",
             "ComboBox Osc 1 @ Rack",
             "Unknown Pad *",
         ],
@@ -142,6 +150,13 @@ pub(super) const EXCEPTIONS: &[Exception] = &[
             "Button Reverse @ StepModulator",
             "Button Right @ StepModulator",
             "Unknown  @ StepModulator",
+        ],
+    },
+    Exception {
+        why: "It changes the frame tables, which are not parameters",
+        names: &[
+            "Button First step of the table @ org.sounder.chip page 1",
+            "TextInput The steps as text.*",
         ],
     },
     Exception {

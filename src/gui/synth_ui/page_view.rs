@@ -89,7 +89,9 @@ where
             spacing.icon_spacing = 2.0;
         }
         for (n, block) in shown.blocks.iter().enumerate() {
-            if self.frames {
+            // A page of MDRC has its own frames.
+            let is_page = matches!(block.display, Display::Mdrc(_));
+            if self.frames && !is_page {
                 egui::Frame::new()
                     .stroke(egui::Stroke::new(1.0, ui.visuals().selection.bg_fill))
                     .corner_radius(3)
@@ -157,6 +159,10 @@ where
 
     /// Show one block: its title, its display and its knobs.
     fn block(&self, ui: &mut Ui, block: &Block, actions: &mut Vec<Action>) {
+        if let Display::Mdrc(_) = block.display {
+            self.display(ui, block, egui::Vec2::ZERO, actions);
+            return;
+        }
         let shown = self.shown_block(ui, block);
         if let Display::Unison(_) = block.display {
             self.unison_block(ui, &shown, actions);

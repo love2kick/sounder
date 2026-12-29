@@ -6,6 +6,7 @@
 
 mod chip_kit;
 mod held_keys;
+mod live_look;
 mod note;
 mod player;
 mod settings;
@@ -21,6 +22,7 @@ use sounder_synths::{
 
 use self::chip_kit::{ChipKit, Inputs};
 use self::held_keys::HeldKeys;
+use self::live_look::LiveLook;
 use self::note::{Note, Start};
 use self::player::{Common, Player};
 use self::settings::{Mode, Settings};
@@ -71,6 +73,7 @@ pub struct MdrcEngine {
     transport: TransportInfo,
     /// The frames until the next control block.
     control_left: u32,
+    look: LiveLook,
 }
 
 /// The voice actions of one call of the allocator.
@@ -118,6 +121,7 @@ impl MdrcEngine {
             expression: Expression::default(),
             transport: TransportInfo::default(),
             control_left: 0,
+            look: LiveLook::new(),
         };
         engine.configure();
         engine
@@ -471,6 +475,7 @@ impl MdrcEngine {
             }
         }
         self.free_voices();
+        self.select_shown_chip();
     }
 
     /// Tell the allocator which voices are silent after the end of their note.
@@ -667,7 +672,7 @@ impl SynthEngine for MdrcEngine {
             let part = self.frames_to_timer(part);
             let end = done + part as usize;
             let (left, right) = (&mut left[done..end], &mut right[done..end]);
-            self.bank.render(left, right);
+            (self.bank).render_with(left, right, self.look.watched());
             for (left, right) in left.iter_mut().zip(right) {
                 let level = self.level.next_value();
                 *left *= level;
@@ -678,6 +683,14 @@ impl SynthEngine for MdrcEngine {
             self.run_timers(part);
             done = end;
         }
+    }
+
+    fn watch(&mut self, on: bool) {
+        self.set_watched(on);
+    }
+
+    fn live_values(&mut self, out: &mut [f32]) {
+        self.write_live_values(out);
     }
 
     fn reset(&mut self) {

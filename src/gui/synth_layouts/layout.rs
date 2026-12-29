@@ -97,6 +97,18 @@ pub enum Display {
     /// The home page of Workstation: the program list, the zone map and
     /// the part strips (see [`crate::gui::synth_hero::rompler`]).
     Rompler,
+    /// A page of MDRC (see [`crate::gui::mdrc_panel`]). It takes the place of the title and the knobs
+    /// too.
+    Mdrc(MdrcPage),
+}
+
+/// The pages of MDRC with an own picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MdrcPage {
+    /// The oscillators, the filter, the chip and the notes.
+    Sound,
+    /// The frame tables.
+    Tables,
 }
 
 /// The parameter names of a filter display.

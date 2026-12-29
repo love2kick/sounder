@@ -60,6 +60,7 @@ pub fn show(
         values: &instrument.params,
         favorites,
         compact: false,
+        has_large: false,
     };
     header.show(ui, controller, actions);
     let target = ParamTarget {

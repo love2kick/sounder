@@ -231,11 +231,9 @@ fn body(
         ui.horizontal(|ui| {
             let compact = skin.is_some_and(|s| s.header == super::synth_skin::Header::Compact);
             let header = SynthHeader {
-                owner: Owner::Instrument(id),
-                infos: instrument_model_params(instrument),
-                values: &instrument.params,
-                favorites: preset_favorites,
                 compact,
+                has_large: super::synth_window::has_window(track),
+                ..preset_header((id, instrument), preset_favorites)
             };
             header.show(ui, controller, actions);
             ui.separator();
@@ -265,18 +263,7 @@ fn body(
         .plugin
         .as_ref()
         .and_then(|plugin| super::synth_layouts::plugin_layout(&plugin.id));
-    let kit = controller.mods(ModOwner::Track(id)).ok().map(|place| {
-        let voices = super::synth_voices::Voices::of(ui, controller, id);
-        let own_lfos = layout.map_or_else(Vec::new, |layout| {
-            super::synth_ui::own_lfos(layout, place.infos, &instrument.params, &voices)
-        });
-        KitView {
-            owner: ModOwner::Track(id),
-            place,
-            voices: Some(voices),
-            own_lfos,
-        }
-    });
+    let kit = kit(ui, controller, (id, instrument), layout);
     let look = Look {
         kit: kit.as_ref(),
         skin,
@@ -307,6 +294,94 @@ fn body(
             });
         }
         None => knobs(ui, actions),
+    }
+}
+
+/// Give the full preset header of the synth `instrument` of the track `id`.
+fn preset_header<'a>(
+    (id, instrument): (TrackId, &'a InstrumentModel),
+    favorites: &'a [String],
+) -> SynthHeader<'a> {
+    SynthHeader {
+        owner: Owner::Instrument(id),
+        infos: instrument_model_params(instrument),
+        values: &instrument.params,
+        favorites,
+        compact: false,
+        has_large: false,
+    }
+}
+
+/// Give the Mod kit of the synth `instrument` of the track `id`, or `None` if it has none.
+fn kit<'a>(
+    ui: &Ui,
+    controller: &'a Controller,
+    (id, instrument): (TrackId, &InstrumentModel),
+    layout: Option<&SynthLayout>,
+) -> Option<KitView<'a>> {
+    let owner = ModOwner::Track(id);
+    controller.mods(owner).ok().map(|place| {
+        let voices = super::synth_voices::Voices::of(ui, controller, id);
+        let own_lfos = layout.map_or_else(Vec::new, |layout| {
+            super::synth_ui::own_lfos(layout, place.infos, &instrument.params, &voices)
+        });
+        KitView {
+            owner,
+            place,
+            voices: Some(voices),
+            own_lfos,
+        }
+    })
+}
+
+/// Show the preset header and the large panel of the synth of `track` in a window of its own (see
+/// [`super::synth_window`]).
+pub fn large(
+    ui: &mut Ui,
+    controller: &Controller,
+    track: &TrackModel,
+    favorites: &[String],
+    actions: &mut Vec<Action>,
+) {
+    let Some(instrument) = &track.instrument else {
+        return;
+    };
+    let id = track.id;
+    let skin = shown_skin(ui, instrument);
+    super::synth_skin::apply(ui, skin.as_ref(), |ui| {
+        preset_header((id, instrument), favorites).show(ui, controller, actions);
+        let kit = kit(ui, controller, (id, instrument), None);
+        let infos = instrument_model_params(instrument);
+        let values = all_values(instrument);
+        let target = panel_target(id, instrument);
+        // The device panel can show the same knobs: the window has its own IDs.
+        let salt = egui::Id::unique(("instrument window", id.0));
+        let knobs = params::Knobs::new(controller, salt, infos, &values, &target)
+            .with_kit(kit.as_ref())
+            .with_skin(skin.as_ref());
+        let voices = super::synth_voices::Voices::of(ui, controller, id);
+        let synth = super::synth_view::SynthView {
+            controller,
+            track: id,
+            infos,
+            values: &values,
+            voices: &voices,
+        };
+        super::mdrc_panel::MdrcPanel::show_window(ui, synth, &knobs, actions);
+    });
+}
+
+/// Give what the knobs of the synth plugin `instrument` of the track `id` change.
+fn panel_target(
+    id: TrackId,
+    instrument: &InstrumentModel,
+) -> ParamTarget<impl Fn(usize) -> Option<LearnTarget>, impl Fn(usize, f32) -> Action> {
+    ParamTarget {
+        learn: move |index| Some(LearnTarget::Instrument(id, index)),
+        action: move |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
+        favorites_of: Some(Owner::Instrument(id)),
+        favorites: favorites(instrument),
+        mapping: None,
     }
 }
 
@@ -395,13 +470,7 @@ fn plugin_panel(
 ) {
     let infos = instrument_model_params(instrument);
     let values = all_values(instrument);
-    let target = ParamTarget {
-        learn: |index| Some(LearnTarget::Instrument(id, index)),
-        action: |index, value| Action::Instrument(InstrumentAction::Param(id, index, value)),
-        favorites_of: Some(Owner::Instrument(id)),
-        favorites: favorites(instrument),
-        mapping: None,
-    };
+    let target = panel_target(id, instrument);
     let knobs = params::Knobs::new(
         controller,
         egui::Id::unique(("instrument", id.0)),

@@ -235,50 +235,50 @@ pub const LFO_WAVES: [&str; 6] = ["Triangle", "Saw down", "Saw up", "Square", "S
 /// Give the parameter of field `field` of an operator, with the ID 0 (set later).
 const fn op_param(name: &'static str, field: usize, op: usize) -> ParamSpec {
     match field {
-        0..=3 => ParamSpec::new(0, name, 0.0, 99.0, 99.0, ""),
-        4..=6 => ParamSpec::new(0, name, 0.0, 99.0, 99.0, ""),
-        7 => ParamSpec::new(0, name, 0.0, 99.0, 0.0, ""),
+        0..=3 => ParamSpec::new(0, name, 0.0, 99.0, 99.0, "").gentle(),
+        4..=6 => ParamSpec::new(0, name, 0.0, 99.0, 99.0, "").gentle(),
+        7 => ParamSpec::new(0, name, 0.0, 99.0, 0.0, "").gentle(),
         8 => ParamSpec::stepped(0, name, &NOTE_NAMES, 39),
-        9 | 10 => ParamSpec::new(0, name, 0.0, 99.0, 0.0, ""),
+        9 | 10 => ParamSpec::new(0, name, 0.0, 99.0, 0.0, "").gentle(),
         11 | 12 => ParamSpec::stepped(0, name, &CURVES, 0),
         13 | 15 => ParamSpec::stepped(0, name, &ZERO_TO_7, 0),
         14 => ParamSpec::stepped(0, name, &ZERO_TO_3, 0),
-        16 => ParamSpec::new(0, name, 0.0, 99.0, if op == 1 { 99.0 } else { 0.0 }, ""),
+        16 => ParamSpec::new(0, name, 0.0, 99.0, if op == 1 { 99.0 } else { 0.0 }, "").kept(),
         17 => ParamSpec::stepped(0, name, &["Ratio", "Fixed"], 0),
-        18 => ParamSpec::new(0, name, 0.0, 31.0, 1.0, ""),
-        19 => ParamSpec::new(0, name, 0.0, 99.0, 0.0, ""),
-        _ => ParamSpec::new(0, name, -7.0, 7.0, 0.0, ""),
+        18 => ParamSpec::new(0, name, 0.0, 31.0, 1.0, "").kept(),
+        19 => ParamSpec::new(0, name, 0.0, 99.0, 0.0, "").kept(),
+        _ => ParamSpec::new(0, name, -7.0, 7.0, 0.0, "").kept(),
     }
 }
 
 /// The parameters after the operators, with the ID 0 (set later).
 const GLOBAL_PARAMS: [ParamSpec; VOICE_PARAMS - 126] = [
-    ParamSpec::new(0, "Pitch rate 1", 0.0, 99.0, 99.0, ""),
-    ParamSpec::new(0, "Pitch rate 2", 0.0, 99.0, 99.0, ""),
-    ParamSpec::new(0, "Pitch rate 3", 0.0, 99.0, 99.0, ""),
-    ParamSpec::new(0, "Pitch rate 4", 0.0, 99.0, 99.0, ""),
-    ParamSpec::new(0, "Pitch level 1", 0.0, 99.0, 50.0, ""),
-    ParamSpec::new(0, "Pitch level 2", 0.0, 99.0, 50.0, ""),
-    ParamSpec::new(0, "Pitch level 3", 0.0, 99.0, 50.0, ""),
-    ParamSpec::new(0, "Pitch level 4", 0.0, 99.0, 50.0, ""),
+    ParamSpec::new(0, "Pitch rate 1", 0.0, 99.0, 99.0, "").gentle(),
+    ParamSpec::new(0, "Pitch rate 2", 0.0, 99.0, 99.0, "").gentle(),
+    ParamSpec::new(0, "Pitch rate 3", 0.0, 99.0, 99.0, "").gentle(),
+    ParamSpec::new(0, "Pitch rate 4", 0.0, 99.0, 99.0, "").gentle(),
+    ParamSpec::new(0, "Pitch level 1", 0.0, 99.0, 50.0, "").kept(),
+    ParamSpec::new(0, "Pitch level 2", 0.0, 99.0, 50.0, "").kept(),
+    ParamSpec::new(0, "Pitch level 3", 0.0, 99.0, 50.0, "").kept(),
+    ParamSpec::new(0, "Pitch level 4", 0.0, 99.0, 50.0, "").kept(),
     ParamSpec::stepped(0, "Algorithm", &algorithms::NAMES, 0),
     ParamSpec::stepped(0, "Feedback", &ZERO_TO_7, 0),
     ParamSpec::stepped(0, "Osc key sync", &OFF_ON, 1),
     ParamSpec::new(0, "LFO speed", 0.0, 99.0, 35.0, ""),
-    ParamSpec::new(0, "LFO delay", 0.0, 99.0, 0.0, ""),
-    ParamSpec::new(0, "LFO pitch depth", 0.0, 99.0, 0.0, ""),
-    ParamSpec::new(0, "LFO amp depth", 0.0, 99.0, 0.0, ""),
+    ParamSpec::new(0, "LFO delay", 0.0, 99.0, 0.0, "").gentle(),
+    ParamSpec::new(0, "LFO pitch depth", 0.0, 99.0, 0.0, "").kept(),
+    ParamSpec::new(0, "LFO amp depth", 0.0, 99.0, 0.0, "").gentle(),
     ParamSpec::stepped(0, "LFO key sync", &OFF_ON, 1),
     ParamSpec::stepped(0, "LFO wave", &LFO_WAVES, 0),
     ParamSpec::stepped(0, "Pitch mod sens", &ZERO_TO_7, 3),
-    ParamSpec::new(0, "Transpose", -24.0, 24.0, 0.0, "st"),
+    ParamSpec::new(0, "Transpose", -24.0, 24.0, 0.0, "st").kept(),
     ParamSpec::stepped(0, "Voice mode", &VoiceMode::NAMES, 0),
-    ParamSpec::new(0, "Glide", 0.0, 2.0, 0.0, "s"),
-    ParamSpec::new(0, "Bend range", 0.0, 12.0, 2.0, "st"),
-    ParamSpec::new(0, "Wheel to pitch", 0.0, 99.0, 50.0, ""),
-    ParamSpec::new(0, "Wheel to amp", 0.0, 99.0, 0.0, ""),
+    ParamSpec::new(0, "Glide", 0.0, 2.0, 0.0, "s").gentle(),
+    ParamSpec::new(0, "Bend range", 0.0, 12.0, 2.0, "st").kept(),
+    ParamSpec::new(0, "Wheel to pitch", 0.0, 99.0, 50.0, "").kept(),
+    ParamSpec::new(0, "Wheel to amp", 0.0, 99.0, 0.0, "").gentle(),
     ParamSpec::stepped(0, "Output", &["Clean", "12-bit"], 0),
-    ParamSpec::new(0, "Volume", -48.0, 6.0, -12.0, "dB"),
+    ParamSpec::new(0, "Volume", -48.0, 6.0, -12.0, "dB").kept(),
 ];
 
 /// Make the parameter list: operators 1 to 6, the other parameters of the
@@ -297,11 +297,11 @@ const fn build_params() -> [ParamSpec; PARAM_COUNT] {
         out[index::WAVE1 + op] = ParamSpec::stepped(0, wave, &OP_WAVES, 0);
         out[index::SHAPE1 + op] = ParamSpec::new(0, shape, 0.0, 1.0, 0.0, "%");
         let default = if op == 0 { 1.0 } else { 0.0 };
-        out[index::OUT1 + op] = ParamSpec::new(0, level, 0.0, 1.0, default, "%");
+        out[index::OUT1 + op] = ParamSpec::new(0, level, 0.0, 1.0, default, "%").gentle();
         let mut from = 0;
         while from < OPERATORS {
             let name = FM_NAMES[op][from];
-            out[index::fm(from + 1, op + 1)] = ParamSpec::new(0, name, 0.0, 1.0, 0.0, "%");
+            out[index::fm(from + 1, op + 1)] = ParamSpec::new(0, name, 0.0, 1.0, 0.0, "%").gentle();
             from += 1;
         }
         op += 1;

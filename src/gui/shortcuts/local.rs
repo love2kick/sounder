@@ -175,6 +175,12 @@ pub const LOCAL: &[(&str, &str, &str)] = &[
     ),
     (
         "Device panel",
+        "Left, Right, Up, Down, Page Up, Page Down, Enter, Insert, Delete (pointer on the steps of MDRC)",
+        "Select a step, then its value, its moves or its octave, its kind, add a step and remove it \
+         (Shift: fine steps). In the wave table: select a button, and Enter switches it",
+    ),
+    (
+        "Device panel",
         "Left, Right, Up, Down, Page Up, Page Down, Enter, Delete (pointer on an LFO)",
         "Phase, softening, speed, draw this shape, and remove the point under the pointer (Shift: fine steps)",
     ),

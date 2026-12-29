@@ -33,12 +33,28 @@ impl Controller {
         owner: ModOwner,
         tables: &FrameTables,
     ) -> Result<(), String> {
+        self.set_frame_tables_merged(owner, tables, None)
+    }
+
+    /// Replace the frame tables of the MDRC of `owner`, as
+    /// [`set_frame_tables`](Self::set_frame_tables) does. Fast edits with the same `merge` key give
+    /// one undo step: a drag that draws.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message if the instrument is not an MDRC or the plugin cannot load the state.
+    pub fn set_frame_tables_merged(
+        &mut self,
+        owner: ModOwner,
+        tables: &FrameTables,
+        merge: Option<&str>,
+    ) -> Result<(), String> {
         let plugin = self.mdrc(owner)?;
         if self.project_frame_tables(plugin) == *tables {
             return Ok(());
         }
         let state = self.load_frame_tables(plugin, tables)?;
-        self.checkpoint(LABEL, None);
+        self.checkpoint(LABEL, merge);
         if let Some(plugin_ref) = self.plugin_ref_mut(plugin) {
             plugin_ref.state = Some(state);
         }

@@ -31,6 +31,15 @@ impl Version {
         };
         hz.clamp(CUTOFF_RANGE.0, CUTOFF_RANGE.1)
     }
+
+    /// Give the register, 0 to 2047, whose cutoff is nearest to `hz`: for a handle on a picture.
+    ///
+    /// It looks at all registers, because the curve of the 6581 is not even.
+    pub fn cutoff_register(self, hz: f64, character: f32) -> u16 {
+        let distance = |register: &u16| (self.cutoff_hz(*register, character) / hz).ln().abs();
+        let nearest = (0..=HIGHEST_REGISTER).min_by(|a, b| distance(a).total_cmp(&distance(b)));
+        nearest.unwrap_or(0)
+    }
 }
 
 /// Give a setting between `lowest` and 1. A value that is not a number gives 0.

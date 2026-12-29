@@ -15,6 +15,9 @@ pub enum SynthAction {
     AddModRoute(ModOwner, sounder_modkit::Route),
     /// Replace the Mod kit patch of an instrument: routes, LFOs, envelopes and lanes.
     SetMods(ModOwner, sounder_modkit::ModPatch),
+    /// Replace the frame tables of an MDRC. Edits with the same merge key that come fast are one
+    /// undo step.
+    SetFrameTables(ModOwner, Box<sounder_mdrc::FrameTables>, Option<String>),
     /// Replace the patch of a Sounder Patch in one undo step (the label),
     /// which merges with the steps of the same merge key that come fast.
     SetPatch(
@@ -78,6 +81,9 @@ impl SynthAction {
                 controller.add_mod_route(owner, route)?;
             }
             Self::SetMods(owner, mods) => controller.set_mods(owner, mods)?,
+            Self::SetFrameTables(owner, tables, merge) => {
+                controller.set_frame_tables_merged(owner, &tables, merge.as_deref())?;
+            }
             Self::SetPatch(owner, patch, label, merge) => {
                 controller.set_patch_merged(owner, *patch, &label, merge.as_deref())?;
             }

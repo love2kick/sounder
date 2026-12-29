@@ -21,6 +21,7 @@ use clack_extensions::state::{HostState, HostStateImpl, PluginState};
 use clack_extensions::timer::{HostTimer, HostTimerImpl, PluginTimer, TimerId};
 use clack_host::prelude::*;
 use sounder_synths::live_step::PluginLiveStep;
+use sounder_synths::live_view::PluginLiveView;
 
 #[cfg(target_os = "linux")]
 use crate::run_loop::FdEvents;
@@ -57,6 +58,7 @@ pub(crate) struct Extensions {
     pub(crate) gui: Option<PluginGui>,
     pub(super) timer: Option<PluginTimer>,
     pub(super) live_step: Option<PluginLiveStep>,
+    pub(super) live_view: Option<PluginLiveView>,
     #[cfg(target_os = "linux")]
     pub(super) posix_fd: Option<PluginPosixFd>,
 }
@@ -106,6 +108,7 @@ impl<'a> SharedHandler<'a> for SharedState {
             gui: instance.get_extension(),
             timer: instance.get_extension(),
             live_step: instance.get_extension(),
+            live_view: instance.get_extension(),
             #[cfg(target_os = "linux")]
             posix_fd: instance.get_extension(),
         });

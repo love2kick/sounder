@@ -1,5 +1,5 @@
-//! Tests of the live step of the sequencer of Mono: in the Sounder process and
-//! from a plugin process.
+//! Tests of the live step of the sequencer of Mono, in the Sounder process and
+//! from a plugin process, and of the live values of MDRC.
 //!
 //! This program is also the plugin process of its own test, with Mono as a
 //! built-in plugin. Therefore it has its own `main`.
@@ -38,6 +38,7 @@ fn main() -> ExitCode {
         BuiltinPlugin::new::<SynthEntry<sounder_sketch::Sketch>>(
             "/sounder-tests/Sketch.clap".into(),
         ),
+        BuiltinPlugin::new::<SynthEntry<sounder_mdrc::Mdrc>>("/sounder-tests/MDRC.clap".into()),
     ]);
     let mut args = std::env::args_os().skip(1);
     match (args.next(), args.next()) {
@@ -59,6 +60,7 @@ fn main() -> ExitCode {
     the_steps_come_out_of_the_synth(false);
     the_steps_come_out_of_the_synth(true);
     a_synth_without_a_sequencer_has_no_step();
+    the_live_values_come_out_of_mdrc();
     println!("live_step: ok");
     ExitCode::SUCCESS
 }
@@ -168,4 +170,35 @@ fn a_synth_without_a_sequencer_has_no_step() {
     synth.note_on(60, 100);
     play(&host, synth.as_mut(), 0, 4);
     assert_eq!(host.live_step(Owner::Instrument(TRACK)), None);
+}
+
+/// The host reads the values of MDRC. The first read asks for them. A plugin in its own process
+/// has none.
+fn the_live_values_come_out_of_mdrc() {
+    use sounder_mdrc::LiveSound;
+    let owner = Owner::Instrument(TRACK);
+    for isolated in [false, true] {
+        let mut host = host();
+        let model = model(&mut host, sounder_mdrc::ID, None, isolated);
+        let mut synth = host.instrument(TRACK, &model, RATE);
+        let mut values = vec![0.0; LiveSound::VALUES];
+        synth.note_on(60, 100);
+        play(&host, synth.as_mut(), 0, 20);
+        assert_eq!(host.live_values(owner, &mut values), None, "no read yet");
+        play(&host, synth.as_mut(), 0, 20);
+        let count = host.live_values(owner, &mut values);
+        assert_eq!(count.is_some(), !isolated);
+        if !isolated {
+            let live = LiveSound::from_values(&values).expect("all values");
+            assert!(live.is_sounding() && live.sounding[0] && !live.sounding[1]);
+            assert_eq!(host.live_values(owner, &mut values), count);
+        }
+    }
+    let mut host = host();
+    let model = model(&mut host, sounder_sketch::ID, None, false);
+    let mut synth = host.instrument(TRACK, &model, RATE);
+    for _ in 0..2 {
+        play(&host, synth.as_mut(), 0, 20);
+        assert_eq!(host.live_values(owner, &mut [0.0; 8]), None);
+    }
 }

@@ -10,7 +10,9 @@
 mod layout;
 mod mdrc;
 
-pub use self::layout::{Block, Display, FilterNames, LfoNames, Page, SynthLayout, UnisonNames};
+pub use self::layout::{
+    Block, Display, FilterNames, LfoNames, MdrcPage, Page, SynthLayout, UnisonNames,
+};
 
 /// The attack, decay, sustain and release names of the amp envelope.
 const AMP: [&str; 4] = ["Amp attack", "Amp decay", "Amp sustain", "Amp release"];

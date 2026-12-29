@@ -8,8 +8,8 @@ use clack_host::prelude::*;
 use sounder_model::PluginParam;
 
 use super::clap_calls::{
-    clap_latency, clap_live_step, extensions, load_state, params_and_values, save_state,
-    service_clap,
+    clap_latency, clap_live_step, clap_live_values, extensions, load_state, params_and_values,
+    save_state, service_clap,
 };
 use super::clap_handlers::SounderHost;
 use super::running::{Age, News, RunningPlugin, WindowTurn};
@@ -117,5 +117,9 @@ impl RunningPlugin for ClapPlugin {
 
     fn live_step(&self) -> Option<usize> {
         clap_live_step(&self.instance)
+    }
+
+    fn live_values(&self, out: &mut [f32]) -> Option<u32> {
+        clap_live_values(&self.instance, out)
     }
 }

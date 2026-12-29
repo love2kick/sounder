@@ -26,7 +26,7 @@ fn mdrc_comes_from_the_browser_and_its_knobs_turn() {
     );
 
     harness.state_mut().show_detail(DetailTab::Devices);
-    synth_ui::set_plugin_page(&harness.ctx, track, 1);
+    synth_ui::set_plugin_page(&harness.ctx, track, 0);
     frames(&mut harness, 4);
     let cutoff = panel_node(&harness, "Cutoff", egui::accesskit::Role::Slider).unwrap();
     let at = cutoff.center();

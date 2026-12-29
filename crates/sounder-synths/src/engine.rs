@@ -35,6 +35,9 @@ pub trait SynthDef: 'static {
     /// zones), or `None`. The engine gets the prepared data in
     /// [`SynthEngine::swap_data`].
     const DATA: Option<StateData> = None;
+    /// The number of live values for the pictures in the window (see
+    /// [`SynthEngine::live_values`]). 0 for none.
+    const LIVE_VALUES: usize = 0;
     /// The sections of [`SynthDef::PARAMS`] for the host panel: the index of
     /// the first parameter of each section and its name, in the order of the
     /// list. A section goes to the start of the next one. Empty for no sections.
@@ -134,6 +137,15 @@ pub trait SynthEngine: Send + 'static {
     fn live_step(&self) -> Option<usize> {
         None
     }
+
+    /// Tell the engine if a window looks at the live values. The first call comes with the first
+    /// look. The default does nothing.
+    fn watch(&mut self, _on: bool) {}
+
+    /// Write the live values for the pictures in the window (see [`crate::live_view`]) into `out`,
+    /// which has [`SynthDef::LIVE_VALUES`] places. The plugin calls it only while a window looks,
+    /// about 100 times in one second. The sound must not change. The default writes nothing.
+    fn live_values(&mut self, _out: &mut [f32]) {}
 
     /// Tell if the extra state changed since the last call: then the plugin copies it for a save.
     fn take_extra_state_change(&mut self) -> bool {

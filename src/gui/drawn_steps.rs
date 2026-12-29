@@ -36,6 +36,11 @@ pub fn drawn(ui: &Ui, id: Id, room: Rect, response: &Response) -> Option<Drawn> 
 }
 
 impl Drawn {
+    /// Give the place of the pointer now.
+    pub fn at(&self) -> Pos2 {
+        self.to
+    }
+
     /// Give the steps between the last place of the pointer and the present one with the height of
     /// the pointer over them. A fast drag leaves no step out.
     pub fn steps(&self, step_at: impl Fn(f32) -> usize) -> Vec<(usize, f32)> {

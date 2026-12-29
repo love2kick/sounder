@@ -13,7 +13,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use sounder_dsp::param::{PART_MAX, Snap};
+use sounder_dsp::param::{Mutation, PART_MAX, Snap};
 use sounder_dsp::{Device, Instrument, ParamInfo, Unit};
 use sounder_model::{
     ChainInstrument, DeviceId, DeviceKind, DeviceModel, InstrumentModel, PluginRef, TrackId,
@@ -164,6 +164,8 @@ fn param_info(param: &sounder_model::PluginParam, own: bool) -> ParamInfo {
             (true, true) => Snap::Whole,
             (true, false) => Snap::Auto,
         },
+        // The program has the marks of its own synths (see `Controller::mutate`).
+        mutation: Mutation::Free,
     }
 }
 

@@ -98,6 +98,12 @@ pub const HERO_DENSITY: f32 = 1.15;
 /// The knob density of the `Bar` level strip of FM6 (the output levels of the operators).
 pub const LEVEL_DENSITY: f32 = 0.55;
 
+/// The knob density of the pages of MDRC: four knobs side by side in each of five blocks.
+pub const CHIP_DENSITY: f32 = 0.72;
+
+/// The knob density of MDRC with a little more room, for example in a tab on a small screen.
+pub const CHIP_MEDIUM_DENSITY: f32 = 0.86;
+
 impl SynthSkin {
     /// Tell if the tabs show their names in bold capitals (the synths with a hero view).
     pub fn capital_tabs(&self) -> bool {

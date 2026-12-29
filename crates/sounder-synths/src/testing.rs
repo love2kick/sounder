@@ -74,6 +74,7 @@ pub fn assert_param_table<D: SynthDef>(path: &std::path::Path) {
             default,
             unit,
             steps,
+            mutation: _,
         } = spec;
         write!(
             table,

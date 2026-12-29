@@ -1,85 +1,55 @@
-//! The layout of MDRC: the oscillators, the filter with the chip, and the notes.
+//! The layout of MDRC: the page "Sound" with all parts of the chip, and the page of the frame tables.
+//! [`crate::gui::mdrc_panel`] draws them. The names here tell the page of each parameter.
 
-use super::{Block, Display, Page, SynthLayout};
-
-/// Give a block without a display.
-const fn plain(title: &'static str, params: &'static [&'static str]) -> Block {
-    Block {
-        title,
-        display: Display::None,
-        params,
-    }
-}
+use super::{Block, Display, MdrcPage, Page, SynthLayout};
 
 /// The layout of MDRC.
 pub(super) const MDRC: SynthLayout = SynthLayout {
     pages: &[
         Page {
-            name: "Osc",
-            blocks: &[
-                plain("Osc 1", &["Osc 1 *"]),
-                plain("Osc 2", &["Osc 2 *"]),
-                plain("Osc 3", &["Osc 3 *"]),
-            ],
-        },
-        Page {
-            name: "Filter",
-            blocks: &[
-                plain(
-                    "Filter",
-                    &[
-                        "Low pass",
-                        "Band pass",
-                        "High pass",
-                        "Cutoff",
-                        "Resonance",
-                        "Key track",
-                        "Velocity to cutoff",
-                    ],
-                ),
-                plain(
+            name: "Sound",
+            blocks: &[Block {
+                title: "Sound",
+                display: Display::Mdrc(MdrcPage::Sound),
+                params: &[
+                    "Osc 1 *",
+                    "Osc 2 *",
+                    "Osc 3 *",
+                    "Low pass",
+                    "Band pass",
+                    "High pass",
+                    "Cutoff",
+                    "Resonance",
+                    "Key track",
+                    "Velocity to cutoff",
                     "Chip",
-                    &[
-                        "Chip",
-                        "Clock",
-                        "Character",
-                        "Volume",
-                        "Volume clicks",
-                        "Computer output",
-                        "Noise floor",
-                        "Envelope fault",
-                    ],
-                ),
-                plain("Output", &["Level"]),
-            ],
+                    "Clock",
+                    "Character",
+                    "Volume",
+                    "Volume clicks",
+                    "Computer output",
+                    "Noise floor",
+                    "Envelope fault",
+                    "Level",
+                    "Voice mode",
+                    "Voices",
+                    "Unison detune",
+                    "Width",
+                    "Glide",
+                    "Bend range",
+                    "Velocity to level",
+                    "Vibrato *",
+                    "Wheel to vibrato",
+                ],
+            }],
         },
         Page {
-            name: "Voice",
-            blocks: &[
-                plain(
-                    "Voice",
-                    &[
-                        "Voice mode",
-                        "Voices",
-                        "Unison detune",
-                        "Width",
-                        "Glide",
-                        "Bend range",
-                        "Hard restart",
-                        "Velocity to level",
-                    ],
-                ),
-                plain(
-                    "Vibrato",
-                    &[
-                        "Vibrato rate",
-                        "Vibrato depth",
-                        "Vibrato delay",
-                        "Wheel to vibrato",
-                    ],
-                ),
-                plain("Frames", &["Frame clock", "Table start"]),
-            ],
+            name: "Tables",
+            blocks: &[Block {
+                title: "Tables",
+                display: Display::Mdrc(MdrcPage::Tables),
+                params: &["Frame clock", "Table start", "Hard restart"],
+            }],
         },
     ],
 };

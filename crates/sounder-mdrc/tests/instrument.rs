@@ -6,7 +6,7 @@ use std::time::Instant;
 use assert_no_alloc::assert_no_alloc;
 use sounder_core::denormal::flush_denormals;
 use sounder_dsp::TransportInfo;
-use sounder_mdrc::{MOD_TARGETS, Mdrc, PARAM_COUNT, PARAMS, decode_frame_tables, index};
+use sounder_mdrc::{LiveSound, MOD_TARGETS, Mdrc, PARAM_COUNT, PARAMS, decode_frame_tables, index};
 use sounder_modkit::{EnvDef, Kit, LfoDef, ModPatch, Route, Source};
 use sounder_synths::testing::engine_with;
 use sounder_synths::{Expression, SynthEngine};
@@ -56,12 +56,16 @@ fn notes_and_all_parameters_run_without_allocation() {
     let mut right = [0.0; FRAMES];
     let transport = TransportInfo::default();
     let mut peak = 0.0_f32;
+    let mut live = [0.0; LiveSound::VALUES];
     let mut lines = [TABLES, "", "frametables 1 pulse:o7,s1,l-,r-:=9"].map(tables);
     let mut kits = [kit(MOD_TARGETS.len()), Kit::default(), kit(3)];
     assert_no_alloc(|| {
         for event in 0..600_usize {
             if event % 7 == 3 {
                 engine.swap_data(&mut lines[event % 3]);
+            }
+            if event % 50 == 10 {
+                engine.watch(event % 100 == 10);
             }
             if event % 11 == 5 {
                 engine.swap_kit(&mut kits[event % 3]);
@@ -82,6 +86,7 @@ fn notes_and_all_parameters_run_without_allocation() {
                 ..Expression::default()
             });
             engine.render(&mut left, &mut right, &transport);
+            engine.live_values(&mut live);
             peak = left.iter().fold(peak, |peak, x| peak.max(x.abs()));
             engine.note_off(30 + (event * 11 % 90) as u8);
             if event % 100 == 99 {
@@ -93,25 +98,28 @@ fn notes_and_all_parameters_run_without_allocation() {
 }
 
 /// Measure the time of each block of 512 frames with a chord of 1, 6 and 8 notes: first without the
-/// frame tables, then with all four tables, and then with eight routes of the Mod kit too.
+/// frame tables, then with all four tables, then with eight routes of the Mod kit too, and then
+/// also with a window that looks at the live values.
 ///
 /// `cargo test --release -p sounder-mdrc --test instrument -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, only useful in a release build"]
 fn block_times() {
     flush_denormals();
-    for (name, line, routes) in [
-        ("plain", "", 0),
-        ("tables", TABLES, 0),
-        ("tables and routes", TABLES, 8),
+    for (name, line, routes, watched) in [
+        ("plain", "", 0, false),
+        ("tables", TABLES, 0, false),
+        ("tables and routes", TABLES, 8, false),
+        ("tables, routes and a window", TABLES, 8, true),
     ] {
         println!("{name}:");
-        measure(line, routes);
+        measure(line, routes, watched);
     }
 }
 
-/// Print the times with the tables of `line` and the first `routes` routes.
-fn measure(line: &str, routes: usize) {
+/// Print the times with the tables of `line` and the first `routes` routes. `watched` writes the
+/// live values after each block.
+fn measure(line: &str, routes: usize, watched: bool) {
     let block = FRAMES as f64 / f64::from(RATE) * 1e6;
     for chip in [0.0, 1.0] {
         for notes in [0, 1, 6, 8] {
@@ -125,6 +133,8 @@ fn measure(line: &str, routes: usize) {
             let mut engine = engine_with::<Mdrc>(RATE, &values);
             engine.swap_data(&mut tables(line));
             engine.swap_kit(&mut kit(routes));
+            engine.watch(watched);
+            let mut live = [0.0; LiveSound::VALUES];
             let mut left = [0.0; FRAMES];
             let mut right = [0.0; FRAMES];
             let transport = TransportInfo::default();
@@ -141,6 +151,9 @@ fn measure(line: &str, routes: usize) {
                     }
                     engine.set_param(index::CUTOFF, 0.3 + (step % 100) as f32 / 200.0);
                     engine.render(&mut left, &mut right, &transport);
+                    if watched {
+                        engine.live_values(&mut live);
+                    }
                     *best = best.min(start.elapsed().as_secs_f64() * 1e6);
                 }
             }

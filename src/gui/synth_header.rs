@@ -23,6 +23,7 @@ use sounder_plugin::Owner;
 use super::actions::{
     Action, AskNameAction, BrowserAction, DialogAction, InstrumentAction, PluginAction,
 };
+use super::synth_window;
 use crate::browser::category_title;
 use crate::controller::Controller;
 use crate::gui::info::Hint;
@@ -213,6 +214,8 @@ pub struct SynthHeader<'a> {
     pub favorites: &'a [String],
     /// Tells if the header leaves out the tags, Random and Mutate.
     pub compact: bool,
+    /// Tells if the header has the button that opens the synth in a large window.
+    pub has_large: bool,
 }
 
 impl SynthHeader<'_> {
@@ -224,6 +227,7 @@ impl SynthHeader<'_> {
             values,
             favorites,
             compact,
+            has_large,
         } = *self;
         let current = current_preset(ui, controller, owner, infos);
         let changed = current.as_ref().is_some_and(|c| edited(&c.values, values));
@@ -235,6 +239,12 @@ impl SynthHeader<'_> {
         };
         let category = current.as_ref().and_then(|c| presets::category(&c.tags));
         ui.horizontal(|ui| {
+            // The first place: the name of the preset does not move the button.
+            if let Owner::Instrument(track) = owner
+                && has_large
+            {
+                synth_window::button(ui, track);
+            }
             let button = ui
                 .button(format!("{title} ⏷"))
                 .hint(if changed {
@@ -407,7 +417,7 @@ fn mutate(ui: &mut Ui, owner: Owner, actions: &mut Vec<Action>) {
     let mut amount = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(MUTATE_AMOUNT);
     if ui
         .small_button("Mutate")
-        .hint("Move the knobs by random steps around their values. The pitch, the volume and the voice count stay. Ctrl+Z undoes it.")
+        .hint("Move the knobs by random steps around the loaded sound. The level, the volume, the pitch and the voice count stay, also after many clicks. Ctrl+Z undoes it.")
         .clicked()
     {
         let seed = (ui.input(|i| i.time) * 1e6) as u64;

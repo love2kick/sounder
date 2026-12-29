@@ -1,6 +1,7 @@
 //! The pictures of `docs/user-guide.md`, in the order of its sections.
 
 mod editors;
+mod mdrc;
 mod song;
 mod sound;
 mod synths;
@@ -20,6 +21,7 @@ pub(super) fn all() -> impl Iterator<Item = &'static Picture> {
         editors::PICTURES,
         sound::PICTURES,
         synths::PICTURES,
+        mdrc::PICTURES,
     ]
     .into_iter()
     .flatten()

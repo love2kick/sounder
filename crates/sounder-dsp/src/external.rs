@@ -37,9 +37,9 @@ const CHANNELS: [&str; 32] = [
 pub const PARAMS: [ParamInfo; 5] = [
     ParamInfo::stepped("Input", &CHANNELS, 0),
     ParamInfo::stepped("Channels", &["Mono", "Stereo"], 1),
-    ParamInfo::linear("Latency", 0.0, 500.0, 0.0, Unit::Suffix("ms")),
-    ParamInfo::linear("Gain", -24.0, 24.0, 0.0, Unit::Decibels),
-    ParamInfo::linear("Measure", 0.0, 1_000_000.0, 0.0, Unit::None),
+    ParamInfo::linear("Latency", 0.0, 500.0, 0.0, Unit::Suffix("ms")).kept(),
+    ParamInfo::linear("Gain", -24.0, 24.0, 0.0, Unit::Decibels).kept(),
+    ParamInfo::linear("Measure", 0.0, 1_000_000.0, 0.0, Unit::None).kept(),
 ];
 
 /// The input level that ends a measure.

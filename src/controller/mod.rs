@@ -66,6 +66,7 @@ mod learn_input;
 pub mod level_history;
 mod levels;
 mod lines;
+mod live_sound;
 mod live_steps;
 mod load;
 #[cfg(test)]
@@ -80,6 +81,7 @@ pub mod mods;
 mod modulation;
 mod modulation_route;
 mod monitor;
+mod mutate;
 pub mod note_history;
 mod notes;
 mod notices;
@@ -217,6 +219,10 @@ pub struct Controller {
     /// The step that a test reports (see [`Controller::live_step`]).
     #[cfg(test)]
     reported_step: Option<(TrackId, Option<usize>)>,
+    /// The last live values of the MDRCs (see [`Controller::live_sound`]).
+    live_sound: std::cell::RefCell<live_sound::LastSounds>,
+    /// The sounds before the first "Mutate" (see [`Controller::mutate`]).
+    mutations: mutate::Starts,
     /// The impulses that a worker thread makes (see [`Controller::impulse_picture`]).
     impulse_jobs: std::cell::RefCell<impulse_jobs::ImpulseJobs>,
     /// The sample zones that wait for their load into a plugin.
@@ -318,6 +324,8 @@ impl Controller {
             zone_pictures: zone_pictures::ZonePictures::new(wake.clone()).into(),
             #[cfg(test)]
             reported_step: None,
+            live_sound: live_sound::LastSounds::default().into(),
+            mutations: mutate::Starts::default(),
             impulse_jobs: impulse_jobs::ImpulseJobs::new(wake.clone()).into(),
             zone_loads: zone_loads::ZoneLoads::default(),
             wake: wake.clone(),

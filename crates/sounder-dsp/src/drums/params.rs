@@ -289,13 +289,7 @@ pub fn params() -> &'static [ParamInfo] {
         };
         add(&mut list, false);
         // -6 dB: all pads together stay below full scale in most patterns.
-        list.push(ParamInfo::linear(
-            "Volume",
-            -48.0,
-            6.0,
-            -6.0,
-            Unit::Decibels,
-        ));
+        list.push(ParamInfo::linear("Volume", -48.0, 6.0, -6.0, Unit::Decibels).kept());
         for pad in 1..=PADS {
             for name in ["Mute", "Solo"] {
                 let name: &'static str = Box::leak(format!("Pad {pad} {name}").into());
@@ -317,26 +311,27 @@ fn pad_params(pad: usize, voice: Voice) -> [ParamInfo; PAD_PARAMS] {
             127.0,
             f32::from(FIRST_NOTE) + pad as f32,
             Unit::Note,
-        ),
+        )
+        .kept(),
         ParamInfo::stepped("Voice", &VOICE_NAMES, voice.value() as u8),
-        ParamInfo::linear("Tune", -24.0, 24.0, DEFAULT_TUNES[pad], Unit::Semitones),
-        ParamInfo::linear("Start", 0.0, 1.0, 0.0, Unit::Percent),
-        ParamInfo::log("Attack", 0.0005, 2.0, 0.0005, Unit::Seconds),
-        ParamInfo::log("Decay", 0.01, 5.0, voice.default_decay(), Unit::Seconds),
-        ParamInfo::linear("Sustain", 0.0, 1.0, 0.0, Unit::Percent),
-        ParamInfo::log("Release", 0.005, 5.0, 0.05, Unit::Seconds),
+        ParamInfo::linear("Tune", -24.0, 24.0, DEFAULT_TUNES[pad], Unit::Semitones).kept(),
+        ParamInfo::linear("Start", 0.0, 1.0, 0.0, Unit::Percent).gentle(),
+        ParamInfo::log("Attack", 0.0005, 2.0, 0.0005, Unit::Seconds).gentle(),
+        ParamInfo::log("Decay", 0.01, 5.0, voice.default_decay(), Unit::Seconds).gentle(),
+        ParamInfo::linear("Sustain", 0.0, 1.0, 0.0, Unit::Percent).gentle(),
+        ParamInfo::log("Release", 0.005, 5.0, 0.05, Unit::Seconds).gentle(),
         ParamInfo::linear("Tone", 0.0, 1.0, 0.5, Unit::Percent),
         ParamInfo::stepped("Filter", &FILTER_NAMES, 0),
-        ParamInfo::log("Cutoff", 20.0, 20_000.0, 8_000.0, Unit::Hertz),
-        ParamInfo::linear("Resonance", 0.0, 1.0, 0.1, Unit::Percent),
-        ParamInfo::linear("Drive", 0.0, 24.0, 0.0, Unit::Decibels),
-        ParamInfo::linear("Level", -48.0, 12.0, 0.0, Unit::Decibels),
-        ParamInfo::linear("Pan", -1.0, 1.0, 0.0, Unit::Percent),
+        ParamInfo::log("Cutoff", 20.0, 20_000.0, 8_000.0, Unit::Hertz).gentle(),
+        ParamInfo::linear("Resonance", 0.0, 1.0, 0.1, Unit::Percent).gentle(),
+        ParamInfo::linear("Drive", 0.0, 24.0, 0.0, Unit::Decibels).gentle(),
+        ParamInfo::linear("Level", -48.0, 12.0, 0.0, Unit::Decibels).gentle(),
+        ParamInfo::linear("Pan", -1.0, 1.0, 0.0, Unit::Percent).gentle(),
         ParamInfo::linear("Send", 0.0, 1.0, 0.0, Unit::Percent),
         ParamInfo::stepped("Send to", &RETURN_NAMES, 0),
         ParamInfo::stepped("Output", &OUTPUT_NAMES, 0),
         ParamInfo::stepped("Reverse", &OFF_ON, 0),
-        ParamInfo::linear("Velocity to level", 0.0, 1.0, 1.0, Unit::Percent),
+        ParamInfo::linear("Velocity to level", 0.0, 1.0, 1.0, Unit::Percent).gentle(),
         ParamInfo::linear("Velocity to filter", 0.0, 1.0, 0.0, Unit::Percent),
         // The closed hats (pads 7 and 9) stop the open hat (pad 11), as in the General MIDI map.
         ParamInfo::stepped(
@@ -345,8 +340,8 @@ fn pad_params(pad: usize, voice: Voice) -> [ParamInfo; PAD_PARAMS] {
             if matches!(pad, 6 | 8 | 10) { 1 } else { 0 },
         ),
         ParamInfo::stepped("Mode", &MODE_NAMES, 0),
-        ParamInfo::linear("End", 0.0, 1.0, 1.0, Unit::Percent),
-        ParamInfo::linear("Pitch envelope", -48.0, 48.0, 0.0, Unit::Semitones),
-        ParamInfo::log("Pitch envelope time", 0.005, 2.0, 0.1, Unit::Seconds),
+        ParamInfo::linear("End", 0.0, 1.0, 1.0, Unit::Percent).gentle(),
+        ParamInfo::linear("Pitch envelope", -48.0, 48.0, 0.0, Unit::Semitones).gentle(),
+        ParamInfo::log("Pitch envelope time", 0.005, 2.0, 0.1, Unit::Seconds).gentle(),
     ]
 }

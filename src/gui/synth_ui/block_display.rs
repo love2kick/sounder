@@ -10,6 +10,7 @@ use super::table::{TablePlace, table_display};
 use crate::controller::LearnTarget;
 use crate::gui::actions::{Action, InstrumentAction};
 use crate::gui::info::Hint;
+use crate::gui::mdrc_panel::MdrcPanel;
 use crate::gui::params::Knobs;
 use crate::gui::synth_displays::{
     DISPLAY_POINTS, FILTER_SIZE, FilterView, envelope, filter, lfo, live_cycle, named_wave, wave,
@@ -60,6 +61,7 @@ where
             }
             Display::SketchFilter => sketch_filter::show(ui, synth, self.size, actions),
             Display::Rompler => synth_hero::rompler(ui, synth, actions),
+            Display::Mdrc(page) => MdrcPanel::show(ui, *synth, self.knobs, *page, actions),
         }
     }
 

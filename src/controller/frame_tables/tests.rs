@@ -103,3 +103,21 @@ fn another_instrument_has_no_tables() {
             .is_err()
     );
 }
+
+#[test]
+fn a_drag_is_one_undo_step() {
+    let (mut c, owner) = with_mdrc();
+    c.set_frame_tables(owner, &arpeggio()).unwrap();
+    let depth = c.history_depth();
+    for (stroke, steps) in [("a", ["+1", "+2", "+3"]), ("b", ["+4", "+5", "+6"])] {
+        for step in steps {
+            let line = format!("frametables 1 pitch:o1,s1,l0,r-:+0,{step}");
+            c.set_frame_tables_merged(owner, &decode_frame_tables(&line), Some(stroke))
+                .unwrap();
+        }
+    }
+    assert_eq!(c.history_depth(), depth + 2);
+    c.undo().unwrap();
+    c.undo().unwrap();
+    assert_eq!(c.frame_tables(owner).unwrap(), arpeggio());
+}

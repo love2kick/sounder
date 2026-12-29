@@ -5,8 +5,10 @@
 //! and display unit. The views make controls from this list, and MIDI learn
 //! maps a controller value (0 to 127) into the range.
 
+mod mutation;
 mod snap;
 
+pub use mutation::Mutation;
 pub use snap::{Mark, ON_MARK, Snap};
 
 /// The display unit of a parameter.
@@ -60,6 +62,8 @@ pub struct ParamInfo {
     pub group: &'static str,
     /// The row of the table of steps for a drag and the wheel in the window.
     pub snap: Snap,
+    /// How far "Mutate" moves the parameter.
+    pub mutation: Mutation,
 }
 
 impl ParamInfo {
@@ -75,12 +79,29 @@ impl ParamInfo {
             steps: &[],
             group: "",
             snap: Snap::Auto,
+            mutation: Mutation::Free,
         }
     }
 
     /// Give the same parameter in the section `group`.
     pub const fn in_group(self, group: &'static str) -> Self {
         Self { group, ..self }
+    }
+
+    /// Give the same parameter for a value that "Mutate" does not move.
+    pub const fn kept(self) -> Self {
+        Self {
+            mutation: Mutation::Kept,
+            ..self
+        }
+    }
+
+    /// Give the same parameter for a value that "Mutate" moves by small steps.
+    pub const fn gentle(self) -> Self {
+        Self {
+            mutation: Mutation::Gentle,
+            ..self
+        }
     }
 
     /// Make a continuous parameter on a log scale. `min` must be more than 0.
@@ -103,6 +124,7 @@ impl ParamInfo {
             steps,
             group: "",
             snap: Snap::Auto,
+            mutation: Mutation::Free,
         }
     }
 

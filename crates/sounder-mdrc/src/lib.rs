@@ -18,6 +18,9 @@
 //! - The Mod kit ([`sounder_synths::kit`]) with one set of modulators for each chip and the targets
 //!   of [`MOD_TARGETS`].
 //!
+//! For the window: the [`LiveSound`] with short pieces of the waves (`probe.rs`), and the calculated
+//! pictures [`WavePicture`] and [`FilterPicture`].
+//!
 //! The numbers come from public descriptions: the data sheet of the 6581, US patent 4,677,890, an
 //! interview with its designer, a register page, a service manual and forum posts with circuit
 //! studies. The comment at each number names its origin. "Own value" is a number of our model.
@@ -33,12 +36,15 @@ mod envelope;
 mod filter;
 mod frame_tables;
 mod line;
+mod live;
 mod model;
 mod noise;
 mod oscillator;
 mod output;
 mod params;
+mod picture;
 mod presets;
+mod probe;
 mod rate_converter;
 mod tables;
 mod volume;
@@ -56,12 +62,15 @@ pub use frame_tables::{
     MAX_STEPS, PitchStep, PulseStep, RampChange, RampStep, Table, TableSettings, TableStep,
     WaveStep, decode_frame_tables, encode_frame_tables, replace_frame_tables,
 };
+pub use live::LiveSound;
 pub use output::OutputRegisters;
 pub use params::{
     ENVELOPE_NAMES, FIRST_KIT_ENVELOPE, FIRST_KIT_LFO, MOD_TARGETS, PARAM_COUNT, PARAMS,
     WAVE_NAMES, index,
 };
+pub use picture::{FilterPicture, WavePicture};
 pub use presets::{PRESETS, Preset};
+pub use probe::SCOPE_POINTS;
 pub use rate_converter::RateConverter;
 pub use tables::Version;
 pub use waves::Waves;
@@ -89,6 +98,7 @@ impl SynthDef for Mdrc {
         word: FRAME_TABLES_WORD,
         prepare: |line| Box::new(decode_frame_tables(line)),
     });
+    const LIVE_VALUES: usize = LiveSound::VALUES;
     const GROUPS: &'static [(usize, &'static str)] = &params::GROUPS;
     type Engine = MdrcEngine;
 

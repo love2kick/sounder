@@ -12,7 +12,7 @@ use sounder_synths::params::ParamSpec;
 const VALUES: usize = 400;
 
 /// Give the parameters of a synth as the program shows them.
-fn synth_params(id: &str, specs: &[ParamSpec]) -> &'static [ParamInfo] {
+pub fn synth_params(id: &str, specs: &[ParamSpec]) -> &'static [ParamInfo] {
     let params = specs.iter().map(|spec| PluginParam {
         id: spec.id,
         name: spec.name.into(),

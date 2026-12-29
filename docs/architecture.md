@@ -1144,6 +1144,17 @@ and panics. `assets/macos/Info.plist` declares the file type.
     `org.sounder.live-step/1` (`PluginHost::live_step`) only for a panel that shows the steps. A plugin
     process copies it into the shared memory in its main loop, each 10 ms. The parameters, the state
     and the IDs of the synths do not change, and another host does not ask for the extension.
+  - MDRC (`src/gui/mdrc_panel.rs`): `sounder_synths::live_view` has a list of `f32` atomics in each instance
+    with a counter (odd during a write), so a read has the values of one write and no side waits. A read
+    sets a time of 48 000 frames. While it runs, the plugin calls `SynthEngine::live_values` each 480
+    frames or more, and `SynthEngine::watch` tells the engine the start and the end. Without a panel the cost
+    is one load of an atomic for each block. The host reads the list through the CLAP extension
+    `org.sounder.live-view/1` (`PluginHost::live_values`), and `Controller::live_sound` drops values that
+    are older than 250 ms. A plugin process does not copy the list.
+    In the engine, a probe (`crates/sounder-mdrc/src/probe.rs`) reads the samples of the chip with the newest note:
+    192 points of two periods for each voice and for the output, from the start of a period. It only reads:
+    a test compares the bits of the sound with and without it. `WavePicture` and `FilterPicture` calculate
+    the pictures of the knobs from the tables of the chip.
   - Workstation (`Controller::zone_view`, `src/controller/zone_pictures.rs`): the decoded zones stay until the
     plugin state changes. One worker thread reads each sample one time and keeps 256 pairs of
     the lowest and the highest value. The key of a waveform is a hash of the embedded frames, or of the
@@ -2752,7 +2763,8 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/notes.rs` | The text notes of the project and the names of the last edits |
 | `src/controller/browser.rs` | Put a browser item at a place (add, replace, load) and the preview |
 | `src/controller/presets.rs` | Load, step and save the presets of a device |
-| `src/controller/compare.rs`, `compare/saved.rs`, `crates/sounder-model/src/compare.rs` | The A/B compare and "Mutate", the A/B part of the project file, and the other side in the model |
+| `src/controller/compare.rs`, `compare/saved.rs`, `crates/sounder-model/src/compare.rs` | The A/B compare, the A/B part of the project file, and the other side in the model |
+| `src/controller/mutate.rs` | "Mutate": random steps around the start sound. Each parameter tells how far it may move (`Mutation` in `crates/sounder-dsp/src/param/mutation.rs`: free, gentle or kept), not its name. Only the plugins of others use a list of words. A step over an end of the range turns back, and each click pulls the values to the start |
 | `src/controller/modulation_route.rs` | One target of a modulator: polarity, start amount, live value, and why a control takes no modulator |
 | `src/controller/band_solo.rs` | The solo of a band of the distortion or of the multiband compressor |
 | `src/controller/side_listen.rs` | Listen to the side-chain of a compressor or a gate |
@@ -2899,6 +2911,7 @@ The device panel and the panels of the devices.
 | `src/gui/device_panels.rs` | The table of the device panels: the panel of each device kind |
 | `src/gui/panel_window.rs` | The type of a device panel, the button "Large", the list of the open large windows, the keys of a panel |
 | `src/gui/large_view.rs` | The large windows of the device panels |
+| `src/gui/synth_window.rs` | The large windows of the synths with a large form (only MDRC): the button "Large" of the preset header and the list of the open windows |
 | `src/gui/panel_parts.rs`, `transfer_picture.rs` | Common parts of the device panels: width, height of the pictures, values, knobs, handles, and the picture of a transfer curve |
 | `src/gui/picture.rs` | The common parts of the panels of the reverbs and of the delay: handles, live bars and keys |
 | `src/gui/shape_picture.rs` | The picture of a curve from -1 to 1 for the distortion and the saturator |
@@ -2950,6 +2963,7 @@ The device panel and the panels of the devices.
 | `src/gui/table_buttons.rs` | The buttons of the user table of an oscillator |
 | `src/gui/synth_skin.rs` | The skins of the synth panels |
 | `src/gui/fm_envelopes.rs`, `src/gui/sketch_filter.rs` | The pictures with handles of FM6 (envelopes) and Sketch (filter) |
+| `src/gui/mdrc_panel.rs`, `src/gui/mdrc_panel/` | The pages of MDRC: `sound.rs` with `oscillator.rs`, `filter.rs` and `scope.rs`, and `tables.rs` with one table in `tables/editor.rs`, its steps in `tables/waves.rs` and `tables/bars.rs`, its keys in `tables/keys.rs` and the pictures of all tables in `tables/lanes.rs`. `room.rs` selects one of four fixed sizes of the controls from the free room |
 | `src/gui/mod_kit.rs`, `src/gui/mod_connect.rs` | The Mod kit of an instrument for its panel; a new route from a source to a knob |
 | `src/gui/mod_page.rs`, `src/gui/mod_page/{route_list,lfo_editor,env_editor,lane_editor,editor_parts}.rs` | The Mod page: the route list and the editors of the modulators |
 | `src/gui/knob_routes.rs` | The routes on a knob, of the Mod kit and of the chain modulators: the rings, the texts and the edits |
@@ -3079,7 +3093,7 @@ The device panel and the panels of the devices.
 | `crates/sounder-supernova/` | The Supernova synth plugin. `src/`: `params.rs`, `presets.rs`, `kit_presets.rs`, `engine.rs` with `engine/{notes,control,render,voice}.rs` (the notes and the arpeggiator, the control update, the render of a block, one voice) and `engine/{effects,motion_sets,insert_lines}.rs` (the parts of the engine) |
 | `crates/sounder-fm6/` | The FM6 synth plugin (see its `NOTICE`). `src/`: `params.rs`, `state.rs` (the voice formats and the state), `patches.rs`, `designs.rs`, `engine.rs` with `engine/{notes,render,voice,envelopes,lfo,routing}.rs` |
 | `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`). `src/`: `params.rs`, `programs.rs`, `engine.rs` with `engine/{program,notes,voice,render}.rs` (the settings from the parameters, the start and the end of notes, one voice, the render with the Mod kit) |
-| `crates/sounder-mdrc/` | The MDRC synth plugin. `src/`: `params.rs`, `presets.rs`, `frame_tables.rs` with `frame_tables/{steps,text}.rs` (the wave, pitch, pulse and cutoff tables, their steps and their line `frametables 1 …` in the state), `engine.rs` with `engine/{settings,note,player,table_run,held_keys,chip_kit}.rs` (the settings from the parameters, one note with its glide, vibrato and hard restart, the registers of one chip, the place of a chip in the frame tables, the keys for the pitch table, the Mod kit of each chip), `chip.rs` (one chip with three voices), `oscillator.rs`, `waves.rs`, `noise.rs`, `combined.rs` (the model of the combined waves), `envelope.rs`, `dac.rs` and `tables.rs` (the converters of the two versions), `output.rs` (the registers of the filter and the output, and the way from the voices to the output), `filter.rs`, `cutoff.rs` (the cutoff curves), `volume.rs`, `line.rs` (the noise floor and the output filter of the computer), `model.rs` (all own numbers of the filter and the output), `clock.rs`, `rate_converter.rs`, `bank.rs` (all chips and their rate converter). `examples/listening_set/` writes two sets of WAV files for a check by ear |
+| `crates/sounder-mdrc/` | The MDRC synth plugin. `src/`: `params.rs`, `presets.rs`, `frame_tables.rs` with `frame_tables/{steps,text}.rs` (the wave, pitch, pulse and cutoff tables, their steps and their line `frametables 1 …` in the state), `engine.rs` with `engine/{settings,note,player,table_run,held_keys,chip_kit,live_look}.rs` (the settings from the parameters, one note with its glide, vibrato and hard restart, the registers of one chip, the place of a chip in the frame tables, the keys for the pitch table, the Mod kit of each chip, the chip that the window shows), `live.rs` (the live values for the window), `probe.rs` (the pieces of the waves in them), `picture.rs` (the calculated waves and the filter curve), `chip.rs` (one chip with three voices), `oscillator.rs`, `waves.rs`, `noise.rs`, `combined.rs` (the model of the combined waves), `envelope.rs`, `dac.rs` and `tables.rs` (the converters of the two versions), `output.rs` (the registers of the filter and the output, and the way from the voices to the output), `filter.rs`, `cutoff.rs` (the cutoff curves), `volume.rs`, `line.rs` (the noise floor and the output filter of the computer), `model.rs` (all own numbers of the filter and the output), `clock.rs`, `rate_converter.rs`, `bank.rs` (all chips and their rate converter). `examples/listening_set/` writes two sets of WAV files for a check by ear |
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `presets/` | Factory presets of the synth plugins |
 

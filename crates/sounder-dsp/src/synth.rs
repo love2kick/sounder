@@ -53,18 +53,18 @@ pub const VOLUME: usize = 12;
 /// The parameters of the synth, in index order.
 pub const PARAMS: [ParamInfo; 13] = [
     ParamInfo::stepped("Wave", &["Saw", "Square", "Triangle", "Sine"], 0),
-    ParamInfo::linear("Detune", 0.0, 50.0, 8.0, Unit::Cents),
-    ParamInfo::linear("Osc 2", 0.0, 1.0, 0.5, Unit::Percent),
-    ParamInfo::log("Cutoff", 40.0, 18_000.0, 1_200.0, Unit::Hertz),
-    ParamInfo::linear("Resonance", 0.0, 1.0, 0.25, Unit::Percent),
-    ParamInfo::linear("Filter env", 0.0, 6.0, 2.5, Unit::Octaves),
-    ParamInfo::log("Filter decay", 0.005, 5.0, 0.3, Unit::Seconds),
-    ParamInfo::linear("Filter sustain", 0.0, 1.0, 0.2, Unit::Percent),
-    ParamInfo::log("Attack", 0.001, 5.0, 0.005, Unit::Seconds),
-    ParamInfo::log("Decay", 0.005, 5.0, 0.4, Unit::Seconds),
-    ParamInfo::linear("Sustain", 0.0, 1.0, 0.6, Unit::Percent),
-    ParamInfo::log("Release", 0.005, 5.0, 0.25, Unit::Seconds),
-    ParamInfo::linear("Volume", -48.0, 6.0, -6.0, Unit::Decibels),
+    ParamInfo::linear("Detune", 0.0, 50.0, 8.0, Unit::Cents).kept(),
+    ParamInfo::linear("Osc 2", 0.0, 1.0, 0.5, Unit::Percent).gentle(),
+    ParamInfo::log("Cutoff", 40.0, 18_000.0, 1_200.0, Unit::Hertz).gentle(),
+    ParamInfo::linear("Resonance", 0.0, 1.0, 0.25, Unit::Percent).gentle(),
+    ParamInfo::linear("Filter env", 0.0, 6.0, 2.5, Unit::Octaves).gentle(),
+    ParamInfo::log("Filter decay", 0.005, 5.0, 0.3, Unit::Seconds).gentle(),
+    ParamInfo::linear("Filter sustain", 0.0, 1.0, 0.2, Unit::Percent).gentle(),
+    ParamInfo::log("Attack", 0.001, 5.0, 0.005, Unit::Seconds).gentle(),
+    ParamInfo::log("Decay", 0.005, 5.0, 0.4, Unit::Seconds).gentle(),
+    ParamInfo::linear("Sustain", 0.0, 1.0, 0.6, Unit::Percent).gentle(),
+    ParamInfo::log("Release", 0.005, 5.0, 0.25, Unit::Seconds).gentle(),
+    ParamInfo::linear("Volume", -48.0, 6.0, -6.0, Unit::Decibels).kept(),
 ];
 
 /// One synth voice.

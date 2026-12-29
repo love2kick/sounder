@@ -257,6 +257,14 @@ fn frame_tables(j: &mut Journal) {
         let tables = "frametables 1 pitch:o1,s1,l0,r-:+0,+4,+7";
         c.set_frame_tables(owner, &sounder_mdrc::decode_frame_tables(tables))
     });
+    j.edit("set_frame_tables_merged, one drag", |c| {
+        ["+1", "+2"].map(|step| {
+            let line = format!("frametables 1 pitch:o1,s1,l0,r-:{step}");
+            let tables = sounder_mdrc::decode_frame_tables(&line);
+            c.set_frame_tables_merged(owner, &tables, Some("draw"))
+        })
+    });
+    j.prepare(|c| c.undo().unwrap());
     j.prepare(|c| c.undo().unwrap());
 }
 

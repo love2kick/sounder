@@ -13,6 +13,7 @@
 //! - [`waves`]: the wavetables in the state and their band-limited banks.
 //! - [`mailbox`]: the hand-over of a value to the audio thread.
 //! - [`live_step`]: the step that a sequencer plays now, for the window.
+//! - [`live_view`]: values that change with the sound, for live pictures in the window.
 //! - [`voices`]: voice allocation for poly, mono, legato and unison play.
 //! - [`expression`]: pitch bend, mod wheel, pressure and sustain from MIDI.
 //! - [`glide`]: the pitch glide (portamento).
@@ -26,6 +27,7 @@ pub mod engine;
 pub mod expression;
 pub mod kit;
 pub mod live_step;
+pub mod live_view;
 pub mod mailbox;
 pub use sounder_dsp::glide;
 pub mod params;

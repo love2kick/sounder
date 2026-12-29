@@ -176,6 +176,13 @@ impl Output {
         }
     }
 
+    /// Give the cutoff in Hz and the resonance from 0 to 1 of the registers.
+    pub(crate) fn filter_values(&self) -> [f32; 2] {
+        let registers = &self.registers;
+        let cutoff = (self.version).cutoff_hz(registers.cutoff, registers.character);
+        [cutoff as f32, f32::from(registers.resonance & 15) / 15.0]
+    }
+
     fn tune(&mut self) {
         self.filter.tuning = self.registers.tuning(self.version, self.clock);
     }

@@ -127,7 +127,7 @@ fn each_control_of_sketch_and_mono_has_midi_learn() {
 
 #[test]
 fn each_control_of_mdrc_has_midi_learn() {
-    walk_synth(sounder_mdrc::ID, 3);
+    walk_synth(sounder_mdrc::ID, 2);
 }
 
 #[test]

@@ -47,13 +47,13 @@ pub const VOLUME: usize = 6;
 
 /// The parameters of the sampler, in index order.
 pub const PARAMS: [ParamInfo; 7] = [
-    ParamInfo::linear("Root", 0.0, 127.0, 60.0, Unit::Note),
-    ParamInfo::linear("Tune", -100.0, 100.0, 0.0, Unit::Cents),
-    ParamInfo::log("Attack", 0.001, 5.0, 0.002, Unit::Seconds),
-    ParamInfo::log("Decay", 0.005, 5.0, 1.0, Unit::Seconds),
-    ParamInfo::linear("Sustain", 0.0, 1.0, 1.0, Unit::Percent),
-    ParamInfo::log("Release", 0.005, 5.0, 0.2, Unit::Seconds),
-    ParamInfo::linear("Volume", -48.0, 6.0, 0.0, Unit::Decibels),
+    ParamInfo::linear("Root", 0.0, 127.0, 60.0, Unit::Note).kept(),
+    ParamInfo::linear("Tune", -100.0, 100.0, 0.0, Unit::Cents).kept(),
+    ParamInfo::log("Attack", 0.001, 5.0, 0.002, Unit::Seconds).gentle(),
+    ParamInfo::log("Decay", 0.005, 5.0, 1.0, Unit::Seconds).gentle(),
+    ParamInfo::linear("Sustain", 0.0, 1.0, 1.0, Unit::Percent).gentle(),
+    ParamInfo::log("Release", 0.005, 5.0, 0.2, Unit::Seconds).gentle(),
+    ParamInfo::linear("Volume", -48.0, 6.0, 0.0, Unit::Decibels).kept(),
 ];
 
 /// One zone of the sampler: a sample, the keys and the velocities that play it.

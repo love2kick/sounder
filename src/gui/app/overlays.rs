@@ -7,7 +7,7 @@ use crate::controller::{Notice, NoticeKind};
 use crate::gui::actions::{Action, AutomationAction, TrackAction};
 use crate::gui::{
     eq_panel, history_picture, large_view, midi, notes, panel_window, patch_window, scope_choice,
-    tools, track_name,
+    synth_window, tools, track_name,
 };
 
 impl SounderApp {
@@ -33,6 +33,8 @@ impl SounderApp {
         }
         large_view::show(ctx, controller, actions);
         patch_window::show(ctx, controller, actions);
+        let favorites = &self.settings.saved().favorites;
+        synth_window::show(ctx, controller, favorites, actions);
         eq_panel::end_listening(ctx, controller, actions);
         history_picture::send_asked(ctx, controller, actions);
         scope_choice::send(ctx, controller, actions);

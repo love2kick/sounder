@@ -22,7 +22,7 @@
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use sounder_dsp::param::{hertz_decimals, percent_scale};
+use sounder_dsp::param::{Mutation, hertz_decimals, percent_scale};
 
 /// The first line of the state.
 pub const STATE_HEADER: &str = "sounder-synth 1";
@@ -48,6 +48,8 @@ pub struct ParamSpec {
     pub unit: &'static str,
     /// The names of the steps of a stepped parameter (`min` = 0, step 1 for each name).
     pub steps: &'static [&'static str],
+    /// How far "Mutate" moves the parameter.
+    pub mutation: Mutation,
 }
 
 impl ParamSpec {
@@ -68,6 +70,7 @@ impl ParamSpec {
             default,
             unit,
             steps: &[],
+            mutation: Mutation::Free,
         }
     }
 
@@ -86,6 +89,23 @@ impl ParamSpec {
             default: default as f64,
             unit: "",
             steps,
+            mutation: Mutation::Free,
+        }
+    }
+
+    /// Give the same parameter for a value that "Mutate" does not move.
+    pub const fn kept(self) -> Self {
+        Self {
+            mutation: Mutation::Kept,
+            ..self
+        }
+    }
+
+    /// Give the same parameter for a value that "Mutate" moves by small steps.
+    pub const fn gentle(self) -> Self {
+        Self {
+            mutation: Mutation::Gentle,
+            ..self
         }
     }
 

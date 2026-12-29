@@ -5,6 +5,7 @@ use crate::envelope::{Envelope, Rates};
 use crate::noise::Noise;
 use crate::oscillator::{self, Cycles, Motion, WaveSettings};
 use crate::output::{Output, OutputRegisters};
+use crate::probe::Probe;
 use crate::tables::{Tables, Version};
 use crate::waves::Waves;
 
@@ -176,6 +177,11 @@ impl Chip {
             .map(|voice| f32::from(voice.envelope.level()) / 255.0)
     }
 
+    /// Give the cutoff in Hz and the resonance from 0 to 1 of the registers.
+    pub(crate) fn filter_values(&self) -> [f32; 2] {
+        self.output.filter_values()
+    }
+
     /// Tell if all envelopes are at 0 and stay there until a gate opens.
     ///
     /// The filter can still ring, see [`is_resting`](Self::is_resting).
@@ -196,6 +202,11 @@ impl Chip {
     ///
     /// The chip stops its phases and its noise while its envelopes are closed.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_with(out, None);
+    }
+
+    /// Write the next samples as [`render`](Self::render) does. The probe reads them.
+    pub(crate) fn render_with(&mut self, out: &mut [f32], mut probe: Option<&mut Probe>) {
         let mut left = out;
         if !left.is_empty() {
             self.output.start();
@@ -209,12 +220,13 @@ impl Chip {
             self.output.wake();
             let count = left.len().min(self.output.room());
             let (chunk, later) = left.split_at_mut(count);
-            self.render_chunk(chunk);
+            self.render_chunk(chunk, probe.as_deref_mut());
             left = later;
         }
     }
 
-    fn render_chunk(&mut self, out: &mut [f32]) {
+    fn render_chunk(&mut self, out: &mut [f32], probe: Option<&mut Probe>) {
+        let phases = self.phases;
         let mut voices = [[0.0; CHUNK]; VOICES];
         let sounding = !self.is_silent();
         if sounding {
@@ -224,6 +236,11 @@ impl Chip {
         }
         let ended = self.is_silent();
         self.output.render(&voices, out, sounding, ended);
+        if let Some(probe) = probe {
+            let registers = self.voices.map(|voice| voice.registers);
+            let open = self.voices.map(|voice| !voice.envelope.is_closed());
+            probe.read((&voices, out), &phases, &registers, open);
+        }
     }
 
     /// Move the closed envelopes by `count` samples.

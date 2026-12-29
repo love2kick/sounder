@@ -3193,10 +3193,14 @@ knobs:
   other one. The state is the whole sound: the values, the Mod kit, the
   tables, the voice route and the effect chain (a plugin: its full state).
   Each swap is one undo step.
-- "Mutate" moves each knob by a random step around its value. The slider
-  sets the largest step (1 % to 100 % of the knob range). The pitch, the
-  volume, the voice count, the split and the arpeggiator swing do not move.
-  Each "Mutate" is one undo step: Ctrl+Z goes back.
+- "Mutate" moves each knob by a random step. The slider sets the largest step
+  (1 % to 100 % of the knob range). Many clicks stay near the sound that you
+  loaded: each click also pulls the knobs back to it. Your own change of a knob
+  makes a new start. The level and the volume, the pitch, the voice count, the
+  split and the arpeggiator swing do not move. The knobs that can make a sound
+  silent (for example attack, sustain, cutoff and the levels of the oscillators)
+  move by a quarter of the step. Each "Mutate" is one undo step: Ctrl+Z goes back.
+- "Large" (only MDRC) opens the synth in a large window. See "MDRC" below.
 - FM6 also has "Import .syx…" and "Export .syx…".
 
 ![The preset browser of a synth](images/guide-synth-presets.png)
@@ -3222,7 +3226,7 @@ The Sounder synth plugins use the same window style as Synth v2:
 |-------|-------|
 | Supernova | Osc (oscillators 1 and 2, mix, pitch envelope), Filter, Env, LFO, Voice (voice, layers), Arp (arpeggiator, motion), FX (chorus, delay), Mod |
 | Mono | Osc (the oscillator mixer, sub, envelope modulation), Filter, Env, LFO, Voice (voice, arpeggiator), Mod |
-| MDRC | Osc (oscillators 1 to 3), Filter (filter, chip, output), Voice (voice, vibrato, frames), Mod |
+| MDRC | Sound (oscillators 1 to 3, filter, chip, voice, vibrato), Tables (the frame tables), Mod |
 | Sketch | One page without tabs: Osc, Filter, Env, LFO and Voice in one row. A small wave shows in the free knob cell of Osc and LFO. |
 | FM6 | Global (algorithm, LFO, voice), Pitch env, Op 1 to Op 6 |
 | Workstation | Osc, Filter, Env, LFO, FX, Combi (timbres 1 to 4), Combi 5-8 |
@@ -6672,6 +6676,44 @@ names, and they do not support it. The names belong to their owners.
 - **Vibrato.** The vibrato starts "Vibrato delay" after the note. The mod wheel
   adds depth ("Wheel to vibrato").
 
+**The page "Sound"** shows the sound while it plays:
+
+![The page Sound of MDRC](images/guide-mdrc-sound.png)
+*The page "Sound" while a note plays.*
+
+- Each oscillator has a scope with two periods of its wave, from the newest note. Without
+  a note, the scope shows the wave of the knobs in a dim color.
+- The buttons `T`, `S`, `P` and `N` switch the waves on and off. The buttons "Filter",
+  "Key", "Ring" and "Sync" are the switches of the oscillator. The number after "Ring" and
+  "Sync" is the oscillator that they use.
+- Drag the points of the envelope, or select the times in the menus `A`, `D`, `S` and `R`
+  under it. The bar at the right edge is the level now.
+- Drag the handle `F` in the curve of the filter: left and right for the cutoff, up and
+  down for the resonance. The mark at the top shows the cutoff now, with the cutoff
+  table and the modulation.
+- The block "Chip" has a scope of the output and 8 lights: one for each chip that sounds.
+
+![MDRC in the light theme](images/guide-mdrc-light.png)
+*Three notes in the light theme: three lights are on.*
+
+**The large window.** Click "Large" at the left of the preset header. The window has the page
+"Sound" and under it the four frame tables, with larger knobs and pictures. Drag an edge or a
+corner to change its size: the controls have four sizes, and the pictures fill the rest. The
+window keeps its size, and it stays open when you select another track. Click "Large" again or
+the cross to close it. To use a modulation source, drag it from the device panel onto a knob of the
+window.
+
+![The large window of MDRC](images/guide-mdrc-large.png)
+*The large window: the sound, and all four tables on one time axis.*
+
+**The tab.** Click "Open as a tab" over the devices. The panel then uses the largest controls
+that fit. For more room, hide the clip area with "Hide" or close the browser.
+
+![MDRC in a tab](images/guide-mdrc-tab.png)
+*MDRC in the tab of the devices.*
+
+A synth in a plugin process of its own has no live pictures: it shows the waves of the knobs.
+
 **CPU.** Each chip that sounds costs CPU time. For less, use fewer "Voices",
 "Three notes" or the 8580.
 
@@ -6708,7 +6750,37 @@ chip plays it as a fast arpeggio. In the other modes, these steps play the note.
 The value of a pulse or cutoff table replaces the knob. The Mod kit, "Key track"
 and "Velocity to cutoff" add to it.
 
-The window has no editor for the tables yet. Change them with the console or with an agent
+The page "Tables" of the panel is the editor of the tables:
+
+![The page Tables of MDRC](images/guide-mdrc-tables.png)
+*The wave table, with the pictures of the other tables at the right.*
+
+- Select a table with its button. The button shows the number of steps.
+- Click a free place or "+" to add a step. "−" removes the last one.
+- In the wave table, click the waves and the switches of a step. "Knobs" is the step `.`. Drag
+  sideways to change more steps.
+- In the other tables, drag over the bars to draw the values, and over the row "Moves" to
+  draw the numbers of moves. One drag is one undo step.
+- Right-click a step to change its kind (for example a fixed key), to add or remove a
+  step, or to put the loop (mark L) or the release (mark R) there.
+- The text under the steps has the same form as in the console. Change it and press Enter.
+- The thick frame around a step shows the step that plays. The thin frame shows the selected
+  step.
+- Drag the mark `L` or `R` to another step to move the loop or the release.
+- The small pictures at the right show what the other tables do after the start of a held
+  note, on one time axis. The numbers are frames. The dim part shows the passes of the loop. Click a picture to
+  edit its table.
+- The keys work while the pointer is on the steps:
+
+  | Key | Change |
+  |-----|--------|
+  | Left, Right | Select a step. |
+  | Up, Down | Change the value (Shift: the smallest step). In the wave table: select a button. |
+  | Page Up, Page Down | One octave in the pitch table, one more or one less move in the pulse and the cutoff table. |
+  | Enter | The next kind of the step. In the wave table: switch the button. |
+  | Insert, Delete | Add a copy after the step, remove the step. |
+
+You can also change the tables with the console or with an agent
 (`synth_patch_write`, see section 17). In the console, the numbers of the steps
 start at 1:
 

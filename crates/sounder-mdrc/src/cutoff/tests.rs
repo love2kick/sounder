@@ -74,3 +74,20 @@ fn soft_plus_is_exact_far_from_0() {
     assert_eq!(soft_plus(1_000.0), 1_000.0);
     assert_eq!(soft_plus(-1_000.0), 0.0);
 }
+
+#[test]
+fn a_frequency_gives_its_register_back() {
+    for version in Version::ALL {
+        for character in [-1.0, 0.0, 1.0] {
+            for register in [0, 300, 1_024, 1_500, 2_047] {
+                let hz = version.cutoff_hz(register, character);
+                let found = version.cutoff_register(hz, character);
+                assert_eq!(
+                    version.cutoff_hz(found, character),
+                    hz,
+                    "{version:?} {register}"
+                );
+            }
+        }
+    }
+}

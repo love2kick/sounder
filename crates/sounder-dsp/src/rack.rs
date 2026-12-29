@@ -24,10 +24,16 @@ pub static PARAMS: [ParamInfo; MACROS + 2] = [
     macro_param("Macro 6"),
     macro_param("Macro 7"),
     macro_param("Macro 8"),
-    ParamInfo::linear("Chain select", 0.0, 127.0, 0.0, Unit::None).in_group("Chains"),
-    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent).in_group("Chains"),
+    ParamInfo::linear("Chain select", 0.0, 127.0, 0.0, Unit::None)
+        .in_group("Chains")
+        .kept(),
+    ParamInfo::linear("Mix", 0.0, 1.0, 1.0, Unit::Percent)
+        .in_group("Chains")
+        .gentle(),
 ];
 
 const fn macro_param(name: &'static str) -> ParamInfo {
-    ParamInfo::linear(name, 0.0, 1.0, 0.0, Unit::Percent).in_group("Macros")
+    ParamInfo::linear(name, 0.0, 1.0, 0.0, Unit::Percent)
+        .in_group("Macros")
+        .gentle()
 }

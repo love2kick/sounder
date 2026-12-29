@@ -80,6 +80,8 @@ mod lfo_panel;
 mod line_light;
 mod lines;
 mod mdrc;
+mod mdrc_large;
+mod mdrc_pages;
 mod midi_learn;
 mod midi_panel;
 mod midi_ports;

@@ -15,6 +15,7 @@ use clack_host::events::event_types::ParamValueEvent;
 use clack_host::prelude::*;
 use sounder_model::PluginParam;
 use sounder_synths::live_step::PluginLiveStep;
+use sounder_synths::live_view::PluginLiveView;
 
 use super::clap_handlers::{Extensions, MainState, SharedState, SounderHost};
 use crate::PluginError;
@@ -253,6 +254,18 @@ pub(super) fn clap_live_step(instance: &PluginInstance<SounderHost>) -> Option<u
     let table = plugin.use_extension(extension.raw());
     // SAFETY: the instance lives here, and the table is the one that it gave.
     unsafe { PluginLiveStep::read(table, plugin.as_raw_ptr()) }
+}
+
+/// Read the live values of a Sounder synth (see [`sounder_synths::live_view::LiveView::read`]).
+pub(super) fn clap_live_values(
+    instance: &PluginInstance<SounderHost>,
+    out: &mut [f32],
+) -> Option<u32> {
+    let extension = extensions(instance)?.live_view?;
+    let plugin = instance.plugin_shared_handle();
+    let table = plugin.use_extension(extension.raw());
+    // SAFETY: the instance lives here, and the table is the one that it gave.
+    unsafe { PluginLiveView::read(table, plugin.as_raw_ptr(), out) }
 }
 
 fn run_timers(instance: &mut PluginInstance<SounderHost>) {
