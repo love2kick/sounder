@@ -9,6 +9,7 @@ dev_plan.md
 /demo/tbm/*.wav
 /demo/tbm/backup-v1/
 /demo/jcore/*.wav
+/demo/synthwave/*.wav
 /demo/*/.mcp-run/
 /demo/*/Agent/
 /demo/*/Renders/

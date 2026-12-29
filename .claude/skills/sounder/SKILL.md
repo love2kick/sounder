@@ -250,7 +250,7 @@ do not change. A render is at most 10 minutes long.
 
 ## 9. Worked examples
 
-Two demo songs were made from nothing through MCP. Read their scripts
+Three demo songs were made from nothing through MCP. Read their scripts
 before a big task:
 
 - `demo/jcore/build_jcore.py`: "Neon Sakura Overdrive", J-Core, 180 BPM,
@@ -259,6 +259,10 @@ before a big task:
   side-chains, a drum bus and automation. Notes: `demo/jcore/NOTES.md`.
 - `demo/tbm/build_v3.py`: "Dead Signal" v3, industrial techno, 140 BPM.
   Notes: `demo/tbm/NOTES_v3.md`.
+- `demo/synthwave/build.py`: "Cartridge Sunset", synthwave with a chiptune
+  part, 108 BPM, 96 bars. MDRC with frame tables, a vocoder with a carrier
+  track, Time Shaper, groups, automation of the loudness. The script has one
+  module for each subject. Notes: `demo/synthwave/NOTES.md`.
 - `demo/<song>/mcp.py`: a small MCP client over standard input and output.
 
 Run a script from the repository root after `cargo build --release`:

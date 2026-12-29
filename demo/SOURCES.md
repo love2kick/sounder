@@ -95,3 +95,14 @@ The kits use these samples on all 16 pads (notes 36 to 51, General MIDI
 drum names; the hats on notes 42, 44 and 46 choke each other):
 `kits/industrial.sounderkit`, `kits/hardcore.sounderkit`,
 `kits/electro.sounderkit` and `kits/acoustic-ish.sounderkit`.
+
+## The song in `synthwave/`
+
+"Cartridge Sunset" has no audio files of its own. Its chords, melodies and patterns were written
+for Sounder, and they have the license of the Sounder repository. The song uses these files of
+`audio/`, with the sources above:
+
+- From the Stargate sample pack: `vocal_count_in.wav`, `vocal_check_this_out.wav` and the drums
+  `kick`, `snare`, `hat_closed`, `hat_open` and `ride`.
+- Made with Sounder: `kick_909`, `snare_gated`, `clap_big`, `shaker`, the toms, `crash_dark`,
+  `impact`, `reverse_cymbal`, and the other sounds of the kit `electro` on pads without notes.

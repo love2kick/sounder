@@ -128,6 +128,11 @@ structure:
    on the master limiter gain to give each section its level.
 7. **End**: `project_save`, `console` `tracks`, `close`.
 
+`demo/synthwave/build.py` builds "Cartridge Sunset" (synthwave with a chiptune
+part, 108 BPM, D minor, 96 bars) with the same steps in more than one module.
+The gain of its sections is on a `utility` before the limiter: the gain of the
+limiter starts at 0 dB, and a lower value becomes 0 dB without a message.
+
 The notes files (`demo/jcore/NOTES.md`, `demo/tbm/NOTES_v3.md`) tell the
 check rounds: what each tool found and what changed in the script.
 
