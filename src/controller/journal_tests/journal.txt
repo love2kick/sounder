@@ -1988,7 +1988,7 @@ apply_synth_edit = Ok(())
   undo ok: graph
   redo ok: graph
 
-apply_synth_edit, wrong part = Err("The instrument of the track 1 has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation ha… [41db6568]
+apply_synth_edit, wrong part = Err("The instrument of the track 1 has no Mod kit. Synth v2, Supernova, Mono, MDRC, FM6 and Workstat… [f98fa996]
   no step, project same
   engine: nothing
 
@@ -2068,7 +2068,7 @@ add_mod_route = Ok(0)
   undo ok: graph
   redo ok: graph
 
-add_mod_route, no kit = Err("The instrument of the track 1 has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation ha… [41db6568]
+add_mod_route, no kit = Err("The instrument of the track 1 has no Mod kit. Synth v2, Supernova, Mono, MDRC, FM6 and Workstat… [f98fa996]
   no step, project same
   engine: nothing
 
@@ -2254,6 +2254,12 @@ clear_sample = Ok(())
 clear_sample, no sampler = Err("Track 1 has no sampler, drum machine or Sounder Patch.")
   no step, project same
   engine: nothing
+
+set_frame_tables = Ok(())
+  step "Frame tables", project 4282018f
+  engine: nothing
+  undo ok: graph
+  redo ok: graph
 
 edit_patch = Ok(ModuleId(9))
   step "Add module", project 0863d548

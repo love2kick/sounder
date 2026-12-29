@@ -8,7 +8,7 @@
 //!   takes an object `{"Filter 1 cutoff": "800 Hz"}` or the list of the read.
 //! - `fx_chain` (Synth v2): the effects in their order, on or off, with
 //!   their knobs.
-//! - `mods` (Synth v2, Supernova, Mono): the Mod kit routes by names
+//! - `mods` (each synth with a Mod kit): the Mod kit routes by names
 //!   (`"LFO 3"` → `"Filter 1 cutoff"`) and the kit LFOs, envelopes and lanes.
 //! - `waves` (Synth v2, Supernova): the user wavetable and the remap curve
 //!   of each oscillator (Supernova: one oscillator, its wavetable oscillator).
@@ -22,11 +22,13 @@
 //! - `sequencer` (Mono): the note sequencer, the steps of the first note
 //!   lane of the Mod kit ([`plugin_parts`]).
 //! - `zones` (Workstation): the sample zones ([`plugin_parts`]).
+//! - `frame_tables` (MDRC): the wave, pitch, pulse and cutoff tables ([`frame_tables`]).
 //!
 //! The write reads the whole JSON first and gives each error with its path.
 //! Then it applies the parts with the setters of the controller in one undo
 //! step (see [`Controller::apply_synth_edit`]).
 
+mod frame_tables;
 mod mod_route;
 mod moves;
 mod plan;
@@ -48,6 +50,7 @@ use sounder_core::wave::WavePatch;
 use sounder_core::zones::ZoneMap;
 use sounder_dsp::param::ParamInfo;
 use sounder_engine::{InstrumentKind, TrackId};
+use sounder_mdrc::FrameTables;
 use sounder_model::InstrumentModel;
 use sounder_modkit::ModPatch;
 use sounder_patch::Patch;
@@ -85,6 +88,8 @@ struct Synth<'a> {
     waves: Option<(WavePatch, usize)>,
     /// The sample zones of a Workstation, or `None`.
     zones: Option<ZoneMap>,
+    /// The frame tables of an MDRC, or `None`.
+    frame_tables: Option<FrameTables>,
 }
 
 impl Synth<'_> {
@@ -181,6 +186,7 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
                 patch,
                 waves,
                 zones: c.zones(owner).ok(),
+                frame_tables: c.frame_tables(owner).ok(),
             })
         }
         SynthOwner::Device(id) => {
@@ -196,6 +202,7 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
                 patch: Some(patch),
                 waves: None,
                 zones: None,
+                frame_tables: None,
             })
         }
     }
@@ -203,6 +210,9 @@ fn synth_of(c: &Controller, owner: SynthOwner) -> Result<Synth<'_>, String> {
 
 #[cfg(test)]
 mod chain_tests;
+
+#[cfg(test)]
+mod frame_tables_tests;
 
 #[cfg(test)]
 mod tests;

@@ -270,11 +270,11 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      `wavetable_make`) gives the state of Synth v2, the synth plugins of
      Sounder and Sounder Patch as one JSON object (parameters by names, the
      effect chain, the Mod kit by source and target names, the wavetables,
-     the voice route, the patch). A write reads the whole object first
+     the voice route, the frame tables of MDRC, the patch). A write reads the whole object first
      (`plan`): each error gets its path, and the parts become one
      `controller::synth_edit::SynthEdit`. `Controller::apply_synth_edit` calls
      the setters of each part (`set_waves`, `set_route`, `set_mods`,
-     `set_instrument_params`, `set_patch`) in one undo step
+     `set_instrument_params`, `set_frame_tables`, `set_patch`) in one undo step
      (`Controller::in_one_step` undoes the parts before a part that fails).
      `render_variants` puts each edit into a copy of the project
      (`Controller::project_with_synth_edit`), and with a `reference` sample it

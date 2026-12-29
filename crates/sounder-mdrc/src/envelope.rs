@@ -83,6 +83,11 @@ impl Envelope {
         }
     }
 
+    /// Give the level of the counter, 0 to 255.
+    pub(crate) fn level(&self) -> u8 {
+        self.level
+    }
+
     /// Tell if the level is 0 and stays there until the gate opens.
     pub(crate) fn is_closed(&self) -> bool {
         self.level == 0 && self.stage != Stage::Attack

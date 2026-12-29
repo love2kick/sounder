@@ -8,6 +8,7 @@ use sounder_dsp::synth2 as s2;
 use sounder_modkit::{MAX_ROUTES, ModPatch, Route, Target};
 use sounder_patch::{Graph, Patch};
 
+use super::frame_tables::{frame_tables_json, frame_tables_text};
 use super::{Synth, owner_of, plugin_parts, synth_of};
 use crate::controller::Controller;
 use crate::controller::mods::{ModOwner, SynthKit, describe_route};
@@ -140,8 +141,8 @@ impl StateParts {
         }
     }
 
-    /// Add the parts that only one synth has: the sequencer, the zones, the FM routing and
-    /// the voice route.
+    /// Add the parts that only one synth has: the sequencer, the zones, the frame tables,
+    /// the FM routing and the voice route.
     fn own_parts(
         &mut self,
         c: &Controller,
@@ -160,6 +161,11 @@ impl StateParts {
             self.words
                 .push(format!("{} sample zones", zones.zones.len()));
             self.add("zones", plugin_parts::zones_json(zones));
+        }
+        if let Some(tables) = &synth.frame_tables {
+            self.words
+                .push(format!("the frame tables {}", frame_tables_text(tables)));
+            self.add("frame_tables", frame_tables_json(tables));
         }
         if synth.is_fm6() {
             let routing = fm_routing_json(synth);

@@ -9,6 +9,7 @@ publish.workspace = true
 
 [dependencies]
 sounder-dsp.workspace = true
+sounder-modkit.workspace = true
 sounder-synths.workspace = true
 
 [dev-dependencies]

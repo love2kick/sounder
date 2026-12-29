@@ -1,20 +1,31 @@
 //! The sound engine of MDRC: notes and parameters in, registers of up to eight chips out.
 //!
 //! The registers change at a control block of [`CONTROL`] frames and at each note. The control
-//! blocks have their own count, so the block size of the host does not change the sound.
+//! blocks have their own count, so the block size of the host does not change the sound. A step of
+//! a frame table comes at its exact frame, between the control blocks too.
 
+mod chip_kit;
+mod held_keys;
 mod note;
 mod player;
 mod settings;
+mod table_run;
+
+use std::any::Any;
 
 use sounder_dsp::{SmoothedValue, TransportInfo};
+use sounder_modkit::Kit;
 use sounder_synths::{
     Expression, SynthEngine, VoiceAction, VoiceAllocator, VoiceMode, db_to_gain, set_smoothed,
 };
 
+use self::chip_kit::{ChipKit, Inputs};
+use self::held_keys::HeldKeys;
 use self::note::{Note, Start};
 use self::player::{Common, Player};
 use self::settings::{Mode, Settings};
+use self::table_run::TableRun;
+use crate::frame_tables::FrameTables;
 use crate::params::{PARAM_COUNT, PARAMS, index};
 use crate::{Chip, ChipBank, Clock, VOICES, Version, VoiceRegisters};
 
@@ -44,14 +55,20 @@ pub struct MdrcEngine {
     mode: Mode,
     allocator: VoiceAllocator<CHIPS>,
     players: [Player; CHIPS],
+    /// The frame tables of the sound, and their place on each chip.
+    tables: Box<FrameTables>,
+    runs: [TableRun; CHIPS],
+    kit: ChipKit,
+    /// The keys for the pitch table.
+    held: HeldKeys,
     /// The chip of the newest note: a volume change clicks only there.
     newest: usize,
     cutoff: SmoothedValue,
     widths: [SmoothedValue; VOICES],
     level: SmoothedValue,
     expression: Expression,
-    /// The tempo of the last block in BPM.
-    tempo: f64,
+    /// The transport at the present frame.
+    transport: TransportInfo,
     /// The frames until the next control block.
     control_left: u32,
 }
@@ -89,13 +106,17 @@ impl MdrcEngine {
             mode: Mode::Poly,
             allocator: VoiceAllocator::new(VoiceMode::Poly, 1),
             players: [Player::new(); CHIPS],
+            tables: Box::default(),
+            runs: [TableRun::default(); CHIPS],
+            kit: ChipKit::new(),
+            held: HeldKeys::default(),
             newest: 0,
             cutoff: SmoothedValue::new(values[index::CUTOFF], control_ramp),
             widths: index::OSC
                 .map(|osc| SmoothedValue::new(values[osc + index::PULSE_WIDTH], control_ramp)),
             level: SmoothedValue::new(db_to_gain(values[index::LEVEL]), ramp),
             expression: Expression::default(),
-            tempo: TransportInfo::default().tempo,
+            transport: TransportInfo::default(),
             control_left: 0,
         };
         engine.configure();
@@ -113,15 +134,16 @@ impl MdrcEngine {
         self.bank.chips().iter().all(Chip::is_resting)
     }
 
-    /// Call the allocator and do its actions.
+    /// Call the allocator and do its actions. `pressed` tells if a new key is the cause.
     fn allocate(
         &mut self,
+        pressed: bool,
         call: impl FnOnce(&mut VoiceAllocator<CHIPS>, &mut dyn FnMut(VoiceAction)),
     ) {
         let mut actions = Actions::default();
         call(&mut self.allocator, &mut |action| actions.push(action));
         for action in actions.list.into_iter().flatten() {
-            self.act(action);
+            self.act(action, pressed);
         }
     }
 
@@ -130,7 +152,10 @@ impl MdrcEngine {
         let mode = Settings::mode(self.values[index::VOICE_MODE]);
         if mode != self.mode {
             // The notes end on the oscillators of the old mode.
-            self.allocate(|allocator, out| allocator.release_all(&mut |a| out(a)));
+            self.allocate(false, |allocator, out| {
+                allocator.release_all(&mut |a| out(a))
+            });
+            self.held = HeldKeys::default();
             self.mode = mode;
         }
         let chips = self.values[index::VOICES].round() as usize + 1;
@@ -140,7 +165,7 @@ impl MdrcEngine {
             Mode::Mono => (VoiceMode::Legato, 1, CHIPS),
             Mode::Unison => (VoiceMode::Legato, chips, CHIPS),
         };
-        self.allocate(|allocator, out| {
+        self.allocate(false, |allocator, out| {
             allocator.set_voice_limit(limit, &mut |a| out(a));
             allocator.configure(keys, unison, &mut |a| out(a));
         });
@@ -156,8 +181,8 @@ impl MdrcEngine {
         }
     }
 
-    /// Do one action of the allocator.
-    fn act(&mut self, action: VoiceAction) {
+    /// Do one action of the allocator. `pressed` tells if a new key is the cause.
+    fn act(&mut self, action: VoiceAction, pressed: bool) {
         match action {
             VoiceAction::Start {
                 voice,
@@ -179,18 +204,68 @@ impl MdrcEngine {
                     share,
                     retrigger,
                     glides,
+                    starts_tables: pressed && self.starts_tables(chip, retrigger),
                 };
                 self.note_start(chip, oscillators, start);
             }
             VoiceAction::Release { voice } => {
                 if let Some((chip, oscillators)) = self.place_of(voice) {
+                    let was_idle = self.players[chip].is_idle();
                     for note in &mut self.players[chip].notes[oscillators] {
                         note.release();
+                    }
+                    if !was_idle && self.players[chip].is_idle() {
+                        self.end(chip);
                     }
                     self.write(chip);
                 }
             }
         }
+    }
+
+    /// Tell if a new key starts the frame tables of a chip.
+    fn starts_tables(&self, chip: usize, retrigger: bool) -> bool {
+        let with_each_note = self.values[index::TABLE_START] < 0.5;
+        // The notes of "Three notes" share the chip.
+        let is_first = self.mode != Mode::ThreeNotes || self.players[chip].is_idle();
+        with_each_note || (retrigger && is_first)
+    }
+
+    /// Start the modulators and the frame tables of a chip for a note that plays now.
+    fn begin(&mut self, chip: usize, start: &Start) {
+        if start.retrigger {
+            let inputs = self.kit_inputs(chip, 0.0);
+            self.kit.start(chip, start, &inputs);
+        } else {
+            self.kit.change_key(chip, start.key);
+        }
+        if start.starts_tables {
+            let (period, knobs) = (self.frame_period(), self.common());
+            self.runs[chip].start(&self.tables, period, &knobs);
+        }
+    }
+
+    /// Tell the modulators and the frame tables of a chip that its last note ended.
+    fn end(&mut self, chip: usize) {
+        self.kit.release(chip);
+        let period = self.frame_period();
+        self.runs[chip].release(&self.tables, period);
+    }
+
+    /// Give what the Mod kit reads for a chip in a control block of `seconds`.
+    fn kit_inputs(&self, chip: usize, seconds: f32) -> Inputs {
+        let chip = self.bank.chips().get(chip);
+        Inputs {
+            envelopes: chip.map_or([0.0; VOICES], Chip::envelope_levels),
+            expression: self.expression,
+            transport: self.transport,
+            seconds,
+        }
+    }
+
+    /// Give the length of a frame of the frame clock in frames of the audio.
+    fn frame_period(&self) -> f64 {
+        self.settings.frame.seconds(self.transport.tempo) * f64::from(self.sample_rate)
     }
 
     /// Give the place (-1 to 1) and the level of a chip in the unison.
@@ -237,6 +312,7 @@ impl MdrcEngine {
             }
         }
         if !waits {
+            self.begin(chip, &start);
             for osc in oscillators {
                 let start = self.with_source(osc, start);
                 self.play(chip, osc, start, true);
@@ -258,7 +334,7 @@ impl MdrcEngine {
     /// Give the frames between a key and its note.
     fn restart_delay(&self) -> u32 {
         let frames = f64::from(self.settings.restart_frames);
-        let seconds = frames * self.settings.frame.seconds(self.tempo);
+        let seconds = frames * self.settings.frame.seconds(self.transport.tempo);
         (seconds * f64::from(self.sample_rate)).round() as u32
     }
 
@@ -266,16 +342,18 @@ impl MdrcEngine {
     /// `at_once` tells that no hard restart came before.
     fn play(&mut self, chip: usize, osc: usize, start: Start, at_once: bool) {
         let rate = self.sample_rate / CONTROL as f32;
+        let common = self.common_of(chip);
+        let glide = common.settings.glide;
         let player = &mut self.players[chip];
         let note = &mut player.notes[osc];
         if at_once {
-            note.play_at_once(start, self.settings.glide, rate);
+            note.play_at_once(start, glide, rate);
         } else {
-            note.play(start, self.settings.glide, rate);
+            note.play(start, glide, rate);
         }
         player.lead = osc;
         self.newest = chip;
-        let levels = player.levels(&self.settings);
+        let levels = player.levels(&common);
         let Some(chip_state) = self.bank.chip_mut(chip) else {
             return;
         };
@@ -304,22 +382,36 @@ impl MdrcEngine {
         }
     }
 
-    /// Give the values that all chips share.
+    /// Give the values of the knobs.
     fn common(&self) -> Common {
-        let settings = self.settings;
-        Common {
-            settings,
+        let mut common = Common {
+            settings: self.settings,
             clock: self.clock,
             cutoff: self.cutoff.current(),
             widths: self.widths.map(|width| width.current()),
-            bend: self.expression.bend * settings.bend_range,
-            vibrato: settings.vibrato_depth + self.expression.modulation * settings.wheel_vibrato,
-        }
+            bend: 0.0,
+            vibrato: 0.0,
+            level: 1.0,
+        };
+        common.set_settings(self.settings, &self.expression);
+        common
+    }
+
+    /// Give the values of a chip: the knobs with the frame tables and the Mod kit.
+    fn common_of(&self, chip: usize) -> Common {
+        let mut common = self.common();
+        let run = &self.runs[chip];
+        run.replace_ramps(&self.tables, &mut common);
+        self.kit
+            .modulate(chip, &self.values, &self.expression, &mut common);
+        let held = (self.mode == Mode::Mono).then_some(&self.held);
+        run.replace_steps(&self.tables, held, &mut common.settings.oscillators);
+        common
     }
 
     /// Write all registers of a chip.
     fn write(&mut self, chip: usize) {
-        let common = self.common();
+        let common = self.common_of(chip);
         self.write_with(chip, &common);
     }
 
@@ -344,7 +436,7 @@ impl MdrcEngine {
             state.set_voice(osc, registers);
         }
         state.set_output(player.output(common, clicks, chip == 0));
-        let levels = player.levels(&common.settings);
+        let levels = player.levels(common);
         self.bank.glide_levels(chip, levels);
     }
 
@@ -358,20 +450,24 @@ impl MdrcEngine {
             moving || moves
         });
         let all = std::mem::take(&mut self.changed) || moving;
-        let common = self.common();
         let seconds = CONTROL as f32 / self.sample_rate;
         for chip in 0..CHIPS {
-            let silent = self.is_silent_at(chip, 0..VOICES);
-            let player = &mut self.players[chip];
-            let busy = !silent || !player.is_idle();
+            let busy = !self.is_silent_at(chip, 0..VOICES) || !self.players[chip].is_idle();
             if busy {
-                for note in &mut player.notes {
-                    let settings = &common.settings;
+                let inputs = self.kit_inputs(chip, seconds);
+                self.kit.run(chip, &inputs);
+                let common = self.common_of(chip);
+                let settings = &common.settings;
+                for note in &mut self.players[chip].notes {
                     note.move_on(seconds, settings.vibrato_rate, settings.vibrato_delay);
                 }
-            }
-            if busy || all {
                 self.write_with(chip, &common);
+            } else {
+                // A chip at rest has the values of the knobs.
+                let ended = self.runs[chip].stop() | self.kit.rest(chip);
+                if ended || all {
+                    self.write(chip);
+                }
             }
         }
         self.free_voices();
@@ -395,16 +491,24 @@ impl MdrcEngine {
         }
     }
 
-    /// Give the frames until the next timer of a note, at most `frames`.
+    /// Give the frames until the next timer of a note or a frame table, at most `frames`.
     fn frames_to_timer(&self, frames: u32) -> u32 {
         let notes = self.players.iter().flat_map(|player| &player.notes);
-        notes.filter_map(Note::next_timer).fold(frames, u32::min)
+        let tables = self.runs.iter().filter_map(TableRun::next_timer);
+        notes
+            .filter_map(Note::next_timer)
+            .chain(tables)
+            .fold(frames, u32::min)
     }
 
-    /// Move the timers of the notes by `frames` and start or end the notes that are due.
+    /// Move the timers by `frames`, start or end the notes that are due, and move the frame tables.
     fn run_timers(&mut self, frames: u32) {
+        let period = self.frame_period();
         for chip in 0..CHIPS {
-            let mut due = false;
+            let was_idle = self.players[chip].is_idle();
+            // The tables first: a table that starts now has its next step one frame later.
+            let mut due = self.runs[chip].pass(frames, &self.tables, period);
+            let mut begun = false;
             for osc in 0..VOICES {
                 let note = &mut self.players[chip].notes[osc];
                 if note.next_timer().is_none() {
@@ -413,8 +517,16 @@ impl MdrcEngine {
                 let start = note.run_timers(frames);
                 due |= start.is_some() || note.next_timer().is_none();
                 if let Some(start) = start {
+                    // The three oscillators of a chip have one note, but not in "Three notes".
+                    if !begun || self.mode == Mode::ThreeNotes {
+                        self.begin(chip, &start);
+                        begun = true;
+                    }
                     self.play(chip, osc, start, false);
                 }
+            }
+            if !was_idle && self.players[chip].is_idle() {
+                self.end(chip);
             }
             if due {
                 self.write(chip);
@@ -498,11 +610,44 @@ impl SynthEngine for MdrcEngine {
     }
 
     fn note_on(&mut self, key: u8, velocity: f32) {
-        self.allocate(|allocator, out| allocator.note_on(key, velocity, &mut |a| out(a)));
+        self.held.press(key);
+        self.allocate(true, |allocator, out| {
+            allocator.note_on(key, velocity, &mut |a| out(a))
+        });
     }
 
     fn note_off(&mut self, key: u8) {
-        self.allocate(|allocator, out| allocator.note_off(key, &mut |a| out(a)));
+        self.held.lift(key);
+        self.allocate(false, |allocator, out| {
+            allocator.note_off(key, &mut |a| out(a))
+        });
+    }
+
+    fn set_release_velocity(&mut self, key: u8, velocity: f32) {
+        self.kit.set_release_velocity(key, velocity);
+    }
+
+    fn swap_kit(&mut self, kit: &mut Kit) {
+        // The chips that rest get the values of the knobs again.
+        self.changed |= self.kit.swap(kit);
+    }
+
+    fn swap_data(&mut self, data: &mut Box<dyn Any + Send>) {
+        let Some(tables) = data.downcast_mut::<FrameTables>() else {
+            return;
+        };
+        if tables.is_empty() && self.tables.is_empty() {
+            return;
+        }
+        std::mem::swap(&mut *self.tables, tables);
+        self.refresh();
+        let (period, knobs) = (self.frame_period(), self.common());
+        for (run, player) in self.runs.iter_mut().zip(&self.players) {
+            if !player.is_idle() || run.is_on() {
+                run.follow(&self.tables, period, &knobs);
+            }
+        }
+        self.changed = true;
     }
 
     fn set_expression(&mut self, expression: &Expression) {
@@ -510,10 +655,10 @@ impl SynthEngine for MdrcEngine {
     }
 
     fn render(&mut self, left: &mut [f32], right: &mut [f32], transport: &TransportInfo) {
-        self.tempo = transport.tempo;
         let frames = left.len().min(right.len());
         let mut done = 0;
         while done < frames {
+            self.transport = transport.advanced(done as u32);
             if self.control_left == 0 {
                 self.control();
                 self.control_left = CONTROL;
@@ -529,6 +674,7 @@ impl SynthEngine for MdrcEngine {
                 *right *= level;
             }
             self.control_left -= part;
+            self.transport = transport.advanced(end as u32);
             self.run_timers(part);
             done = end;
         }
@@ -540,6 +686,9 @@ impl SynthEngine for MdrcEngine {
         self.set_chips(index::ENVELOPE_FAULT, fault);
         self.allocator.clear();
         self.players = [Player::new(); CHIPS];
+        self.runs = [TableRun::default(); CHIPS];
+        self.kit.reset();
+        self.held = HeldKeys::default();
         for ramp in [&mut self.cutoff, &mut self.level]
             .into_iter()
             .chain(&mut self.widths)
@@ -551,6 +700,12 @@ impl SynthEngine for MdrcEngine {
         self.changed = true;
     }
 }
+
+#[cfg(test)]
+mod frame_tests;
+
+#[cfg(test)]
+mod kit_tests;
 
 #[cfg(test)]
 mod tests;

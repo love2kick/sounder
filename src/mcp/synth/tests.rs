@@ -19,7 +19,7 @@ fn track(agent: &mut Agent, c: &mut Controller, instrument: &str) -> u32 {
 }
 
 /// Give the error text of an answer.
-fn error_of(answer: Answer) -> String {
+pub(super) fn error_of(answer: Answer) -> String {
     match answer {
         Answer::Error(text) => text,
         other => panic!("{other:?}"),

@@ -16,7 +16,7 @@ use super::Journal;
 use super::test_song::Parts;
 use crate::controller::mods::{ModOwner, Modulator};
 use crate::controller::synth_edit::{SynthEdit, SynthOwner};
-use crate::controller::{PatchOwner, RoutePreset};
+use crate::controller::{InstrumentChoice, NewTrack, PatchOwner, RoutePreset};
 
 pub(super) fn edits(j: &mut Journal, p: &Parts) {
     params(j, p);
@@ -24,6 +24,7 @@ pub(super) fn edits(j: &mut Journal, p: &Parts) {
     mod_kit(j, p);
     waves(j, p);
     samples(j, p);
+    frame_tables(j);
     patches(j, p);
 }
 
@@ -244,6 +245,21 @@ fn samples(j: &mut Journal, p: &Parts) {
     j.edit("clear_sample, no sampler", |c| c.clear_sample(p.synth, 0));
 }
 
+/// The frame tables of an MDRC: a track that only these edits need.
+fn frame_tables(j: &mut Journal) {
+    let mut track = None;
+    j.prepare(|c| {
+        let choice = InstrumentChoice::Plugin(sounder_mdrc::ID.to_owned());
+        track = c.add_track(NewTrack::Midi(Some(choice)), None).ok();
+    });
+    let owner = ModOwner::Track(track.unwrap());
+    j.edit("set_frame_tables", |c| {
+        let tables = "frametables 1 pitch:o1,s1,l0,r-:+0,+4,+7";
+        c.set_frame_tables(owner, &sounder_mdrc::decode_frame_tables(tables))
+    });
+    j.prepare(|c| c.undo().unwrap());
+}
+
 fn patches(j: &mut Journal, p: &Parts) {
     let owner = PatchOwner::Track(p.patch);
     j.edit("edit_patch", |c| {
@@ -273,7 +289,7 @@ fn patches(j: &mut Journal, p: &Parts) {
         c.clear_patch_sample(owner, 0)
     });
     j.edit("set_instrument, patch", |c| {
-        let choice = crate::controller::InstrumentChoice::Builtin(InstrumentKind::Patch);
+        let choice = InstrumentChoice::Builtin(InstrumentKind::Patch);
         c.set_instrument(p.synth, Some(choice))
     });
 }

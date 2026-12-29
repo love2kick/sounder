@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 use sounder_test_dir::TestDir;
 
 mod effects;
+mod frame_tables;
 mod limits;
 mod packed;
 mod song;

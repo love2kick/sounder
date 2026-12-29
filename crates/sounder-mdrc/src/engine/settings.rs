@@ -7,7 +7,7 @@ use crate::{VOICES, Waves};
 pub(super) const TRACK_KEY: f32 = 60.0;
 
 /// The key of an oscillator that does not follow the keys (C3).
-pub(super) const FIXED_KEY: f32 = 48.0;
+const FIXED_KEY: f32 = 48.0;
 
 /// How the synth plays notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,8 +64,14 @@ pub(super) struct OscSettings {
     pub(super) semitones: f32,
     pub(super) ring: bool,
     pub(super) sync: bool,
+    /// The test bit. Only the wave table sets it.
+    pub(super) test: bool,
+    /// The oscillator has a wave or a wave table. Without both it is only a source, and its
+    /// envelope stays closed.
+    pub(super) sounds: bool,
     pub(super) filtered: bool,
-    pub(super) follows_keys: bool,
+    /// The key that plays in place of the note.
+    pub(super) fixed_key: Option<f32>,
     pub(super) attack: u8,
     pub(super) decay: u8,
     pub(super) sustain: u8,
@@ -110,11 +116,13 @@ impl Settings {
         Self {
             oscillators: index::OSC.map(|first| OscSettings {
                 waves: Waves::from_bits(step(first + index::WAVE)),
+                sounds: step(first + index::WAVE) != 0,
+                test: false,
                 semitones: values[first + index::SEMITONES] + values[first + index::FINE] / 100.0,
                 ring: on(first + index::RING),
                 sync: on(first + index::SYNC),
                 filtered: on(first + index::TO_FILTER),
-                follows_keys: on(first + index::KEY_FOLLOW),
+                fixed_key: (!on(first + index::KEY_FOLLOW)).then_some(FIXED_KEY),
                 attack: step(first + index::ATTACK),
                 decay: step(first + index::DECAY),
                 sustain: step(first + index::SUSTAIN),

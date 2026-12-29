@@ -1,10 +1,10 @@
 //! The help text of the console, from the parts of the subjects.
 
 use super::{
-    automation, browser, devices, drums, edit, export, history, instruments, learn, listening,
-    midi, mixer, modulation, notes, patch, plugins, program, project, racks, recording, route,
-    routing, scenes, session, slots, song, synth_fx, text_notes, timeline, tracks, transport,
-    wavetable,
+    automation, browser, devices, drums, edit, export, frame_table, history, instruments, learn,
+    listening, midi, mixer, modulation, notes, patch, plugins, program, project, racks, recording,
+    route, routing, scenes, session, slots, song, synth_fx, text_notes, timeline, tracks,
+    transport, wavetable,
 };
 
 /// The parts in the order of the text. A subject can have more than one part.
@@ -45,6 +45,7 @@ const PARTS: &[&str] = &[
     modulation::HELP,
     wavetable::HELP,
     route::HELP,
+    frame_table::HELP,
     patch::HELP,
     synth_fx::HELP,
     modulation::HELP_MODULATORS,

@@ -1,5 +1,6 @@
 //! Tests of the parameters, the state and the factory presets.
 
+use std::any::Any;
 use std::path::{Path, PathBuf};
 
 use sounder_dsp::analysis::peak;
@@ -78,8 +79,16 @@ fn a_state_reads_back_and_ignores_what_it_does_not_know() {
 
 #[test]
 fn preset_changes_are_in_range_and_are_changes() {
-    for (name, category, changes) in PRESETS {
+    for preset in PRESETS {
+        let Preset {
+            name,
+            category,
+            changes,
+            ..
+        } = preset;
         assert!(!category.is_empty());
+        let tables = preset.frame_tables();
+        assert_eq!(decode_frame_tables(&preset_state(&preset)), tables);
         for (id, value) in changes {
             let spec = &PARAMS[*id as usize - 1];
             assert_eq!(spec.clamp(*value), *value, "{name}: {}", spec.name);
@@ -95,9 +104,12 @@ fn preset_changes_are_in_range_and_are_changes() {
 
 #[test]
 fn all_presets_play_clean_and_end_in_rest() {
-    for (name, _, changes) in PRESETS {
-        let values = preset_values(&PARAMS, changes);
+    for preset in PRESETS {
+        let name = preset.name;
+        let values = preset_values(&PARAMS, preset.changes);
         let mut engine = engine_with::<Mdrc>(48_000.0, &values);
+        let mut tables: Box<dyn Any + Send> = Box::new(preset.frame_tables());
+        engine.swap_data(&mut tables);
         engine.note_on(48, 0.9);
         engine.note_on(55, 0.9);
         let (held, right) = render(&mut engine, 48_000);
@@ -125,13 +137,14 @@ fn factory_preset_files_match_the_code() {
         .join("../../presets")
         .join(ID);
     let write = std::env::var_os("SOUNDER_WRITE_PRESETS").is_some();
-    for (name, category, changes) in PRESETS {
+    for source in PRESETS {
+        let name = source.name;
         let preset = PluginPreset {
             plugin_id: ID.to_owned(),
             name: name.to_owned(),
-            state: Some(preset_state(changes).into_bytes()),
+            state: Some(preset_state(&source).into_bytes()),
             rack: None,
-            tags: vec![category.to_owned()],
+            tags: vec![source.category.to_owned()],
         };
         let path = folder.join(format!("{name}.{PRESET_EXTENSION}"));
         if write {

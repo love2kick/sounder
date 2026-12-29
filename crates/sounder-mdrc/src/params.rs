@@ -5,6 +5,54 @@ use sounder_synths::params::ParamSpec;
 /// The number of parameters.
 pub const PARAM_COUNT: usize = 66;
 
+/// The number of the first LFO of the Mod kit (LFO 1): the synth has no other LFOs.
+pub const FIRST_KIT_LFO: usize = 0;
+
+/// The number of the first envelope of the Mod kit (Env 4): Env 1 to 3 are the envelopes of the
+/// oscillators.
+pub const FIRST_KIT_ENVELOPE: usize = 3;
+
+/// The names of the envelopes of the synth for the Mod kit, from Env 1.
+pub const ENVELOPE_NAMES: [&str; 3] = ["Osc 1 env", "Osc 2 env", "Osc 3 env"];
+
+/// The parameters that the routes of the Mod kit can modulate.
+pub const MOD_TARGETS: [usize; 24] = {
+    let mut targets = [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        index::CUTOFF,
+        index::RESONANCE,
+        index::KEY_TRACK,
+        index::VELOCITY_CUTOFF,
+        index::CHARACTER,
+        index::NOISE_FLOOR,
+        index::UNISON_DETUNE,
+        index::WIDTH,
+        index::GLIDE,
+        index::VELOCITY_LEVEL,
+        index::VIBRATO_RATE,
+        index::VIBRATO_DEPTH,
+        index::VIBRATO_DELAY,
+        index::WHEEL_VIBRATO,
+        index::LEVEL,
+    ];
+    let mut osc = 0;
+    while osc < 3 {
+        targets[3 * osc] = index::OSC[osc] + index::PULSE_WIDTH;
+        targets[3 * osc + 1] = index::OSC[osc] + index::SEMITONES;
+        targets[3 * osc + 2] = index::OSC[osc] + index::FINE;
+        osc += 1;
+    }
+    targets
+};
+
 /// The parameter indices of MDRC, in the order of [`PARAMS`]. The parameter ID is the index + 1.
 pub mod index {
     /// The first parameter of each oscillator. Add one of the 12 places from [`WAVE`] to
@@ -89,9 +137,9 @@ pub mod index {
     pub const VIBRATO_DELAY: usize = 61;
     /// The added vibrato depth at full mod wheel, in cents.
     pub const WHEEL_VIBRATO: usize = 62;
-    /// The frame clock. It sets the length of the hard restart.
+    /// The frame clock of the frame tables and the hard restart.
     pub const FRAME_CLOCK: usize = 63;
-    /// The start of the frame tables. It has no effect: the synth has no tables yet.
+    /// The start of the frame tables: with each key, or only with a new start of the envelopes.
     pub const TABLE_START: usize = 64;
     /// The output level in dB.
     pub const LEVEL: usize = 65;

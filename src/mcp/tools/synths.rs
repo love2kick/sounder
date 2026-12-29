@@ -12,8 +12,8 @@ pub(super) fn tools() -> Vec<Tool> {
     vec![
         Tool {
             name: "synth_patch_read",
-            about: "Give the full state of a synth as JSON: Synth v2, Supernova, Mono, MDRC, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It has each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names (\"LFO 3\" → \"Filter 1 cutoff\") with the kit LFOs, envelopes and lanes, the user wavetables of the oscillators of Synth v2 and Supernova (name, factory or not, frames, and the samples only with `samples`), the operator routing of FM6 (an algorithm, or the matrix links by operator numbers and the outputs), the voice route by node names, the note sequencer of Mono (the steps of its note lane: semitones from the played key, gate, velocity, slide, accent), the sample zones of Workstation (file, root, key and velocity ranges, tune, gain, loop, round robin group), and the patch of a Sounder Patch (modules, cables, Core code, panel) with the module parameters by names. `patch_warnings` tells when a Granular module reads a sample that is silent in most of its length (its grains there are silent). Give any part of the same shape to `synth_patch_write`.",
-            answer: "`synth`, `track` or `device`, `params` (list of `param`, `name`, `section`, `value`, `text`, `unit`), `fx_chain` (list of `fx`, `on`, `params`), `mods` (`routes` (list of `source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`, `text`), `lfos`, `envelopes`, `lanes`, `follower`), `kit`, `waves` (`oscillators`: list of `osc`, `table`, `remap`), `fm_routing` (`routing`, `algorithm`, `links`, `outputs`), `route` (`links`, `responses`), `sequencer` (`on`, `hold`, `lane`, `length`, `sync`, `retrigger`, `steps`: list of `note`, `gate`, `velocity`, `slide`, `accent`), `zones` (list of `zone`, `name`, `file`, `root`, `keys`, `velocities`, `tune`, `gain`, `loop`, `group`, `embedded_seconds`), `patch`, `patch_params`, `patch_errors`, `patch_warnings`",
+            about: "Give the full state of a synth as JSON: Synth v2, Supernova, Mono, MDRC, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It has each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names (\"LFO 3\" → \"Filter 1 cutoff\") with the kit LFOs, envelopes and lanes, the user wavetables of the oscillators of Synth v2 and Supernova (name, factory or not, frames, and the samples only with `samples`), the operator routing of FM6 (an algorithm, or the matrix links by operator numbers and the outputs), the voice route by node names, the note sequencer of Mono (the steps of its note lane: semitones from the played key, gate, velocity, slide, accent), the sample zones of Workstation (file, root, key and velocity ranges, tune, gain, loop, round robin group), the frame tables of MDRC (`frame_tables`: wave, pitch, pulse and cutoff steps on the frames of the frame clock), and the patch of a Sounder Patch (modules, cables, Core code, panel) with the module parameters by names. `patch_warnings` tells when a Granular module reads a sample that is silent in most of its length (its grains there are silent). Give any part of the same shape to `synth_patch_write`.",
+            answer: "`synth`, `track` or `device`, `params` (list of `param`, `name`, `section`, `value`, `text`, `unit`), `fx_chain` (list of `fx`, `on`, `params`), `mods` (`routes` (list of `source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`, `text`), `lfos`, `envelopes`, `lanes`, `follower`), `kit`, `waves` (`oscillators`: list of `osc`, `table`, `remap`), `fm_routing` (`routing`, `algorithm`, `links`, `outputs`), `route` (`links`, `responses`), `sequencer` (`on`, `hold`, `lane`, `length`, `sync`, `retrigger`, `steps`: list of `note`, `gate`, `velocity`, `slide`, `accent`), `zones` (list of `zone`, `name`, `file`, `root`, `keys`, `velocities`, `tune`, `gain`, `loop`, `group`, `embedded_seconds`), `frame_tables` (`wave`, `pitch`, `pulse`, `cutoff`: each with `steps`, `speed`, `loop`, `release`, `oscillators`), `patch`, `patch_params`, `patch_errors`, `patch_warnings`",
             transport: Transport::Never,
             paths: NO_PATHS,
             effect: Effect::Reads,
@@ -21,7 +21,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "synth_patch_write",
-            about: "Change the state of a synth with a JSON patch of the shape of `synth_patch_read`: the given parts and parameters change, the others stay. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`): then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes without a change. `zones` (Workstation) replaces all zones: each zone takes a WAV `file` in an allowed folder or keeps the sample of zone N of the read (`zone`). `sequencer` (Mono) sets the steps of the note lane (a new note lane if none) and `on`/`hold`.",
+            about: "Change the state of a synth with a JSON patch of the shape of `synth_patch_read`: the given parts and parameters change, the others stay. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`): then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes without a change. `zones` (Workstation) replaces all zones: each zone takes a WAV `file` in an allowed folder or keeps the sample of zone N of the read (`zone`). `sequencer` (Mono) sets the steps of the note lane (a new note lane if none) and `on`/`hold`. `frame_tables` (MDRC) changes the named tables and fields: `steps` is a list of texts, for wave `T`, `S`, `P`, `N` or several letters, `-` (no wave) or `.` (the knob), then `r`, `y`, `t` (ring, sync, test); for pitch `+7` (semitones), `=36` (a fixed key) or `k1` to `k8` (held keys, voice mode Mono); for pulse (0 to 4095) and cutoff (0 to 2047) `=2048` (set) or `+24*40` (add 24 at each of 40 moves). `speed` is the frames of a move (1 to 16), `loop` and `release` are step numbers from 1 or null, `oscillators` a list of 1 to 3, and no steps turn a table off.",
             answer: "`changes` (list of texts), `dry_run`",
             transport: Transport::Never,
             paths: &["patch.zones[].file"],
@@ -34,7 +34,7 @@ pub(super) fn tools() -> Vec<Tool> {
         },
         Tool {
             name: "mod_route",
-            about: "Add, change or remove one modulation route of the Mod kit of a Synth v2, Supernova, Mono, FM6 or Workstation by names: a source (\"LFO 3\", \"Env 4\", \"Velocity\", \"Macro 1\") to a target parameter (\"Filter 1 cutoff\") or the amount of another route (\"route 2\"), with the amount, bipolar, curve and aux. `settings` sets the kit LFO, envelope or lane of the source (rate, shape, attack...). A new kit modulator gets the default settings. One undo step.",
+            about: "Add, change or remove one modulation route of the Mod kit of a Synth v2, Supernova, Mono, MDRC, FM6 or Workstation by names: a source (\"LFO 3\", \"Env 4\", \"Velocity\", \"Macro 1\") to a target parameter (\"Filter 1 cutoff\") or the amount of another route (\"route 2\"), with the amount, bipolar, curve and aux. `settings` sets the kit LFO, envelope or lane of the source (rate, shape, attack...). A new kit modulator gets the default settings. One undo step.",
             answer: "`route` (the number), `routes` (list of texts), `mods`",
             transport: Transport::Never,
             paths: NO_PATHS,
@@ -80,7 +80,7 @@ pub struct SynthWriteArgs {
     pub device: Option<u32>,
     /// The new state: any parts of the shape of `synth_patch_read` (`params`,
     /// `fx_chain`, `mods`, `waves`, `fm_routing`, `route`, `sequencer`, `zones`,
-    /// `patch`, `patch_params`). Only
+    /// `frame_tables`, `patch`, `patch_params`). Only
     /// the given parts and parameters change. `params` can be an object
     /// `{"Filter 1 cutoff": "800 Hz"}`.
     pub patch: serde_json::Value,
@@ -104,7 +104,7 @@ pub enum ModAction {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ModRouteArgs {
-    /// The track with a Synth v2, Supernova or Mono.
+    /// The track with a synth with a Mod kit.
     pub track: u32,
     /// `add` (the default), `change` or `remove`.
     pub action: Option<ModAction>,

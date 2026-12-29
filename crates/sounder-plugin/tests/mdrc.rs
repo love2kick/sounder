@@ -8,10 +8,14 @@ use assert_no_alloc::assert_no_alloc;
 use clack_host::prelude::PluginEntry;
 use sounder_core::midi::ControlKind;
 use sounder_engine::PluginProvider;
-use sounder_mdrc::{ID, Mdrc, PARAMS, PRESETS, index, preset_state};
+use sounder_mdrc::{
+    ID, Mdrc, PARAMS, PRESETS, decode_frame_tables, index, preset_state, replace_frame_tables,
+};
 use sounder_model::{InstrumentKind, InstrumentModel, TrackId};
+use sounder_modkit::{ModPatch, Route, Source};
 use sounder_plugin::{Catalog, Owner, PluginHost, catalog};
 use sounder_synths::SynthEntry;
+use sounder_synths::kit::{decode_kit, replace_kit};
 
 const RATE: u32 = 48_000;
 
@@ -98,11 +102,57 @@ fn a_preset_state_loads_into_a_running_instance() {
     let mut synth = host.instrument(TrackId(1), &model, RATE);
     synth.note_on(45, 100);
     peak(&mut synth, 4_800);
-    let (_, _, changes) = PRESETS[1];
-    let state = preset_state(changes);
+    let state = preset_state(&PRESETS[1]);
     host.load_preset_state(owner, state.as_bytes())
         .expect("the state loads");
     peak(&mut synth, 4_800);
     let saved = host.live_state(owner).expect("a state");
     assert_eq!(String::from_utf8_lossy(&saved), state);
+}
+
+/// The state keeps the frame tables and the routes next to the values. A state without their lines
+/// plays without them, also after a state that had them.
+#[test]
+fn the_state_keeps_the_frame_tables_and_the_routes() {
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    let old = preset_state(&PRESETS[1]);
+    assert!(!old.contains("frametables") && !old.contains("kit"));
+    let line = "frametables 1 wave:o7,s1,l-,r-:- cutoff:s1,l0,r-:=900,-60*8\n";
+    let tables = decode_frame_tables(line);
+    let kit = ModPatch {
+        routes: vec![Route::new(Source::Velocity, index::CUTOFF as u16, 0.3)],
+        ..ModPatch::default()
+    };
+    let state = replace_kit(&replace_frame_tables(&old, &tables), &kit);
+    // The first block sends the values of the model: a load before it would lose its values.
+    peak(&mut synth, 480);
+    host.load_preset_state(owner, state.as_bytes())
+        .expect("the state loads");
+    // The change of the voice mode ends all notes: it must come before the note.
+    peak(&mut synth, 480);
+    synth.note_on(45, 100);
+    // The step without a wave: the tables play in the plugin.
+    peak(&mut synth, 4_800);
+    assert!(peak(&mut synth, 4_800) < 1e-3);
+    let saved = host.live_state(owner).expect("a state");
+    let saved = String::from_utf8_lossy(&saved);
+    assert_eq!(decode_frame_tables(&saved), tables);
+    assert_eq!(decode_kit(&saved).routes, kit.routes);
+
+    host.load_preset_state(owner, old.as_bytes())
+        .expect("the old state loads");
+    // The note still sounds: only its table is gone.
+    peak(&mut synth, 4_800);
+    assert!(peak(&mut synth, 4_800) > 0.02);
+    let saved = host.live_state(owner).expect("a state");
+    assert_eq!(String::from_utf8_lossy(&saved), old);
+
+    // A wrong line is no error: the synth plays without the table.
+    let wrong = format!("{old}frametables 1 wave:o7,s1,l-,r-:-,Q\n");
+    host.load_preset_state(owner, wrong.as_bytes())
+        .expect("a state with a wrong table loads");
+    assert!(peak(&mut synth, 4_800) > 0.02);
 }

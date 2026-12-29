@@ -35,3 +35,37 @@ fn mdrc_comes_from_the_browser_and_its_knobs_turn() {
     let after = instrument_values(&harness, track)[sounder_mdrc::index::CUTOFF];
     assert!(after < before - 0.05, "{before} to {after}");
 }
+
+/// The standard "Mod" page of the Mod kit is the last page of MDRC: it names the envelopes of the
+/// chip, and its text has no overlap.
+#[test]
+fn mdrc_has_the_mod_page() {
+    use crate::controller::mods::ModOwner;
+    use sounder_modkit::{Route, Source};
+
+    let mut harness = window();
+    let track = plugin_track(&mut harness, sounder_mdrc::ID);
+    let cutoff = sounder_mdrc::index::CUTOFF as u16;
+    controller_mut(&mut harness)
+        .add_mod_route(
+            ModOwner::Track(track),
+            Route::new(Source::Env(0), cutoff, 0.4),
+        )
+        .unwrap();
+    let panel = harness.state().layout_rects.1;
+    let tab = harness
+        .query_all_by(|node| node.role() == egui::accesskit::Role::Tab)
+        .filter(|node| node.accesskit_node().label().as_deref() == Some("Mod"))
+        .map(|node| node.rect())
+        .find(|rect| panel.contains_rect(*rect))
+        .expect("the tab of the Mod page");
+    click_at(&mut harness, tab.center(), Modifiers::NONE);
+    frames(&mut harness, 3);
+    let page = Rect::from_min_max(egui::pos2(panel.left(), tab.top()), panel.max);
+    let texts = texts_in(&harness, page);
+    assert!(
+        texts.iter().any(|(text, _)| text.contains("Osc 1 env")),
+        "{texts:?}"
+    );
+    assert_eq!(overlaps(&texts), []);
+}

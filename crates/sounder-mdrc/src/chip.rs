@@ -164,6 +164,18 @@ impl Chip {
         self.voices[voice].envelope.is_closed()
     }
 
+    /// Give the registers of a voice, for a test of the exact frame of a change.
+    #[cfg(test)]
+    pub(crate) fn voice_registers(&self, voice: usize) -> VoiceRegisters {
+        self.voices[voice].registers
+    }
+
+    /// Give the levels of the three envelopes, 0 to 1.
+    pub fn envelope_levels(&self) -> [f32; VOICES] {
+        self.voices
+            .map(|voice| f32::from(voice.envelope.level()) / 255.0)
+    }
+
     /// Tell if all envelopes are at 0 and stay there until a gate opens.
     ///
     /// The filter can still ring, see [`is_resting`](Self::is_resting).

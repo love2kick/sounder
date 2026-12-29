@@ -11,6 +11,7 @@ mod drums;
 mod edit;
 mod export;
 mod follow;
+mod frame_table;
 mod help;
 mod history;
 mod instruments;

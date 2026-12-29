@@ -160,6 +160,14 @@ impl<const V: usize, const P: usize> KitVoices<V, P> {
         }
     }
 
+    /// Take the modulation away from `voice` until the kit runs for it again: a voice that rests
+    /// has the values of the knobs.
+    pub fn rest(&mut self, voice: usize) {
+        if let Some(row) = self.mods.get_mut(voice) {
+            row.fill(0.0);
+        }
+    }
+
     /// Run the kit for `voice` for one control block of `seconds`.
     ///
     /// `fill` writes the sources of the synth into the source values: its
@@ -284,6 +292,9 @@ mod tests {
         voices.values(1, &specs, &[0.5, 0.5], &mut out);
         assert_eq!(out, [0.5, 0.9]);
         voices.values(0, &specs, &[0.5, 0.5], &mut out);
+        assert_eq!(out, [0.5, 0.5]);
+        voices.rest(1);
+        voices.values(1, &specs, &[0.5, 0.5], &mut out);
         assert_eq!(out, [0.5, 0.5]);
     }
 }

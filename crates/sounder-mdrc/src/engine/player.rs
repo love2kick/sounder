@@ -1,10 +1,10 @@
 //! The notes of one chip and the registers that they give.
 
-use sounder_synths::note_frequency;
+use sounder_synths::{Expression, note_frequency};
 
 use super::note::{Note, Start};
-use super::settings::{FIXED_KEY, Settings, TRACK_KEY};
-use crate::{Clock, OutputRegisters, VOICES, VoiceRegisters, Waves};
+use super::settings::{Settings, TRACK_KEY};
+use crate::{Clock, OutputRegisters, VOICES, VoiceRegisters};
 
 /// The highest register of the cutoff.
 const HIGHEST_CUTOFF: f32 = 2_047.0;
@@ -12,7 +12,8 @@ const HIGHEST_CUTOFF: f32 = 2_047.0;
 /// The highest register of the pulse width.
 const HIGHEST_WIDTH: f32 = 4_095.0;
 
-/// The values that all chips share in one control block.
+/// The values that the registers of a chip come from: the knobs, and what the frame tables and the
+/// Mod kit made of them.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Common {
     pub(super) settings: Settings,
@@ -24,6 +25,17 @@ pub(super) struct Common {
     pub(super) bend: f32,
     /// The vibrato depth in semitones.
     pub(super) vibrato: f32,
+    /// The gain of the Mod kit on the level.
+    pub(super) level: f32,
+}
+
+impl Common {
+    /// Set the settings and the values that come from them and from the controllers.
+    pub(super) fn set_settings(&mut self, settings: Settings, expression: &Expression) {
+        self.settings = settings;
+        self.bend = expression.bend * settings.bend_range;
+        self.vibrato = settings.vibrato_depth + expression.modulation * settings.wheel_vibrato;
+    }
 }
 
 /// The notes of the three oscillators of a chip.
@@ -64,6 +76,7 @@ impl Player {
             waves: settings.waves,
             ring: settings.ring,
             sync: settings.sync,
+            test: settings.test,
             ..VoiceRegisters::default()
         };
         if note.is_waiting() {
@@ -71,8 +84,7 @@ impl Player {
             return registers;
         }
         VoiceRegisters {
-            // An oscillator without a wave is only a source: its envelope stays closed.
-            gate: note.gate() && settings.waves != Waves::OFF,
+            gate: note.gate() && settings.sounds,
             attack: settings.attack,
             decay: settings.decay,
             sustain: settings.sustain,
@@ -89,11 +101,7 @@ impl Player {
         let note = &self.notes[osc];
         let start = note.start();
         let settings = &common.settings.oscillators[start.source];
-        let key = if settings.follows_keys {
-            note.pitch()
-        } else {
-            FIXED_KEY
-        };
+        let key = settings.fixed_key.unwrap_or_else(|| note.pitch());
         let steady = key + settings.semitones + start.spread * common.settings.detune;
         let highest = common.clock.frequency(u16::MAX);
         let mut hz = f64::from(note_frequency(steady));
@@ -137,12 +145,13 @@ impl Player {
     }
 
     /// Give the left and the right level of the chip.
-    pub(super) fn levels(&self, settings: &Settings) -> [f32; 2] {
+    pub(super) fn levels(&self, common: &Common) -> [f32; 2] {
+        let settings = &common.settings;
         let start = self.lead_start();
         let level = start.share * (1.0 - settings.velocity_level * (1.0 - start.velocity));
         // The same power at each place, and 1 on both sides in the middle.
         let angle = (start.spread * settings.width + 1.0) * std::f32::consts::FRAC_PI_4;
-        let side = |x: f32| x * std::f32::consts::SQRT_2 * level;
+        let side = |x: f32| x * std::f32::consts::SQRT_2 * level * common.level;
         [side(angle.cos()), side(angle.sin())]
     }
 }

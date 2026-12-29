@@ -27,6 +27,24 @@ const ONE_FILE_SPAN: u8 = 12;
 impl Controller {
     /// Give the plugin owner of the Workstation of `owner`.
     pub(super) fn workstation(&self, owner: ModOwner) -> Result<Owner, String> {
+        self.synth_plugin(
+            owner,
+            sounder_workstation::ID,
+            ("sample zones", "Workstation"),
+        )
+    }
+
+    /// Give the plugin owner of the instrument of `owner` if it is the plugin with the ID `id`.
+    ///
+    /// # Errors
+    ///
+    /// Gives a message for another instrument: it does not have the `parts` that `synth` has.
+    pub(super) fn synth_plugin(
+        &self,
+        owner: ModOwner,
+        id: &str,
+        (parts, synth): (&str, &str),
+    ) -> Result<Owner, String> {
         let (plugin, plugin_owner) = match owner {
             ModOwner::Track(track) => {
                 let instrument = self
@@ -47,11 +65,11 @@ impl Controller {
             }
         };
         match plugin {
-            Some(plugin) if plugin.id == sounder_workstation::ID => {
+            Some(plugin) if plugin.id == id => {
                 plugin_owner.ok_or_else(|| format!("The instrument of the {owner} does not run."))
             }
             _ => Err(format!(
-                "The instrument of the {owner} has no sample zones. Workstation has them."
+                "The instrument of the {owner} has no {parts}. {synth} has them."
             )),
         }
     }

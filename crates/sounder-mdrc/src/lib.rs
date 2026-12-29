@@ -13,6 +13,10 @@
 //!
 //! - The notes on up to eight chips in four voice modes, with glide, vibrato and hard restart, and
 //!   the [`PARAMS`]. The registers follow them at control blocks ([`MdrcEngine`]).
+//! - The [`FrameTables`]: lists of waves, pitches, pulse widths and cutoffs that play on the frames
+//!   of the frame clock.
+//! - The Mod kit ([`sounder_synths::kit`]) with one set of modulators for each chip and the targets
+//!   of [`MOD_TARGETS`].
 //!
 //! The numbers come from public descriptions: the data sheet of the 6581, US patent 4,677,890, an
 //! interview with its designer, a register page, a service manual and forum posts with circuit
@@ -27,6 +31,7 @@ mod dac;
 mod engine;
 mod envelope;
 mod filter;
+mod frame_tables;
 mod line;
 mod model;
 mod noise;
@@ -39,16 +44,24 @@ mod tables;
 mod volume;
 mod waves;
 
-use sounder_synths::SynthDef;
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
+use sounder_synths::{StateData, SynthDef};
 
 pub use bank::ChipBank;
 pub use chip::{Chip, VOICES, VoiceRegisters};
 pub use clock::{CYCLES_PER_SAMPLE, Clock};
 pub use engine::MdrcEngine;
+pub use frame_tables::{
+    ALL_OSCILLATORS, CutoffStep, FRAME_TABLES_WORD, FrameTables, MAX_MOVES, MAX_OFFSET, MAX_SPEED,
+    MAX_STEPS, PitchStep, PulseStep, RampChange, RampStep, Table, TableSettings, TableStep,
+    WaveStep, decode_frame_tables, encode_frame_tables, replace_frame_tables,
+};
 pub use output::OutputRegisters;
-pub use params::{PARAM_COUNT, PARAMS, WAVE_NAMES, index};
-pub use presets::PRESETS;
+pub use params::{
+    ENVELOPE_NAMES, FIRST_KIT_ENVELOPE, FIRST_KIT_LFO, MOD_TARGETS, PARAM_COUNT, PARAMS,
+    WAVE_NAMES, index,
+};
+pub use presets::{PRESETS, Preset};
 pub use rate_converter::RateConverter;
 pub use tables::Version;
 pub use waves::Waves;
@@ -57,8 +70,9 @@ pub use waves::Waves;
 pub const ID: &str = "org.sounder.chip";
 
 /// Give the state text of a factory preset.
-pub fn preset_state(changes: &[(u32, f64)]) -> String {
-    encode_state(&PARAMS, &preset_values(&PARAMS, changes))
+pub fn preset_state(preset: &Preset) -> String {
+    let values = encode_state(&PARAMS, &preset_values(&PARAMS, preset.changes));
+    replace_frame_tables(&values, &preset.frame_tables())
 }
 
 /// The plugin description of MDRC.
@@ -70,6 +84,11 @@ impl SynthDef for Mdrc {
     const VERSION: &'static str = "1.0.0";
     const DESCRIPTION: &'static str = "Three-voice chip synth of the early 1980s";
     const PARAMS: &'static [ParamSpec] = &PARAMS;
+    const KIT: bool = true;
+    const DATA: Option<StateData> = Some(StateData {
+        word: FRAME_TABLES_WORD,
+        prepare: |line| Box::new(decode_frame_tables(line)),
+    });
     const GROUPS: &'static [(usize, &'static str)] = &params::GROUPS;
     type Engine = MdrcEngine;
 

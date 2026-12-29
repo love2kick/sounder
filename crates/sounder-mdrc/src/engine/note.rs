@@ -18,6 +18,8 @@ pub(super) struct Start {
     pub(super) retrigger: bool,
     /// The pitch glides from the note before. Otherwise it jumps.
     pub(super) glides: bool,
+    /// The frame tables start with this note.
+    pub(super) starts_tables: bool,
 }
 
 /// The note of one oscillator. Without a note the gate is closed and no timer runs.
@@ -53,6 +55,7 @@ impl Note {
             share: 1.0,
             retrigger: true,
             glides: false,
+            starts_tables: false,
         };
         Self {
             start,

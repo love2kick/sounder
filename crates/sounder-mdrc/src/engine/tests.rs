@@ -8,22 +8,22 @@ use sounder_synths::testing::{engine_with, render};
 use super::*;
 use crate::Mdrc;
 
-const RATE: f32 = 48_000.0;
+pub(super) const RATE: f32 = 48_000.0;
 
 /// The step of each voice mode.
-const POLY: f64 = 0.0;
-const THREE_NOTES: f64 = 1.0;
-const MONO: f64 = 2.0;
-const UNISON: f64 = 3.0;
+pub(super) const POLY: f64 = 0.0;
+pub(super) const THREE_NOTES: f64 = 1.0;
+pub(super) const MONO: f64 = 2.0;
+pub(super) const UNISON: f64 = 3.0;
 
 /// Give the index of a place of oscillator `number`, 1 to 3.
-const fn osc(number: usize, place: usize) -> usize {
+pub(super) const fn osc(number: usize, place: usize) -> usize {
     index::OSC[number - 1] + place
 }
 
 /// Make an engine with one triangle that holds, past the filter and with full velocity, and with
 /// `changes` (index, value) on top.
-fn engine(changes: &[(usize, f64)]) -> MdrcEngine {
+pub(super) fn engine(changes: &[(usize, f64)]) -> MdrcEngine {
     let mut values: Vec<f64> = PARAMS.iter().map(|p| p.default).collect();
     let base = [
         (osc(1, index::WAVE), 1.0),
@@ -39,8 +39,15 @@ fn engine(changes: &[(usize, f64)]) -> MdrcEngine {
 }
 
 /// Render the left side.
-fn play(engine: &mut MdrcEngine, frames: usize) -> Vec<f32> {
+pub(super) fn play(engine: &mut MdrcEngine, frames: usize) -> Vec<f32> {
     render(engine, frames).0
+}
+
+/// Render `frames` frames with a transport.
+pub(super) fn render_in(engine: &mut MdrcEngine, frames: usize, transport: &TransportInfo) {
+    let mut left = vec![0.0; frames];
+    let mut right = vec![0.0; frames];
+    engine.render(&mut left, &mut right, transport);
 }
 
 /// Give the pitch of the next 0.2 s in Hz, after 20 ms for the ramps.
@@ -49,7 +56,7 @@ fn pitch(engine: &mut MdrcEngine) -> f32 {
     zero_crossing_pitch(&play(engine, 9_600), RATE).unwrap_or(0.0)
 }
 
-fn assert_pitch(engine: &mut MdrcEngine, key: f32, what: &str) {
+pub(super) fn assert_pitch(engine: &mut MdrcEngine, key: f32, what: &str) {
     let (found, expected) = (pitch(engine), note_frequency(key));
     let cents = 1_200.0 * (found / expected).log2();
     assert!(cents.abs() < 6.0, "{what}: {found} Hz for {expected} Hz");
@@ -438,7 +445,7 @@ fn the_envelope_fault_makes_a_fast_note_late() {
 
 /// Play a phrase that uses all parts and give both sides. The blocks have `block` frames.
 fn phrase(mode: f64, restart: f64, block: usize) -> Vec<u32> {
-    let mut engine = engine(&[
+    let engine = engine(&[
         (index::VOICE_MODE, mode),
         (index::HARD_RESTART, restart),
         (index::GLIDE, 0.03),
@@ -451,7 +458,18 @@ fn phrase(mode: f64, restart: f64, block: usize) -> Vec<u32> {
         (osc(3, index::RELEASE), 3.0),
         (index::NOISE_FLOOR, 0.2),
     ]);
+    play_phrase(engine, block)
+}
+
+/// Play 40 notes and changes with `engine` in blocks of `block` frames. Give the bits of both sides.
+pub(super) fn play_phrase(mut engine: MdrcEngine, block: usize) -> Vec<u32> {
     let mut out = Vec::new();
+    // The song plays: the transport moves.
+    let mut transport = TransportInfo {
+        playing: true,
+        beats_per_frame: 120.0 / 60.0 / f64::from(RATE),
+        ..TransportInfo::default()
+    };
     for event in 0..40_usize {
         match event % 5 {
             0 | 1 => engine.note_on(40 + (event * 7 % 40) as u8, 0.4 + 0.01 * event as f32),
@@ -475,7 +493,8 @@ fn phrase(mode: f64, restart: f64, block: usize) -> Vec<u32> {
         let mut left = vec![0.0; frames];
         let mut right = vec![0.0; frames];
         for (left, right) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
-            engine.render(left, right, &TransportInfo::default());
+            engine.render(left, right, &transport);
+            transport = transport.advanced(left.len() as u32);
         }
         out.extend(left.into_iter().chain(right).map(f32::to_bits));
     }

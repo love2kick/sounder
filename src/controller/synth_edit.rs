@@ -1,5 +1,5 @@
 //! One change of the full state of a synth: the parameters, the Mod kit,
-//! the wavetables, the voice route and the Sounder Patch.
+//! the wavetables, the voice route, the sample zones, the frame tables and the Sounder Patch.
 //!
 //! The MCP tool `synth_patch_write` reads its JSON into a [`SynthEdit`] and
 //! applies it here with the setters of each part, as one undo step.
@@ -9,7 +9,8 @@ use sounder_core::route::RoutePatch;
 use sounder_core::wave::WavePatch;
 use sounder_core::zones::{ZoneMap, replace_zones};
 use sounder_engine::{DeviceId, TrackId};
-use sounder_model::Project;
+use sounder_mdrc::{FrameTables, replace_frame_tables};
+use sounder_model::{PluginRef, Project};
 use sounder_modkit::ModPatch;
 use sounder_patch::Patch;
 use sounder_synths::kit::replace_kit;
@@ -51,6 +52,8 @@ pub struct SynthEdit {
     pub patch: Option<Patch>,
     /// The new sample zones of a Workstation.
     pub zones: Option<ZoneMap>,
+    /// The new frame tables of an MDRC.
+    pub frame_tables: Option<FrameTables>,
 }
 
 impl SynthEdit {
@@ -58,6 +61,14 @@ impl SynthEdit {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
     }
+}
+
+/// Give the state text of a Sounder synth, or a state without values if it has none.
+fn state_text(plugin: &PluginRef) -> String {
+    plugin.state.as_deref().map_or_else(
+        || sounder_synths::params::STATE_HEADER.to_owned(),
+        |state| String::from_utf8_lossy(state).into_owned(),
+    )
 }
 
 impl Controller {
@@ -121,6 +132,9 @@ impl Controller {
                 if let Some(zones) = edit.zones {
                     self.set_zones(kit, zones)?;
                 }
+                if let Some(tables) = edit.frame_tables {
+                    self.set_frame_tables(kit, &tables)?;
+                }
                 if !edit.params.is_empty() {
                     self.set_instrument_params(track, &edit.params)?;
                 }
@@ -133,9 +147,10 @@ impl Controller {
                     || edit.waves.is_some()
                     || edit.route.is_some()
                     || edit.zones.is_some()
+                    || edit.frame_tables.is_some()
                 {
                     return Err(format!(
-                        "Device {id} has no Mod kit, wavetables, voice route or sample zones."
+                        "Device {id} takes only a patch, no other part of a synth."
                     ));
                 }
                 if let Some(patch) = edit.patch {
@@ -177,22 +192,20 @@ impl Controller {
                     match &mut instrument.plugin {
                         // The plugins with the kit keep it in their state (see `set_mods`).
                         Some(plugin) => {
-                            let state = plugin.state.as_deref().map_or_else(
-                                || sounder_synths::params::STATE_HEADER.to_owned(),
-                                |s| String::from_utf8_lossy(s).into_owned(),
-                            );
+                            let state = state_text(plugin);
                             plugin.state = Some(replace_kit(&state, &mods).into_bytes());
                         }
                         None => instrument.mods = mods,
                     }
                 }
                 if let (Some(zones), Some(plugin)) = (&edit.zones, &mut instrument.plugin) {
-                    let state = plugin.state.as_deref().map_or_else(
-                        || sounder_synths::params::STATE_HEADER.to_owned(),
-                        |s| String::from_utf8_lossy(s).into_owned(),
-                    );
+                    let state = state_text(plugin);
                     plugin.state =
                         Some(replace_zones(&state, &zones.clone().normalized()).into_bytes());
+                }
+                if let (Some(tables), Some(plugin)) = (&edit.frame_tables, &mut instrument.plugin) {
+                    let state = state_text(plugin);
+                    plugin.state = Some(replace_frame_tables(&state, tables).into_bytes());
                 }
                 if let Some(waves) = &edit.waves {
                     instrument.waves = waves.clone().normalized();

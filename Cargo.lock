@@ -4564,6 +4564,7 @@ dependencies = [
  "sounder-core",
  "sounder-dsp",
  "sounder-model",
+ "sounder-modkit",
  "sounder-synths",
 ]
 

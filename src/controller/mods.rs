@@ -6,7 +6,7 @@
 //! more edits than [`MAX_LIVE_EDITS`] makes a new render graph instead. A
 //! Synth v2 in a rack chain gets a new render graph for each change.
 //!
-//! The plugins Supernova and Mono keep the patch in their plugin state (see
+//! The plugins (Supernova, Mono and others) keep the patch in their plugin state (see
 //! [`sounder_synths::kit`]). A change loads the state with the new patch
 //! into the running plugin and keeps it in the plugin reference of the
 //! model. Undo and redo load the state of the model again.
@@ -142,6 +142,16 @@ pub static MONO_KIT: SynthKit = SynthKit {
     is_target: |index| sounder_mono::MOD_TARGETS.contains(&index),
 };
 
+/// The Mod kit of the plugin MDRC: one set of modulators for each chip.
+pub static MDRC_KIT: SynthKit = SynthKit {
+    first_lfo: sounder_mdrc::FIRST_KIT_LFO,
+    first_envelope: sounder_mdrc::FIRST_KIT_ENVELOPE,
+    envelopes: &sounder_mdrc::ENVELOPE_NAMES,
+    singles: &COMMON_SOURCES,
+    macros: false,
+    is_target: |index| sounder_mdrc::MOD_TARGETS.contains(&index),
+};
+
 /// The Mod kit of the plugin FM6: the LFO of the synth is LFO 1, all
 /// envelopes are kit envelopes.
 pub static FM6_KIT: SynthKit = SynthKit {
@@ -181,6 +191,7 @@ fn synth_kit(kind: InstrumentKind, plugin: Option<&PluginRef>) -> Option<&'stati
         (InstrumentKind::Synth2, None) => Some(&SYNTH2_KIT),
         (_, Some(sounder_supernova::ID)) => Some(&SUPERNOVA_KIT),
         (_, Some(sounder_mono::ID)) => Some(&MONO_KIT),
+        (_, Some(sounder_mdrc::ID)) => Some(&MDRC_KIT),
         (_, Some(sounder_fm6::ID)) => Some(&FM6_KIT),
         (_, Some(sounder_workstation::ID)) => Some(&WORKSTATION_KIT),
         _ => None,
@@ -566,7 +577,7 @@ impl Controller {
         };
         let kit = synth_kit(kind, plugin).ok_or_else(|| {
             format!(
-                "The instrument of the {owner} has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation have it."
+                "The instrument of the {owner} has no Mod kit. Synth v2, Supernova, Mono, MDRC, FM6 and Workstation have it."
             )
         })?;
         let mods = match plugin {

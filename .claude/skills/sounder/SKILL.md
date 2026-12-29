@@ -142,13 +142,17 @@ Supernova, FM6, Workstation (`plugin:org.sounder.<name>`), MDRC
 - `synth_patch_read` (`track`, or `device` for a Sounder Patch effect)
   gives the full state as JSON: `params` by names, `fx_chain` (Synth v2),
   `mods` (the Mod kit), `waves`, `fm_routing` (FM6), `route` (Synth v2),
-  `sequencer` (Mono), `zones` (Workstation), `patch` and `patch_params`
-  (Sounder Patch). `only_changed: true` gives a short answer.
+  `sequencer` (Mono), `zones` (Workstation), `frame_tables` (MDRC), `patch`
+  and `patch_params` (Sounder Patch). `only_changed: true` gives a short answer.
 - `synth_patch_write` (`track`, `patch`) changes only the parts that you
   give. The read shape is also a correct write shape. Sounder checks the
   whole patch first: on an error nothing changes, and the error has a path
   (`mods.routes[1].target: No parameter`). Use `dry_run: true` to check.
   `params` can be an object: `{"Filter 1 cutoff": "800 Hz"}`.
+- `frame_tables` of MDRC (`plugin:org.sounder.chip`) change a note 50 times in one
+  second: `{"pitch": {"steps": ["+0", "+4", "+7"], "loop": 1}}` is a fast chord,
+  `{"wave": {"steps": ["N", "TP", "P"]}, "pitch": {"steps": ["=90", "=50", "=36"]}}`
+  a drum. The user guide ("Frame tables") has all steps.
 - `mod_route` adds, changes or removes one Mod kit route by names:
   `source` (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to `target`
   (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with

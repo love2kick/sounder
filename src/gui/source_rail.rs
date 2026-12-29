@@ -38,6 +38,9 @@ const RAIL_FOLDED: f32 = 20.0;
 /// A page area narrower than this shows the button `Sources ⏷` in place of the rail.
 const RAIL_MIN_PANEL: f32 = 560.0;
 
+/// The lowest height of the rail in points, if the panel has the room.
+const RAIL_MIN_HEIGHT: f32 = 200.0;
+
 /// The height of the cell of a source in points.
 const CELL_HEIGHT: f32 = 15.0;
 
@@ -231,9 +234,11 @@ pub fn with_rail(
         page(ui, actions, true);
         return;
     }
-    // The rail scrolls in the height of the page of the last frame.
+    // The rail scrolls in the height of the page of the last frame, but a short page must not
+    // hide its sources.
     let height_id = Id::unique(("kit rail height", view.owner));
-    let height = ui.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(200.0);
+    let height = ui.data(|d| d.get_temp::<f32>(height_id)).unwrap_or(0.0);
+    let height = height.max(RAIL_MIN_HEIGHT);
     ui.horizontal_top(|ui| {
         // Not lower than the panel shows: the end of the rail stays in view.
         let shown = ui.clip_rect().bottom() - ui.cursor().top();

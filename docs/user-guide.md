@@ -3222,7 +3222,7 @@ The Sounder synth plugins use the same window style as Synth v2:
 |-------|-------|
 | Supernova | Osc (oscillators 1 and 2, mix, pitch envelope), Filter, Env, LFO, Voice (voice, layers), Arp (arpeggiator, motion), FX (chorus, delay), Mod |
 | Mono | Osc (the oscillator mixer, sub, envelope modulation), Filter, Env, LFO, Voice (voice, arpeggiator), Mod |
-| MDRC | Osc (oscillators 1 to 3), Filter (filter, chip, output), Voice (voice, vibrato, frames) |
+| MDRC | Osc (oscillators 1 to 3), Filter (filter, chip, output), Voice (voice, vibrato, frames), Mod |
 | Sketch | One page without tabs: Osc, Filter, Env, LFO and Voice in one row. A small wave shows in the free knob cell of Osc and LFO. |
 | FM6 | Global (algorithm, LFO, voice), Pitch env, Op 1 to Op 6 |
 | Workstation | Osc, Filter, Env, LFO, FX, Combi (timbres 1 to 4), Combi 5-8 |
@@ -3471,7 +3471,7 @@ The "Mod" page has the route list and the editors of the kit modulators:
   Right-click on a step for a glide to the next step. Above: the number of
   steps, the step length, the rate and "Retrigger".
 
-Supernova, Mono, FM6 and Workstation show the same rail and rings, and the
+Supernova, Mono, MDRC, FM6 and Workstation show the same rail and rings, and the
 route list and the editors on their "Mod" page. A synth with the Mod kit in
 a chain of an instrument rack has a "Mod kit" section below its knobs, with
 the rail at the left of the route list. The routes of a synth in a rack chain
@@ -3482,13 +3482,15 @@ make a new render graph at each change: a held note can stop.
 | Synth v2 | LFO 1 and 2, Env 1 to 3 (amp, filter, mod), the macros, MPE, voice, follower | LFO 3 to 8, Env 4 to 6 | the targets of the slots and the key tracking |
 | Supernova | LFO 1 and 2, Env 1 to 3 (amp, filter, pitch), note pressure (the channel pressure), voice | LFO 3 to 8, Env 4 to 6 | the oscillator controls, osc 2 coarse and fine, ring, cross mod, balance, pitch env depth, cutoff, resonance, key track, filter env amount, the LFO 1 and 2 amounts |
 | Mono | LFO 1 and 2, Env 1 and 2 (amp, filter) | LFO 3 to 8, Env 3 to 6 | the oscillator levels, width, metalizer, cutoff, resonance, drive, brute factor, key track, env amount, the LFO 1 amounts and the vibrato |
+| MDRC | Env 1 to 3 (the envelopes of the oscillators 1 to 3) | LFO 1 to 6, Env 4 to 6 | the pulse width, semitones and fine of each oscillator, cutoff, resonance, key track, velocity to cutoff, character, noise floor, unison detune, width, glide, velocity to level, the vibrato, level |
 
-All three have velocity, release velocity, key, mod wheel, aftertouch, pitch
-bend, random, note on, note off and lanes 1 to 4. Supernova and Mono keep
+All of them have velocity, release velocity, key, mod wheel, aftertouch, pitch
+bend, random, note on, note off and lanes 1 to 4. Supernova, Mono and MDRC keep
 their routes in the plugin state (a line `kit 1 …`): the project and the
 plugin presets have them. A plugin state without the line has no routes, so
 an old project sounds as before. Supernova and Mono run the kit once each
-32 or 16 frames.
+32 or 16 frames. MDRC runs one set of modulators for each chip, once each 64
+frames: with "Three notes", the three notes share it.
 
 **Presets.** A Synth v2 preset keeps its routes and kit modulators (a line
 `kit 1 …` after the values). A preset without the line loads with no routes.
@@ -6660,8 +6662,11 @@ names, and they do not support it. The names belong to their owners.
 
 - **Hard restart.** The chip closes the old envelope one or two frames before
   each note, so each note starts the same way. All notes are later by this
-  time. "Frame clock" sets the length of a frame: 50 Hz is 20 ms. "Table start"
-  has no effect.
+  time. "Frame clock" sets the length of a frame: 50 Hz is 20 ms.
+- **Frame tables.** The music programs of the computer changed the chip 50 or 60
+  times in one second. The four frame tables of MDRC do the same. See "Frame
+  tables" below.
+- **Modulation.** The page "Mod" has the Mod kit, as in Supernova and Mono.
 - **High notes.** The chip cannot play above approximately 3.8 kHz (the key B7). A
   higher note plays one or two octaves lower.
 - **Vibrato.** The vibrato starts "Vibrato delay" after the note. The mod wheel
@@ -6670,8 +6675,57 @@ names, and they do not support it. The names belong to their owners.
 **CPU.** Each chip that sounds costs CPU time. For less, use fewer "Voices",
 "Three notes" or the 8580.
 
-**Presets.** MDRC has "Init" and seven sounds: "Clay Bass", "Square Comet", "Quick
-Bead", "Slow Kiln", "Gravel Drum", "Ring Lantern" and "Torn Sync".
+#### Frame tables
+
+A frame table is a list of up to 64 steps. Each step stays for one frame of the
+"Frame clock", or for more frames with a higher speed. The clock can also be a
+note value of the project: then the steps follow the tempo.
+
+| Table | What a step does | Examples |
+|-------|------------------|----------|
+| `wave` | Sets the waves of an oscillator: `T`, `S`, `P`, `N` (triangle, saw, pulse, noise), `-` (no wave) or `.` (the wave, the ring and the sync of the knobs). The letters `r`, `y`, `t` after it turn on ring, sync and the test bit. | `N`, `TP`, `Pr`, `.`, `-` |
+| `pitch` | Moves the pitch in semitones (-48 to 48), plays a fixed key (0 to 127), or plays a held key. | `+7`, `-12`, `=36`, `k1` |
+| `pulse` | Sets the pulse width (0 to 4095, 2048 is a square), or adds to it for a number of moves (1 to 255). | `=2048`, `+24*40` |
+| `cutoff` | Sets the cutoff (0 to 2047), or adds to it. | `=1900`, `-60*8` |
+
+Each table has these settings:
+
+- **Speed**: the frames of one move, 1 to 16.
+- **Loop**: the step that comes after the last one. Without a loop, the last step
+  stays.
+- **Release**: the step that plays when the note ends. The steps from there on
+  do not play while you hold the key.
+- **Oscillators**: which of the three oscillators follow the table. The cutoff table has
+  no such setting. In the voice mode "Three notes", each note uses the setting of oscillator 1.
+
+"Table start" selects when the tables start again: with "Each note", or with "First
+note" only when no other key is down (in "Mono", "Unison" and "Three notes").
+
+The steps `k1` to `k8` play the keys that you hold, from the lowest key. With fewer
+keys, the count starts again. They work in the voice mode "Mono". Hold a chord, and one
+chip plays it as a fast arpeggio. In the other modes, these steps play the note.
+
+The value of a pulse or cutoff table replaces the knob. The Mod kit, "Key track"
+and "Velocity to cutoff" add to it.
+
+The window has no editor for the tables yet. Change them with the console or with an agent
+(`synth_patch_write`, see section 17). In the console, the numbers of the steps
+start at 1:
+
+```
+frametable 2                                 (show the tables of track 2)
+frametable 2 pitch +0,+4,+7,+12 loop=1       (a fast major chord)
+frametable 2 pulse =2048,+44*40,-44*40 loop=2 osc=1
+frametable 2 pitch speed=2                   (change only the speed)
+frametable 2 wave off
+```
+
+The project, the presets and the A/B compare keep the tables. A change is one undo step.
+
+**Presets.** MDRC has "Init" and eleven sounds: "Clay Bass", "Square Comet", "Quick
+Bead", "Slow Kiln", "Gravel Drum", "Ring Lantern" and "Torn Sync". Four sounds use the frame
+tables: "Spinning Dime" (a fast arpeggio), "Tin Boot" (a drum), "Slow Shutter" (a
+moving pulse width) and "Key Carousel" (hold a chord).
 
 ### Supernova
 
@@ -8404,9 +8458,9 @@ during the call. The description of each tool names the main fields of
 | `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |
 | `clip_stretch` | Stretch a timeline clip with its content by `factor` (0.5 is half as long). An audio clip without warp gets warp (`warp_turned_on`). |
 | `section_move`, `section_duplicate`, `section_delete` | Move, copy or delete a section of the song (from a locator to the next one) with all tracks, automation and tempo points. `project_info` gives the `sections` with their numbers. `before` is the number of the section that comes after the place. |
-| `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, MDRC, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
+| `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, MDRC, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, the frame tables of MDRC, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
 | `synth_patch_write` | Change a synth with a JSON patch in the shape of `synth_patch_read`. Only the given parts and parameters change. `params` can be an object such as `{"Filter 1 cutoff": "800 Hz"}`. Sounder checks the whole patch first and gives each error with its path (for example `mods.routes[1].target: No parameter`), and then nothing changes. All changes are one undo step. `dry_run` checks and lists the changes, but changes nothing. |
-| `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova or Mono by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. The shape of `synth_patch_read` is also correct (`"mode": "Free"`, `points` as a list of objects). |
+| `mod_route` | Add, change or remove one route of the Mod kit of a Synth v2, Supernova, Mono, MDRC, FM6 or Workstation by names: a source (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to a target (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with `amount`, `bipolar`, `curve` and `aux`. `settings` sets the kit LFO, envelope or lane of the source, for example `{"rate": 0.3, "shape": "sine"}`. The shape of `synth_patch_read` is also correct (`"mode": "Free"`, `points` as a list of objects). |
 | `wavetable_make` | Make a wavetable on oscillator 1, 2 or 3 of a Synth v2, and make the oscillator play it. The sources: a `formula` of `x` (the phase) and `y` (the frame position), `harmonics` (one list of levels for each frame, or key frames with a `morph`), a `factory` table by name, an audio `clip` of the project (or a part of it with `start_seconds` and `seconds`), or an audio file (`path`) in an allowed folder. |
 | `modulation_set` | Make a parameter a target of a modulator (add one with `device_add` and `effect:lfo`, `effect:follower`, `effect:steps` or `effect:randommod`), change the amount (-1 to 1) or remove it. `bipolar` sets if the parameter moves to both sides of its value. `device_bypass` turns a modulator off. `project_info` lists the targets of each modulator. |
 | `render` | Render the song, a bar range, one track (`track`) or the session clips, and analyze the result. Options: `detail` (numbers for each bar and more, see below), `images` (a spectrogram and a loudness picture), `views` (the pictures to give: `spectrogram`, `loudness`, `low_end`, `stem_panel`), `stems` (one analysis for each track and return track). Sends progress messages, and stops when the agent cancels the call. |
@@ -8523,10 +8577,11 @@ correct write: a write changes only the parts that it names.
 |------|--------|-------------|
 | `params` | All | Each parameter: `param` (the number), `name`, `section`, `value`, `text`, `unit`. A write takes an object `{"<name>": value}` or the list of the read. |
 | `fx_chain` | Synth v2 | The effects in their order, each with `fx`, `on` and `params`. A write puts the given effects first, in the given order. |
-| `mods` | Synth v2, Supernova, Mono, FM6 | `routes` (`source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`), and the kit `lfos`, `envelopes`, `lanes` and `follower`. A given list replaces the list. |
+| `mods` | Synth v2, Supernova, Mono, MDRC, FM6, Workstation | `routes` (`source`, `target`, `amount`, `bipolar`, `curve`, `aux`, `on`), and the kit `lfos`, `envelopes`, `lanes` and `follower`. A given list replaces the list. |
 | `waves` | Synth v2, Supernova | `oscillators`: `osc`, `table` (`name`, `factory`, `frames`, and `samples` on request) and `remap`. `table: null` removes the table. Supernova has one oscillator with a table (its wavetable oscillator). |
 | `fm_routing` | FM6 | `routing` ("Algorithm" or "Matrix"), `algorithm`, `links` (`from`, `to`, `level` by operator numbers 1 to 8, the same number is the feedback) and `outputs` (`op`, `level`). A write with `links` or `outputs` sets the full matrix (a link that it does not name is 0) and the routing "Matrix". `{"algorithm": 5}` selects an algorithm, `{"copy_algorithm": true}` copies the algorithm into the matrix. |
 | `route` | Synth v2 | `links` (`from`, `to`, `level`, by node names such as `Osc 1` and `Filter 1`) and the drawn filter `responses`. No links is the fixed flow. |
+| `frame_tables` | MDRC | `wave`, `pitch`, `pulse` and `cutoff`, each with `steps` (a list of texts such as `"TPr"`, `"+7"` or `"+24*40"`), `speed`, `loop` and `release` (step numbers from 1, or `null`) and `oscillators` (a list of 1 to 3, not for `cutoff`). A write changes only the tables and fields that it names. `"steps": []` turns a table off. See "Frame tables" in "MDRC". |
 | `patch`, `patch_params` | Sounder Patch | The patch (modules, cables, Core code, panel), and the module parameters by module title: `{"Osc 2": {"Wave": "Saw"}}`. |
 
 A measured loop to make a sound like a sample:

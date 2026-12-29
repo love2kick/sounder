@@ -168,6 +168,7 @@ impl Controller {
         self.refresh_warp();
         self.sync_plugin_kits();
         self.sync_plugin_zones();
+        self.sync_plugin_frame_tables();
         // An undo can go back to the saved state: compare the text at once.
         self.forget_dirty_check();
     }

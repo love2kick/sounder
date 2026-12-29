@@ -1,11 +1,13 @@
 //! The instrument on the audio thread: no allocation, and its time for a block.
 
+use std::any::Any;
 use std::time::Instant;
 
 use assert_no_alloc::assert_no_alloc;
 use sounder_core::denormal::flush_denormals;
 use sounder_dsp::TransportInfo;
-use sounder_mdrc::{Mdrc, PARAM_COUNT, PARAMS, index};
+use sounder_mdrc::{MOD_TARGETS, Mdrc, PARAM_COUNT, PARAMS, decode_frame_tables, index};
+use sounder_modkit::{EnvDef, Kit, LfoDef, ModPatch, Route, Source};
 use sounder_synths::testing::engine_with;
 use sounder_synths::{Expression, SynthEngine};
 
@@ -16,6 +18,37 @@ static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisable
 const RATE: f32 = 48_000.0;
 const FRAMES: usize = 512;
 
+/// Tables that move at each frame.
+const TABLES: &str = "frametables 1 wave:o5,s1,l1,r3:N,TP,P,.r pitch:o7,s1,l0,r-:k1,+4,+7,=60 \
+                      pulse:o7,s1,l1,r-:=2048,+24*40,-24*40 cutoff:s1,l0,r-:=1900,-60*8,+90*9";
+
+/// The tables as the main thread gives them to the audio thread.
+fn tables(line: &str) -> Box<dyn Any + Send> {
+    Box::new(decode_frame_tables(line))
+}
+
+/// A kit with a route to each of the first `count` targets.
+fn kit(count: usize) -> Kit {
+    let sources = [
+        Source::Lfo(0),
+        Source::Env(3),
+        Source::Env(0),
+        Source::Velocity,
+        Source::Lfo(1),
+        Source::Random,
+        Source::NoteOff,
+    ];
+    let routes = MOD_TARGETS.iter().zip(sources.iter().cycle()).take(count);
+    Kit::new(&ModPatch {
+        routes: routes
+            .map(|(target, source)| Route::new(*source, *target as u16, 0.2))
+            .collect(),
+        lfos: vec![LfoDef::default(); 2],
+        envelopes: vec![EnvDef::default()],
+        ..ModPatch::default()
+    })
+}
+
 #[test]
 fn notes_and_all_parameters_run_without_allocation() {
     let mut engine = engine_with::<Mdrc>(RATE, &[]);
@@ -23,8 +56,16 @@ fn notes_and_all_parameters_run_without_allocation() {
     let mut right = [0.0; FRAMES];
     let transport = TransportInfo::default();
     let mut peak = 0.0_f32;
+    let mut lines = [TABLES, "", "frametables 1 pulse:o7,s1,l-,r-:=9"].map(tables);
+    let mut kits = [kit(MOD_TARGETS.len()), Kit::default(), kit(3)];
     assert_no_alloc(|| {
         for event in 0..600_usize {
+            if event % 7 == 3 {
+                engine.swap_data(&mut lines[event % 3]);
+            }
+            if event % 11 == 5 {
+                engine.swap_kit(&mut kits[event % 3]);
+            }
             engine.note_on(30 + (event * 11 % 90) as u8, 0.8);
             engine.note_on(30 + (event * 7 % 90) as u8, 0.5);
             // Each parameter goes to both ends and to the middle.
@@ -51,13 +92,26 @@ fn notes_and_all_parameters_run_without_allocation() {
     assert!(peak > 0.05 && peak.is_finite());
 }
 
-/// Measure the time of each block of 512 frames with a chord of 1, 6 and 8 notes.
+/// Measure the time of each block of 512 frames with a chord of 1, 6 and 8 notes: first without the
+/// frame tables, then with all four tables, and then with eight routes of the Mod kit too.
 ///
 /// `cargo test --release -p sounder-mdrc --test instrument -- --ignored --nocapture`
 #[test]
 #[ignore = "a measurement, only useful in a release build"]
 fn block_times() {
     flush_denormals();
+    for (name, line, routes) in [
+        ("plain", "", 0),
+        ("tables", TABLES, 0),
+        ("tables and routes", TABLES, 8),
+    ] {
+        println!("{name}:");
+        measure(line, routes);
+    }
+}
+
+/// Print the times with the tables of `line` and the first `routes` routes.
+fn measure(line: &str, routes: usize) {
     let block = FRAMES as f64 / f64::from(RATE) * 1e6;
     for chip in [0.0, 1.0] {
         for notes in [0, 1, 6, 8] {
@@ -69,6 +123,8 @@ fn block_times() {
             values[index::VOICES] = 7.0;
             values[index::VIBRATO_DEPTH] = 20.0;
             let mut engine = engine_with::<Mdrc>(RATE, &values);
+            engine.swap_data(&mut tables(line));
+            engine.swap_kit(&mut kit(routes));
             let mut left = [0.0; FRAMES];
             let mut right = [0.0; FRAMES];
             let transport = TransportInfo::default();

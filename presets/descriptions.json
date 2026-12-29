@@ -3060,6 +3060,15 @@
       "mdrc"
     ]
   },
+  "org.sounder.chip/Key Carousel": {
+    "description": "MDRC. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 200 ms, mono.",
+    "tags": [
+      "bright",
+      "tonal",
+      "sustained",
+      "mdrc"
+    ]
+  },
   "org.sounder.chip/Quick Bead": {
     "description": "MDRC. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
     "tags": [
@@ -3086,11 +3095,37 @@
       "mdrc"
     ]
   },
+  "org.sounder.chip/Slow Shutter": {
+    "description": "MDRC. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 230 ms, mono.",
+    "tags": [
+      "warm",
+      "tonal",
+      "sustained",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Spinning Dime": {
+    "description": "MDRC. A bright, tonal sound with a sharp attack that fades while the key is down, a short tail of 120 ms, mono.",
+    "tags": [
+      "bright",
+      "tonal",
+      "mdrc"
+    ]
+  },
   "org.sounder.chip/Square Comet": {
     "description": "MDRC. A bright, tonal sound with a sharp attack that fades while the key is down, a short tail of 170 ms, mono.",
     "tags": [
       "bright",
       "tonal",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Tin Boot": {
+    "description": "MDRC. A bright, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "tags": [
+      "bright",
+      "tonal",
+      "short",
       "mdrc"
     ]
   },

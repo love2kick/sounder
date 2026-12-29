@@ -59,6 +59,7 @@ fn a_command_that_takes_the_line_needs_one_space_after_its_name() {
         "mod",
         "wavetable",
         "route",
+        "frametable",
         "synthfx",
         "patch",
     ];

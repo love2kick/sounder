@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use sounder_dsp::synth2::{self as s2, FX_SLOT1, Fx};
 use sounder_patch::{Graph, Module, ModuleId, Patch};
 
+use super::frame_tables::{frame_tables_text, plan_frame_tables};
 use super::plan_mods::plan_mods;
 use super::plan_route::plan_route;
 use super::plan_waves::{WavePlace, plan_fm_routing, plan_waves};
@@ -42,7 +43,7 @@ pub(super) struct Plan {
 }
 
 /// The parts of a patch that a write knows.
-const PARTS: [&str; 10] = [
+const PARTS: [&str; 11] = [
     "params",
     "fx_chain",
     "mods",
@@ -53,6 +54,7 @@ const PARTS: [&str; 10] = [
     "patch_params",
     "sequencer",
     "zones",
+    "frame_tables",
 ];
 
 /// Read a write of `patch` for the synth of `owner` and check it all.
@@ -95,6 +97,9 @@ pub(super) fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<P
     }
     if let Some(value) = parts.get("zones") {
         draft.zones(value);
+    }
+    if let Some(value) = parts.get("frame_tables") {
+        draft.frame_tables(value);
     }
     if let Some(value) = parts.get("route") {
         draft.route(value);
@@ -180,7 +185,7 @@ impl Draft<'_> {
         let Some((kit, mods)) = &self.synth.kit else {
             return self.missing(
                 "mods",
-                "has no Mod kit. Synth v2, Supernova, Mono, FM6 and Workstation have it.",
+                "has no Mod kit. Synth v2, Supernova, Mono, MDRC, FM6 and Workstation have it.",
             );
         };
         if let Some(new) = plan_mods(kit, self.synth.infos, mods, value, &mut self.errors)
@@ -224,6 +229,19 @@ impl Draft<'_> {
             self.changes
                 .push(format!("Sample zones: {} zones", map.zones.len()));
             self.edit.zones = Some(map);
+        }
+    }
+
+    fn frame_tables(&mut self, value: &Value) {
+        let Some(old) = &self.synth.frame_tables else {
+            return self.missing("frame_tables", "has no frame tables. MDRC has them.");
+        };
+        if let Some(tables) = plan_frame_tables(old, value, &mut self.errors)
+            && tables != *old
+        {
+            self.changes
+                .push(format!("Frame tables: {}", frame_tables_text(&tables)));
+            self.edit.frame_tables = Some(tables);
         }
     }
 
