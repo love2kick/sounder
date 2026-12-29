@@ -25,6 +25,7 @@ sounder-test-plugins = { path = "crates/sounder-test-plugins" }
 sounder-synths = { path = "crates/sounder-synths" }
 sounder-sketch = { path = "crates/sounder-sketch" }
 sounder-mono = { path = "crates/sounder-mono" }
+sounder-mdrc = { path = "crates/sounder-mdrc" }
 sounder-supernova = { path = "crates/sounder-supernova" }
 sounder-fm6 = { path = "crates/sounder-fm6" }
 sounder-workstation = { path = "crates/sounder-workstation" }
@@ -238,6 +239,9 @@ opt-level = 2
 opt-level = 2
 
 [profile.dev.package.sounder-mono]
+opt-level = 2
+
+[profile.dev.package.sounder-mdrc]
 opt-level = 2
 
 [profile.dev.package.sounder-supernova]

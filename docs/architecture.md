@@ -102,6 +102,7 @@ The text names the development phase that added or measured a function
 | `sounder-supernova` | Supernova: a polyphonic virtual analog synth plugin with a supersaw, a wavetable oscillator with 16 unison copies, two inserts in each voice, dual and split modes, motion control and effects. |
 | `sounder-fm6`    | FM6: an FM synth plugin with 32 algorithms of six operators, a free matrix of eight operators, wavetable waves, the Mod kit and the SysEx voice format of the reference. Sounder uses its `sysex` module for the SysEx import and export. |
 | `sounder-workstation` | Workstation: a sample-based synth plugin with multisamples, user sample zones, programs of one or two oscillators, two effects and combis of 8 timbres. |
+| `sounder-mdrc`   | MDRC: a synth with the sound of a home computer chip. It has the digital part of the chip and the rate converter, without a filter, notes and a plugin. The program does not use it yet. |
 | `sounder-modkit` | Mod kit: the modulation system of the Sounder synths (sources, routes, LFOs, envelopes, lanes). |
 | `sounder-patch`  | Sounder Patch: the modular patch system (modules, cables, Core code, panel). |
 | `sounder-<synth>-clap` | The CLAP plugin file of one Sounder synth for other hosts (`sketch`, `mono`, `supernova`, `fm6`, `workstation`). Only `export_synth!`. |
@@ -3077,6 +3078,7 @@ The device panel and the panels of the devices.
 | `crates/sounder-supernova/` | The Supernova synth plugin. `src/`: `params.rs`, `presets.rs`, `kit_presets.rs`, `engine.rs` with `engine/{notes,control,render,voice}.rs` (the notes and the arpeggiator, the control update, the render of a block, one voice) and `engine/{effects,motion_sets,insert_lines}.rs` (the parts of the engine) |
 | `crates/sounder-fm6/` | The FM6 synth plugin (see its `NOTICE`). `src/`: `params.rs`, `state.rs` (the voice formats and the state), `patches.rs`, `designs.rs`, `engine.rs` with `engine/{notes,render,voice,envelopes,lfo,routing}.rs` |
 | `crates/sounder-workstation/` | The Workstation synth plugin and its samples (`samples/SOURCES.md`). `src/`: `params.rs`, `programs.rs`, `engine.rs` with `engine/{program,notes,voice,render}.rs` (the settings from the parameters, the start and the end of notes, one voice, the render with the Mod kit) |
+| `crates/sounder-mdrc/` | The digital part of the MDRC synth. The program does not use it yet. `src/`: `chip.rs` (one chip with three voices), `oscillator.rs`, `waves.rs`, `noise.rs`, `combined.rs` (the model of the combined waves), `envelope.rs`, `dac.rs` and `tables.rs` (the converters of the two versions), `output.rs` (the sum of the voices, the place of the filter), `clock.rs`, `rate_converter.rs`, `bank.rs` (all chips and their rate converter). `examples/listening_set.rs` writes WAV files for a check by ear |
 | `scripts/workstation-samples.sh` | Make the Workstation samples again from their sources |
 | `presets/` | Factory presets of the synth plugins |
 

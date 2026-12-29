@@ -37,6 +37,7 @@ The root crate `sounder` is the program. The library crates are in `crates/`.
 | `sounder-ui` | Shared widgets: knobs, graphs, spectrum. |
 | `sounder-synths` | Shared code of the Sounder synths: CLAP glue, parameters, state, voices, test harness (`testing`). |
 | `sounder-sketch`, `sounder-mono`, `sounder-supernova`, `sounder-fm6`, `sounder-workstation` | The Sounder synths (libraries). The program links them as built-in plugins. |
+| `sounder-mdrc` | MDRC: a synth with the sound of a home computer chip. It has the digital part of the chip only, without a plugin. The program does not use it yet. |
 | `sounder-<synth>-clap` | The `.clap` file of each synth for other hosts. Only `export_synth!`. |
 | `sounder-test-dir` | Folders for the tests that remove themselves (`TestDir`), and the tests of the code structure (`tests/code_rules.rs`) and of the paths in the documents (`tests/doc_paths.rs`). Only a dev-dependency. |
 | `sounder-test-plugins` | CLAP and VST3 test plugins for the tests. |
@@ -96,7 +97,7 @@ The CI (`.github/workflows/ci.yml`) runs format, clippy and
 | Paths in the documents | `cargo test -p sounder-test-dir --test doc_paths` |
 | Frame budget (timing, ignored) | `cargo test --release -- --ignored frame_budget --nocapture` |
 | MCP end-to-end tests | `cargo test --test mcp` |
-| Benchmarks (`criterion`) | `cargo bench -p sounder-engine`, `cargo bench -p sounder-supernova` (also `sounder-dsp`, `-fm6`, `-mono`, `-sketch`, `-workstation`, `-patch`) |
+| Benchmarks (`criterion`) | `cargo bench -p sounder-engine`, `cargo bench -p sounder-supernova` (also `sounder-dsp`, `-fm6`, `-mdrc`, `-mono`, `-sketch`, `-workstation`, `-patch`) |
 | Write the MCP schema snapshot | `SOUNDER_UPDATE_SNAPSHOT=1 cargo test tool_schemas_match_snapshot` |
 | Write the factory presets | `SOUNDER_WRITE_PRESETS=1 cargo test --bin sounder factory`, or `SOUNDER_WRITE_PRESETS=1 cargo test -p <synth crate>` |
 | Synth plugin files for other hosts | `scripts/build-plugins.sh release` |
