@@ -5,7 +5,7 @@
 #![cfg(debug_assertions)]
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
-use sounder_mdrc::{ChipBank, Clock, Version, VoiceRegisters, Waves};
+use sounder_mdrc::{ChipBank, Clock, OutputRegisters, Version, VoiceRegisters, Waves};
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -32,6 +32,19 @@ fn render_and_all_changes_run_without_allocation() {
                 };
                 chip.set_version(version);
                 chip.set_envelope_fault(event % 3 == 0);
+                chip.set_output(OutputRegisters {
+                    cutoff: 30 * u16::from(event),
+                    resonance: event % 16,
+                    routes: [event % 2 == 0, event % 3 != 0, true],
+                    low: event % 3 != 0,
+                    band: event % 4 == 0,
+                    high: event % 5 == 0,
+                    volume: 15 - event % 4,
+                    volume_clicks: event % 6 < 3,
+                    computer_output: event % 12 < 6,
+                    character: f32::from(event) / 32.0 - 1.0,
+                    noise_floor: f32::from(event % 5) / 4.0,
+                });
                 for voice in 0..3 {
                     let registers = VoiceRegisters {
                         frequency: 1_000 * (u16::from(event) + 1),

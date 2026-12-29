@@ -26,7 +26,9 @@ impl ChipBank {
     /// thread.
     pub fn new(chips: usize, version: Version, sample_rate: f64) -> Self {
         Self {
-            chips: (0..chips).map(|_| Chip::new(version)).collect(),
+            chips: (0..chips as u32)
+                .map(|seed| Chip::with_seed(version, seed))
+                .collect(),
             levels: vec![[1.0; 2]; chips].into(),
             converters: [Clock::Pal, Clock::Ntsc]
                 .map(|clock| RateConverter::new(clock.sample_rate(), sample_rate)),
@@ -43,6 +45,9 @@ impl ChipBank {
         if clock != self.clock {
             self.clock = clock;
             self.converters[clock as usize].clear();
+            for chip in &mut self.chips {
+                chip.set_clock(clock);
+            }
         }
     }
 

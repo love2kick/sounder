@@ -13,13 +13,23 @@ fn held(waves: Waves, frequency: u16) -> VoiceRegisters {
     }
 }
 
-/// Give `count` samples after the attack.
+/// Give `count` samples of the voices after the attack, without the filters of the output.
 fn samples(chip: &mut Chip, count: usize) -> Vec<f32> {
     // The attack takes 255 × 9 cycles.
-    chip.render(&mut [0.0; 600]);
-    let mut out = vec![0.0; count];
-    chip.render(&mut out);
-    out
+    let start = 600;
+    let mut out = vec![0.0; start + count];
+    for out in out.chunks_mut(CHUNK) {
+        let mut voices = [[0.0; CHUNK]; VOICES];
+        if chip.is_silent() {
+            chip.rest_envelopes(out.len());
+        } else {
+            chip.render_voices(&mut voices, out.len());
+        }
+        for (at, out) in out.iter_mut().enumerate() {
+            *out = (voices[0][at] + voices[1][at] + voices[2][at]) / 3.0;
+        }
+    }
+    out.split_off(start)
 }
 
 #[test]
@@ -95,17 +105,22 @@ fn a_voice_without_a_wave_is_silent() {
 #[test]
 fn a_chip_with_closed_envelopes_stops() {
     let mut chip = Chip::new(Version::Mos6581);
-    assert!(chip.is_silent());
+    assert!(chip.is_silent() && chip.is_resting());
     let mut voice = held(Waves::SAW, 9_000);
     chip.set_voice(2, voice);
-    assert!(!chip.is_silent());
-    samples(&mut chip, 100);
+    assert!(!chip.is_silent() && !chip.is_resting());
+    chip.render(&mut [0.0; 700]);
     voice.gate = false;
     chip.set_voice(2, voice);
-    samples(&mut chip, 2_000);
-    assert!(chip.is_silent());
+    chip.render(&mut [0.0; 2_600]);
+    // The voices are at their end, the high-pass of the output is not.
+    assert!(chip.is_silent() && !chip.is_resting());
     let phases = chip.phases;
-    assert!(samples(&mut chip, 100).iter().all(|x| x.to_bits() == 0));
+    chip.render(&mut vec![0.0; 200_000]);
+    assert!(chip.is_resting());
+    let mut out = [1.0; 100];
+    chip.render(&mut out);
+    assert!(out.iter().all(|x| x.to_bits() == 0));
     assert_eq!(chip.phases, phases);
 }
 
@@ -148,4 +163,21 @@ fn registers_with_too_many_bits_use_their_low_bits() {
     };
     wide.set_voice(0, voice);
     assert_eq!(samples(&mut wide, 1_000), samples(&mut narrow, 1_000));
+}
+
+#[test]
+fn a_resting_chip_clicks_when_its_volume_changes() {
+    let mut chip = Chip::new(Version::Mos6581);
+    let mut peak = |volume| {
+        chip.set_output(OutputRegisters {
+            volume,
+            ..OutputRegisters::default()
+        });
+        let mut out = [0.0_f32; 500];
+        chip.render(&mut out);
+        out.iter().fold(0.0_f32, |peak, x| peak.max(x.abs()))
+    };
+    // The first settings of a new chip are no change.
+    assert_eq!(peak(10), 0.0);
+    assert!(peak(0) > 0.25);
 }

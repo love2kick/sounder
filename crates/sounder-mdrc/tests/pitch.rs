@@ -19,8 +19,9 @@ fn measured(clock: Clock, rate: f64, register: u16, seconds: f64) -> f64 {
     let mut left = vec![0.0; (seconds * rate) as usize];
     let mut right = left.clone();
     bank.render(&mut left, &mut right);
-    // The attack ends after 2.3 ms.
-    let start = (0.004 * rate) as usize;
+    // The attack ends after 2.3 ms. The high-pass of the output needs more time to come to rest,
+    // which moves the first zeros of a low note.
+    let start = (0.4 * seconds * rate) as usize;
     let rises: Vec<f64> = (start..left.len())
         .filter(|at| left[at - 1] < 0.0 && left[*at] >= 0.0)
         .map(|at| at as f64 - f64::from(left[at] / (left[at] - left[at - 1])))
@@ -40,7 +41,7 @@ fn each_note_has_its_pitch() {
                     assert!(note > 106, "note {note}");
                     continue;
                 }
-                let seconds = if note < 45 { 0.6 } else { 0.1 };
+                let seconds = if note < 45 { 0.8 } else { 0.15 };
                 let found = measured(clock, rate, clock.register(hz), seconds);
                 // One register step, and the error of the measurement.
                 let limit = clock.frequency(1) + hz * 2e-4;

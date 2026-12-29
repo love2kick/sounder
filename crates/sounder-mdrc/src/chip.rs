@@ -1,10 +1,10 @@
-//! One chip: three voices that run with whole numbers at each chip cycle.
+//! One chip: three voices that run with whole numbers at each chip cycle, and its output.
 
-use crate::clock::CYCLES_PER_SAMPLE;
+use crate::clock::{CYCLES_PER_SAMPLE, Clock};
 use crate::envelope::{Envelope, Rates};
 use crate::noise::Noise;
 use crate::oscillator::{self, Cycles, Motion, WaveSettings};
-use crate::output;
+use crate::output::{Output, OutputRegisters};
 use crate::tables::{Tables, Version};
 use crate::waves::Waves;
 
@@ -52,11 +52,12 @@ struct Voice {
     envelope: Envelope,
 }
 
-/// One chip with three voices.
+/// One chip with three voices, a filter and an output.
 pub struct Chip {
     voices: [Voice; VOICES],
     phases: [u32; VOICES],
     tables: &'static Tables,
+    output: Output,
 }
 
 impl Chip {
@@ -65,6 +66,11 @@ impl Chip {
     /// The first chip of the program calculates the tables of both versions. Do it before the
     /// audio thread starts.
     pub fn new(version: Version) -> Self {
+        Self::with_seed(version, 0)
+    }
+
+    /// Make a silent chip with its own noise floor. The same `seed` gives the same noise.
+    pub fn with_seed(version: Version, seed: u32) -> Self {
         // The audio thread can then change the version without this work.
         for version in Version::ALL {
             Tables::of(version);
@@ -78,12 +84,29 @@ impl Chip {
             voices: [voice; VOICES],
             phases: [0; VOICES],
             tables: Tables::of(version),
+            output: Output::new(version, seed),
         }
     }
 
     /// Change the version of the chip. The voices continue.
     pub fn set_version(&mut self, version: Version) {
         self.tables = Tables::of(version);
+        self.output.set_version(version);
+    }
+
+    /// Tell the chip its clock, for the frequencies of its filters. A new chip has PAL.
+    ///
+    /// [`ChipBank::set_clock`](crate::ChipBank::set_clock) does this for its chips.
+    pub fn set_clock(&mut self, clock: Clock) {
+        self.output.set_clock(clock);
+    }
+
+    /// Set the registers of the filter and the output before the next sample.
+    ///
+    /// The same registers again cost nothing, so a control block can always call this. Settings
+    /// before the first sample make no volume step.
+    pub fn set_output(&mut self, registers: OutputRegisters) {
+        self.output.set_registers(registers);
     }
 
     /// Turn the "Envelope fault" of all voices on or off. It is off in a new chip.
@@ -117,53 +140,86 @@ impl Chip {
     }
 
     /// Tell if all envelopes are at 0 and stay there until a gate opens.
+    ///
+    /// The filter can still ring, see [`is_resting`](Self::is_resting).
     pub fn is_silent(&self) -> bool {
         self.voices.iter().all(|voice| voice.envelope.is_closed())
     }
 
-    /// Write the next samples at a quarter of the clock, -1 to 1.
+    /// Tell if the output is silent until a gate opens or the volume makes a step.
     ///
-    /// The chip stops its phases and its noise while it is silent.
+    /// The chip then does no work. This comes after [`is_silent`](Self::is_silent), when the
+    /// filters are quiet. With a noise floor it never comes.
+    pub fn is_resting(&self) -> bool {
+        self.is_silent() && self.output.is_resting()
+    }
+
+    /// Write the next samples at a quarter of the clock. Three full voices past the filter stay
+    /// near -1 to 1, the resonance of the filter can go above it.
+    ///
+    /// The chip stops its phases and its noise while its envelopes are closed.
     pub fn render(&mut self, out: &mut [f32]) {
-        if self.is_silent() {
-            out.fill(0.0);
-            let cycles = (out.len() * CYCLES_PER_SAMPLE) as u32;
-            for voice in &mut self.voices {
-                voice.envelope.rest(cycles);
-            }
-            return;
+        let mut left = out;
+        if !left.is_empty() {
+            self.output.start();
         }
-        for chunk in out.chunks_mut(CHUNK) {
+        while !left.is_empty() {
+            if self.is_resting() {
+                left.fill(0.0);
+                self.rest_envelopes(left.len());
+                return;
+            }
+            self.output.wake();
+            let count = left.len().min(self.output.room());
+            let (chunk, later) = left.split_at_mut(count);
             self.render_chunk(chunk);
+            left = later;
         }
     }
 
     fn render_chunk(&mut self, out: &mut [f32]) {
+        let mut voices = [[0.0; CHUNK]; VOICES];
+        let sounding = !self.is_silent();
+        if sounding {
+            self.render_voices(&mut voices, out.len());
+        } else {
+            self.rest_envelopes(out.len());
+        }
+        let ended = self.is_silent();
+        self.output.render(&voices, out, sounding, ended);
+    }
+
+    /// Move the closed envelopes by `count` samples.
+    fn rest_envelopes(&mut self, count: usize) {
+        for voice in &mut self.voices {
+            voice.envelope.rest((count * CYCLES_PER_SAMPLE) as u32);
+        }
+    }
+
+    /// Write the next `count` samples of each voice. The samples of a closed voice stay 0.
+    fn render_voices(&mut self, samples: &mut [[f32; CHUNK]; VOICES], count: usize) {
         let mut levels: [Cycles<f32>; VOICES] = [[0.0; CHUNK_CYCLES]; VOICES];
-        let cycles = out.len() * CYCLES_PER_SAMPLE;
         let mut open = [0; VOICES];
         for ((voice, levels), open) in self.voices.iter_mut().zip(&mut levels).zip(&mut open) {
             *open = voice
                 .envelope
-                .render(&mut levels[..cycles], &self.tables.level);
+                .render(&mut levels[..count * CYCLES_PER_SAMPLE], &self.tables.level);
         }
         let last = open.iter().max().map_or(0, |cycles| *cycles);
-        let (sounding, rest) = out.split_at_mut(last.div_ceil(CYCLES_PER_SAMPLE));
-        rest.fill(0.0);
-        if sounding.is_empty() {
-            return;
+        let cycles = last.next_multiple_of(CYCLES_PER_SAMPLE);
+        if cycles > 0 {
+            self.render_waves(&levels, &open, cycles, samples);
         }
-        let voices = self.render_voices(&levels, &open, sounding.len() * CYCLES_PER_SAMPLE);
-        output::mix(&voices, sounding);
     }
 
-    /// Run the voices for `cycles` and give the samples of each. A closed voice gives 0.
-    fn render_voices(
+    /// Run the phases for `cycles` and write the samples of each voice while it is open.
+    fn render_waves(
         &mut self,
         levels: &[Cycles<f32>; VOICES],
         open: &[usize; VOICES],
         cycles: usize,
-    ) -> [[f32; CHUNK]; VOICES] {
+        samples: &mut [[f32; CHUNK]; VOICES],
+    ) {
         let before = self.phases;
         let motions = self.voices.map(|voice| Motion {
             step: if voice.registers.test {
@@ -176,7 +232,6 @@ impl Chip {
         let mut phases = [[0; CHUNK_CYCLES]; VOICES];
         oscillator::run_phases(&mut self.phases, &motions, &mut phases, cycles);
 
-        let mut samples = [[0.0; CHUNK]; VOICES];
         let mut lines = [0; CHUNK_CYCLES];
         for (index, voice) in self.voices.iter_mut().enumerate() {
             let registers = voice.registers;
@@ -207,7 +262,6 @@ impl Chip {
                 &mut samples[index],
             );
         }
-        samples
     }
 }
 
