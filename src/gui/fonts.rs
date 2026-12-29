@@ -1,47 +1,29 @@
-//! The symbol fonts of Windows.
+//! The font with the symbols of the buttons and the lists.
 //!
-//! `egui` looks for a missing symbol only in the general fonts of the system. On
-//! Windows it finds no "⏶" and "☰", and "▶" and "◀" come as color pictures. The
-//! symbol fonts of Windows have these symbols as plain glyphs in the text color.
+//! The fonts of `egui` do not have most of these symbols. `egui` then looks in the fonts of
+//! the system: some systems have none (an empty box), and Windows gives color pictures for
+//! "▶" and "◀". With this font the symbols are the same on each system.
+//! `scripts/make-symbol-font.py` makes the file.
 
 use eframe::egui;
+use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
 
-/// The symbol of the power switch of a device. The symbol fonts of Windows have it only
-/// at this private place.
-pub const POWER: &str = if cfg!(windows) { "\u{E7E8}" } else { "⏻" };
+/// The symbol of the power switch of a device.
+pub const POWER: &str = "⏻";
 
-/// The symbol fonts: Segoe UI Symbol, and Segoe MDL2 Assets for [`POWER`].
-#[cfg(windows)]
-const FILES: [&str; 2] = ["seguisym.ttf", "segmdl2.ttf"];
+/// The font file: shapes of the Noto fonts (SIL Open Font License 1.1).
+const SYMBOLS: &[u8] = include_bytes!("../../assets/fonts/SounderSymbols.ttf");
 
-/// Add the symbol fonts of Windows after the fonts of `egui`. A missing file is no
-/// error: `egui` then looks in the other fonts of the system.
-#[cfg(windows)]
-pub fn add_symbol_fonts(ctx: &egui::Context) {
-    use egui::epaint::text::{FontInsert, FontPriority, InsertFontFamily};
-    let windows = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-    let folder = std::path::Path::new(&windows).join("Fonts");
-    for file in FILES {
-        let bytes = match std::fs::read(folder.join(file)) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                tracing::warn!(%error, file, "Cannot read a symbol font");
-                continue;
-            }
-        };
-        let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace];
-        let families = families.map(|family| InsertFontFamily {
-            family,
-            priority: FontPriority::Lowest,
-        });
-        ctx.add_font(FontInsert::new(
-            file,
-            egui::FontData::from_owned(bytes),
-            families.to_vec(),
-        ));
-    }
+/// Add the symbol font after the fonts of `egui` and before the fonts of the system.
+pub fn add_symbol_font(ctx: &egui::Context) {
+    let families = [egui::FontFamily::Proportional, egui::FontFamily::Monospace];
+    let families = families.map(|family| InsertFontFamily {
+        family,
+        priority: FontPriority::Lowest,
+    });
+    ctx.add_font(FontInsert::new(
+        "Sounder Symbols",
+        egui::FontData::from_static(SYMBOLS),
+        families.to_vec(),
+    ));
 }
-
-/// Other systems need no more fonts: `egui` finds their symbol fonts.
-#[cfg(not(windows))]
-pub fn add_symbol_fonts(_: &egui::Context) {}

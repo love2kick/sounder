@@ -13,7 +13,7 @@ use super::*;
 /// symbol can be wider than in the fonts of `egui`.
 fn real_window(scale: f32) -> Window {
     let harness = window_with(|saved| saved.zoom = scale);
-    fonts::add_symbol_fonts(&harness.ctx);
+    fonts::add_symbol_font(&harness.ctx);
     harness
         .ctx
         .add_font_provider(Arc::new(SystemFontProvider::new()));
@@ -83,19 +83,46 @@ fn wide_content_does_not_push_a_sized_panel() {
     assert!(widths.iter().all(|w| *w == widths[0]), "{widths:?}");
 }
 
-/// Each symbol of the main buttons has a glyph. Windows had an empty box for some.
-#[cfg(windows)]
+/// The symbols in the texts of the code files in `folder` and below it, without the tests.
+fn symbols_below(folder: &std::path::Path, found: &mut std::collections::BTreeSet<char>) {
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name.contains("tests") {
+            continue;
+        }
+        if path.is_dir() {
+            symbols_below(&path, found);
+        } else if name.ends_with(".rs") || name.ends_with(".txt") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            let code = text.lines().filter(|l| !l.trim_start().starts_with("//"));
+            // The blocks from the arrows on: before them are the letters and the dashes.
+            found.extend(code.flat_map(str::chars).filter(|c| *c >= '\u{2190}'));
+        }
+    }
+}
+
+/// Each symbol of the window has a glyph without the fonts of the system. Some systems do not
+/// have these symbols, and then a button was an empty box.
 #[test]
-fn the_symbols_of_the_buttons_have_a_glyph() {
-    let harness = window();
-    fonts::add_symbol_fonts(&harness.ctx);
-    let mut harness = harness;
+fn each_symbol_of_the_window_has_a_glyph() {
+    let mut symbols = std::collections::BTreeSet::new();
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    for folder in ["src", "crates/sounder-ui/src"] {
+        symbols_below(&root.join(folder), &mut symbols);
+    }
+    assert!(symbols.contains(&'⏻') && symbols.len() > 30, "{symbols:?}");
+    let mut harness = window();
+    fonts::add_symbol_font(&harness.ctx);
     frames(&mut harness, 2);
-    let font = egui::FontId::proportional(14.0);
-    for symbol in ["⏵", "⏶", "⏷", "☰", "▶", "◀", "⏮", "⟳", "✕", fonts::POWER] {
-        let symbol = symbol.chars().next().unwrap();
-        let found = harness.ctx.fonts_mut(|f| f.has_glyph(&font, symbol));
-        assert!(found, "{symbol:?}");
+    for font in [
+        egui::FontId::proportional(14.0),
+        egui::FontId::monospace(14.0),
+    ] {
+        let missing: String = (symbols.iter())
+            .filter(|symbol| !harness.ctx.fonts_mut(|f| f.has_glyph(&font, **symbol)))
+            .collect();
+        assert_eq!(missing, "", "add them to scripts/make-symbol-font.py");
     }
 }
 

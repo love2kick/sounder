@@ -146,6 +146,13 @@ license LGPL-2.1-or-later. Sounder uses no blur, so the replacement is empty and
 with that license. A test in `tests/packaging.rs` fails if a new `winit` brings the original back. When you add
 a dependency, read the new entries of `THIRD_PARTY_LICENSES.txt` in the package.
 
+## Symbol font
+
+The program has its own font for the symbols of the buttons, `assets/fonts/SounderSymbols.ttf`. The fonts of
+`egui` do not have these symbols, and the fonts of a system can miss them. If you use a new symbol, the test
+`each_symbol_of_the_window_has_a_glyph` names it. Then add it to the table `GLYPHS` in
+`scripts/make-symbol-font.py` and run the script. It needs the Python package `fonttools` and the Noto fonts.
+
 ## Program icon
 
 The script `scripts/make-icon.py` makes all files in `assets/icon/` from one
