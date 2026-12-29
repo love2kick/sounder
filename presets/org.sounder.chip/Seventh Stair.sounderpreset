@@ -1,0 +1,11 @@
+(
+    plugin_id: "org.sounder.chip",
+    name: "Seventh Stair",
+    state: Some("c291bmRlci1zeW50aCAxCjEgNQoyIDAuNQozIDAKNCAwCjUgMAo2IDAKNyAwCjggMQo5IDAKMTAgOQoxMSAwCjEyIDgKMTMgMQoxNCAwLjUKMTUgMAoxNiAwCjE3IDAKMTggMAoxOSAwCjIwIDEKMjEgMAoyMiA5CjIzIDAKMjQgOAoyNSAwCjI2IDAuNQoyNyAwCjI4IDAKMjkgMAozMCAwCjMxIDEKMzIgMQozMyAwCjM0IDYKMzUgMTAKMzYgNgozNyAxCjM4IDAKMzkgMAo0MCAwLjc1CjQxIDAuMgo0MiAwCjQzIDAKNDQgMQo0NSAwCjQ2IDAKNDcgMTUKNDggMQo0OSAxCjUwIDAKNTEgMAo1MiAwCjUzIDUKNTQgMTIKNTUgMC41CjU2IDAKNTcgMgo1OCAwCjU5IDAuNQo2MCA2CjYxIDAKNjIgMC4zCjYzIDMwCjY0IDAKNjUgMAo2NiAtNC41CmZyYW1ldGFibGVzIDEgcGl0Y2g6bzMsczIsbDAsci06KzAsKzMsKzcsKzEwCg=="),
+    tags: [
+        "arp",
+        "minor",
+        "seventh",
+        "soft",
+    ],
+)

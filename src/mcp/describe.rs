@@ -6,8 +6,10 @@
 //! from the defaults. The tags add words for the search: the kind of sound
 //! and the words of the description.
 //!
-//! Write the file again after a change of the factory presets:
+//! Add the descriptions of new factory presets to the file:
 //! `SOUNDER_WRITE_DESCRIPTIONS=1 cargo test --release write_preset_descriptions -- --ignored`.
+//! A text that is there stays, because people write texts too. To make one again, remove its entry
+//! first.
 
 use std::path::Path;
 

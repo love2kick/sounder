@@ -73,7 +73,7 @@ const MAX_CENTS: f64 = 30.0;
 
 /// The factory presets of earlier phases that keep their sound although
 /// the check finds a problem (see the notes of phase 108).
-const KEPT: [&str; 5] = [
+const KEPT: [&str; 6] = [
     // The peak of the kick of a phase 107 patch.
     "builtin.patch/Step drums",
     // The lead waits for the pressure of an MPE controller.
@@ -82,6 +82,9 @@ const KEPT: [&str; 5] = [
     "builtin.synth2/Pluck",
     // The cross modulation gives the growl a low partial.
     "org.sounder.supernova/Feedback Growl",
+    // The detector of the preview gives a wrong pitch for this combined wave at C2. The tests of the
+    // synth measure the partials: they are right (`crates/sounder-mdrc/tests/presets/`).
+    "org.sounder.chip/Hollow Barrel",
     // The layers of the combi are tuned against each other.
     "org.sounder.workstation/Combi Mallets",
 ];
@@ -267,9 +270,43 @@ fn check_factory_synth_presets() {
     );
 }
 
-/// Write `presets/descriptions.json` from previews of all factory presets.
+/// Give the saved descriptions that stay in the file: the ones of the track presets and of the
+/// preset files with these `keys`. A text can be written by hand, so none gets lost.
+fn kept_descriptions(saved: &Descriptions, keys: &[String]) -> Descriptions {
+    saved
+        .iter()
+        .filter(|(key, described)| {
+            let has_file = keys.contains(key) || key.starts_with(presets::TRACKS_FOLDER);
+            has_file && !described.description.is_empty()
+        })
+        .map(|(key, described)| (key.clone(), described.clone()))
+        .collect()
+}
+
 #[test]
-#[ignore = "writes the description file; run it after a change of the factory presets"]
+fn a_new_description_file_keeps_the_texts_and_only_adds() {
+    let text = |description: &str| Described {
+        description: description.into(),
+        tags: vec!["by hand".into()],
+    };
+    let track = format!("{}/Mix", presets::TRACKS_FOLDER);
+    let saved = Descriptions::from([
+        ("builtin.gate/Tight".into(), text("Written by hand.")),
+        ("builtin.gate/Empty".into(), text("")),
+        ("builtin.gate/Gone".into(), text("Its file is not there.")),
+        (track.clone(), text("A track.")),
+    ]);
+    let keys = ["Tight", "Empty", "New"].map(|name| format!("builtin.gate/{name}"));
+    let kept = kept_descriptions(&saved, &keys);
+    // The other two files get a description from their sound or their values.
+    assert_eq!(kept.keys().collect::<Vec<_>>(), [&keys[0], &track]);
+    assert_eq!(kept[&keys[0]].description, "Written by hand.");
+}
+
+/// Add the missing descriptions to `presets/descriptions.json`, from previews of the factory
+/// presets. To describe a preset again, remove its entry first.
+#[test]
+#[ignore = "writes the description file; run it after new factory presets"]
 fn write_preset_descriptions() {
     if std::env::var_os("SOUNDER_WRITE_DESCRIPTIONS").is_none() {
         return;
@@ -285,14 +322,15 @@ fn write_preset_descriptions() {
     let root = presets::factory_root().unwrap();
     let out = sounder_test_dir::TestDir::new("describe");
     let options = c.import_options(48_000);
-    // The descriptions of the track presets are written by hand.
-    let mut all: Descriptions = presets::descriptions()
-        .iter()
-        .filter(|(key, _)| key.starts_with(presets::TRACKS_FOLDER))
-        .map(|(key, described)| (key.clone(), described.clone()))
+    let files = factory_files(&root);
+    let keys: Vec<_> = (files.iter())
+        .filter_map(|file| presets::description_key(file))
         .collect();
-    for (i, file) in factory_files(&root).into_iter().enumerate() {
-        let key = presets::description_key(&file).unwrap();
+    let mut all = kept_descriptions(presets::descriptions(), &keys);
+    for (i, (file, key)) in files.into_iter().zip(keys).enumerate() {
+        if all.contains_key(&key) {
+            continue;
+        }
         let preset = presets::read(&file).unwrap();
         let device = device_name(&preset.plugin_id);
         let note = checks::preview::preview_note(&preset.name, &preset.tags, false);

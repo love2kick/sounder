@@ -47,7 +47,19 @@ Sounder does not scan the `plugins` folder next to the program. A `.clap`
 file of a Sounder synth in a CLAP folder is "Not used" (Settings → Plugins):
 the built-in synth plays. The factory presets are files in `presets/<plugin ID>/`.
 A test of each synth compares them with the presets in the code. Run
-`SOUNDER_WRITE_PRESETS=1 cargo test -p <crate>` to write them again.
+`SOUNDER_WRITE_PRESETS=1 cargo test -p <crate>` to write them again. Each preset needs a
+description in `presets/descriptions.json`: write it by hand, or let an ignored test add the
+missing ones from the sound (`src/mcp/describe.rs`). It does not change a text that is there.
+
+The presets of MDRC have tests of their numbers (`crates/sounder-mdrc/tests/presets/`): loudness,
+true peak, pitch, constant part, note end and the distance between two presets. The first command
+prints these numbers, the second one the CPU time, the third one writes WAV files for a check by ear:
+
+```sh
+cargo test -p sounder-mdrc --test presets -- --ignored --nocapture the_table
+cargo test --release -p sounder-mdrc --test presets -- --ignored --nocapture cpu
+cargo run --release -p sounder-mdrc --example listening_set -- presets <folder>
+```
 
 The built-in devices use the same preset files in `presets/builtin.<kind>/`.
 Their state is a text with one `<parameter name> = <value>` line for each

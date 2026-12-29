@@ -120,6 +120,34 @@ fn windows_gets_a_zip_file_and_the_other_systems_a_tar_file() {
     );
 }
 
+/// The program registers the synths, the package has a `.clap` file of each one, and the license
+/// script reads the crates of these files.
+#[test]
+fn the_package_has_a_plugin_file_of_each_synth() {
+    let read = |file: &str| {
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(file)).expect("the file")
+    };
+    let program = read("src/controller/plugins.rs");
+    let names: Vec<_> = program
+        .lines()
+        .filter(|line| line.contains("BuiltinPlugin::new::<"))
+        .filter_map(|line| line.split('"').nth(1))
+        .collect();
+    assert_eq!(names.len(), 6, "{names:?}");
+    let (build, licenses) = (
+        read("scripts/build-plugins.sh"),
+        read("scripts/third-party-licenses.py"),
+    );
+    for name in names {
+        let short = name.to_lowercase();
+        let entry = format!("\"sounder-{short}-clap:{name}\"");
+        assert!(build.contains(&entry), "{name}");
+        assert!(licenses.contains(&format!("\"{short}\"")), "{name}");
+        let library = read(&format!("crates/sounder-{short}-clap/src/lib.rs"));
+        assert!(library.contains("sounder_synths::export_synth!("), "{name}");
+    }
+}
+
 #[test]
 fn the_package_names_the_license_of_each_crate() {
     let home = scratch("licenses");

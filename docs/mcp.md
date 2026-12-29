@@ -358,8 +358,9 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      clashes, the bass against the chord, unisons, and the text grid of
      `pattern_view` and `notes_read`.
    - `presets/descriptions.json` has a description and tags for each factory
-     preset, from a preview of one note (`mcp::describe`, an ignored test
-     writes the file again). `presets::all_tags` adds the tags to the browser.
+     preset, from a preview of one note or written by hand (`mcp::describe`, an
+     ignored test adds the missing ones and keeps the others). `presets::all_tags`
+     adds the tags to the browser.
 4. `--mcp` moves the standard output to a new file descriptor for the MCP
    messages and puts a pipe in its place (`libc::dup`, `pipe`, `dup2`). A
    thread copies the pipe to the standard error and keeps the lines for the

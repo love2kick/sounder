@@ -4569,6 +4569,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sounder-mdrc-clap"
+version = "0.7.0"
+dependencies = [
+ "sounder-mdrc",
+ "sounder-synths",
+]
+
+[[package]]
 name = "sounder-model"
 version = "0.7.0"
 dependencies = [

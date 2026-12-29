@@ -3031,110 +3031,799 @@
       "vocoder"
     ]
   },
+  "org.sounder.chip/Acid Thimble": {
+    "description": "One saw with full resonance on the 8580 and a glide. Velocity and the mod wheel open the filter.",
+    "tags": [
+      "bass",
+      "acid",
+      "resonant",
+      "mod kit",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Bent Wire": {
+    "description": "A plucked wire: a synced saw whose tone bends down. Hard keys bend it more.",
+    "tags": [
+      "pluck",
+      "sync",
+      "string",
+      "bright",
+      "mod kit",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Brick Stomp": {
+    "description": "A punchy bass with a click of noise and a filter that shuts fast, for driving eighth notes. The mod wheel opens the filter.",
+    "tags": [
+      "bass",
+      "punchy",
+      "synthwave",
+      "frame table",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Broken Modem": {
+    "description": "A machine that talks: fixed keys and changing waves in a loop.",
+    "tags": [
+      "fx",
+      "data",
+      "random",
+      "bright",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Cardboard Snare": {
+    "description": "A dry, short snare with a pulse body. All keys sound the same.",
+    "tags": [
+      "drums",
+      "snare",
+      "dry",
+      "noisy",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Cellar Kick": {
+    "description": "A punchy kick with a click and a fast fall to 49 Hz. All keys sound the same.",
+    "tags": [
+      "drums",
+      "kick",
+      "synthwave",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Chapel Toy": {
+    "description": "A clean organ of three triangles. The mod wheel adds a tremolo.",
+    "tags": [
+      "keys",
+      "organ",
+      "clean",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Chord Relay": {
+    "description": "One key plays a bass note, the root and a fast major seventh chord at the same time.",
+    "tags": [
+      "arp",
+      "chord",
+      "major",
+      "seventh",
+      "frame table",
+      "mdrc"
+    ]
+  },
   "org.sounder.chip/Clay Bass": {
-    "description": "MDRC. A dark, tonal sound with a sharp attack that fades while the key is down, almost no tail, mono.",
+    "description": "A dark bass from a pulse and a saw through the warm filter of the 6581. Mono with a short glide.",
     "tags": [
       "bass",
       "dark",
-      "tonal",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Clock Tower": {
+    "description": "A heavy bell with two chained ring modulations and a tail of three seconds.",
+    "tags": [
+      "bell",
+      "gong",
+      "low",
+      "long",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Cold Attic": {
+    "description": "A thin glass pad from the combined wave of the 8580, for high chords.",
+    "tags": [
+      "pad",
+      "glass",
+      "thin",
+      "poly",
+      "bright",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Copper Cow": {
+    "description": "A cowbell of two pulses in a narrow band. All keys sound the same.",
+    "tags": [
+      "drums",
+      "cowbell",
+      "metal",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Crater Boom": {
+    "description": "A long, deep kick that follows the keys, for a bass line of drums.",
+    "tags": [
+      "drums",
+      "kick",
+      "sub",
+      "tuned",
+      "dark",
+      "long",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Dawn Ladder": {
+    "description": "One key plays a major chord as a fast arpeggio up and down, on two wide pulses.",
+    "tags": [
+      "arp",
+      "major",
+      "chord",
+      "bright",
+      "synthwave",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Deep Cistern": {
+    "description": "A sub bass of one triangle with a little pulse on top, so that small speakers play it too. Mono with a glide.",
+    "tags": [
+      "bass",
+      "sub",
+      "soft",
+      "dark",
+      "mod kit",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Dusk Ladder": {
+    "description": "One key plays a minor chord as a very fast arpeggio through a resonant filter that moves.",
+    "tags": [
+      "arp",
+      "minor",
+      "chord",
+      "synthwave",
+      "frame table",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Falling Elevator": {
+    "description": "Two oscillators fall for three seconds: for the end of a part.",
+    "tags": [
+      "fx",
+      "downer",
+      "long",
+      "mod kit",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Fog Engine": {
+    "description": "Saws and noise in a narrow band that moves slowly. The mod wheel moves the band.",
+    "tags": [
+      "pad",
+      "noise",
+      "band pass",
+      "poly",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Gated Shed": {
+    "description": "A big snare whose noise stops suddenly after a quarter of a second. All keys sound the same.",
+    "tags": [
+      "drums",
+      "snare",
+      "gated",
+      "synthwave",
+      "noisy",
+      "frame table",
       "mdrc"
     ]
   },
   "org.sounder.chip/Gravel Drum": {
-    "description": "MDRC. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "description": "A dry noise hit with a short triangle under it.",
     "tags": [
       "drums",
-      "warm",
-      "tonal",
+      "noisy",
       "short",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Grid Walker": {
+    "description": "Hold one key: a sequence of sixteenths with fifths and octaves in the project tempo. The filter opens and shuts over four bars.",
+    "tags": [
+      "arp",
+      "sequence",
+      "tempo",
+      "synthwave",
+      "frame table",
+      "mod kit",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Harbor Lights": {
+    "description": "One key plays a wide minor chord with three slow pulse widths, for intros and breaks.",
+    "tags": [
+      "pad",
+      "wide",
+      "chord",
+      "minor",
+      "unison",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Hollow Barrel": {
+    "description": "A round, hollow bass with a knock at the start, for soft and short lines.",
+    "tags": [
+      "bass",
+      "round",
+      "wood",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Ice Marble": {
+    "description": "A music box: two quick octaves fall onto the note.",
+    "tags": [
+      "bell",
+      "music box",
+      "high",
+      "bright",
+      "frame table",
       "mdrc"
     ]
   },
   "org.sounder.chip/Init": {
-    "description": "MDRC. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 160 ms, mono.",
+    "description": "One square wave with no table and no route: the start for an own sound.",
     "tags": [
       "init",
       "bright",
-      "tonal",
-      "sustained",
+      "plain",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Iron Chime": {
+    "description": "A metal chime with a long tail. Each hit is a little different.",
+    "tags": [
+      "bell",
+      "ring",
+      "metal",
+      "bright",
+      "long",
+      "mod kit",
       "mdrc"
     ]
   },
   "org.sounder.chip/Key Carousel": {
-    "description": "MDRC. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 200 ms, mono.",
+    "description": "Hold a chord: its keys play one after the other, fast and with a cutoff that falls.",
     "tags": [
+      "arp",
       "bright",
-      "tonal",
-      "sustained",
+      "frame table",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Key Fountain": {
+    "description": "Hold a chord: its keys play as plucked sixteenths in the project tempo, with their octave above.",
+    "tags": [
+      "arp",
+      "held keys",
+      "tempo",
+      "octaves",
+      "frame table",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Kite String": {
+    "description": "A bowed string of three chips with a slow start and a late vibrato, for long melodies.",
+    "tags": [
+      "lead",
+      "strings",
+      "slow",
+      "wide",
+      "warm",
+      "unison",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Knuckle Marimba": {
+    "description": "A wooden bar with a short high overtone. Velocity sets the level strongly.",
+    "tags": [
+      "pluck",
+      "mallet",
+      "wood",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Loose Foil": {
+    "description": "An open hat of noise and ring tones with a tail.",
+    "tags": [
+      "drums",
+      "hat",
+      "open",
+      "metal",
+      "bright",
+      "noisy",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Neon Needle": {
+    "description": "The bright solo lead: a saw and two pulses with an octave blip at the start. The mod wheel adds light and vibrato.",
+    "tags": [
+      "lead",
+      "bright",
+      "synthwave",
+      "solo",
+      "frame table",
+      "mod kit",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Octave Hopper": {
+    "description": "A thin arpeggio of octaves that fits each chord. The mod wheel makes it full.",
+    "tags": [
+      "arp",
+      "octaves",
+      "thin",
+      "bright",
+      "frame table",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Octave Mule": {
+    "description": "Hold one key: a bass line of sixteenths jumps between two octaves in the project tempo. The mod wheel opens the filter.",
+    "tags": [
+      "bass",
+      "octaves",
+      "tempo",
+      "synthwave",
+      "frame table",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Oil Drum": {
+    "description": "A tom that falls onto the played key, for fills over the keyboard.",
+    "tags": [
+      "drums",
+      "tom",
+      "tuned",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Paper Clap": {
+    "description": "A clap: three short bursts and a tail of noise in a narrow band.",
+    "tags": [
+      "drums",
+      "clap",
+      "noisy",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Paper Engine": {
+    "description": "A small motor. The mod wheel is the gas pedal.",
+    "tags": [
+      "fx",
+      "machine",
+      "low",
+      "dark",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Paper Strings": {
+    "description": "Two saws and a moving pulse for string chords. The mod wheel opens the filter.",
+    "tags": [
+      "strings",
+      "ensemble",
+      "poly",
+      "warm",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Paper Trumpet": {
+    "description": "A small brass lead that slides into the note. Velocity and the mod wheel open the filter.",
+    "tags": [
+      "lead",
+      "brass",
+      "velocity",
+      "warm",
+      "frame table",
+      "mod kit",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Peat Bog": {
+    "description": "A dark, wide bass of four detuned chips for long notes. The mod wheel spreads and opens it.",
+    "tags": [
+      "bass",
+      "wide",
+      "slow",
+      "dark",
+      "unison",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Photon Zap": {
+    "description": "A fast fall over almost six octaves. All keys sound the same.",
+    "tags": [
+      "drums",
+      "zap",
+      "fall",
+      "bright",
+      "short",
+      "frame table",
       "mdrc"
     ]
   },
   "org.sounder.chip/Quick Bead": {
-    "description": "MDRC. A warm, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "description": "A short pluck of a pulse and a saw for fast lines and chords.",
     "tags": [
+      "pluck",
       "warm",
-      "tonal",
       "short",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Quill Box": {
+    "description": "A thin harpsichord of narrow pulses for fast old lines.",
+    "tags": [
+      "keys",
+      "harpsichord",
+      "thin",
+      "bright",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Ring Hornet": {
+    "description": "A ring modulation lead with a bite. The mod wheel moves it from a reed to metal.",
+    "tags": [
+      "lead",
+      "ring",
+      "metal",
+      "bright",
+      "mod kit",
+      "mod wheel",
+      "mono",
       "mdrc"
     ]
   },
   "org.sounder.chip/Ring Lantern": {
-    "description": "MDRC. A bright, tonal sound with a sharp attack that fades while the key is down, a long tail of 1.0 s, mono.",
+    "description": "A clear bell: two triangles, one with ring modulation.",
     "tags": [
+      "bell",
       "bright",
-      "tonal",
+      "long",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Rising Kettle": {
+    "description": "Noise and a saw rise for four seconds: hold one key before a new part.",
+    "tags": [
+      "fx",
+      "riser",
+      "noise",
+      "noisy",
+      "long",
+      "mod kit",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Rubber Anvil": {
+    "description": "A growling sync bass: the tone falls after each start, the pitch stays. The mod wheel makes it sharper.",
+    "tags": [
+      "bass",
+      "sync",
+      "growl",
+      "warm",
+      "mod kit",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Sand Hat": {
+    "description": "A short, closed hat of high noise.",
+    "tags": [
+      "drums",
+      "hat",
+      "closed",
+      "bright",
+      "noisy",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Seventh Stair": {
+    "description": "One key plays a soft minor seventh chord, a little slower than the other fast arpeggios.",
+    "tags": [
+      "arp",
+      "minor",
+      "seventh",
+      "soft",
+      "warm",
+      "short",
+      "frame table",
       "mdrc"
     ]
   },
   "org.sounder.chip/Slow Kiln": {
-    "description": "MDRC. A warm, tonal sound with a soft attack that holds while the key is down, a long tail of 1.4 s, mono.",
+    "description": "A soft pad of two pulses through the dark filter of the 8580.",
     "tags": [
+      "pad",
       "warm",
-      "tonal",
-      "sustained",
+      "soft",
       "mdrc"
     ]
   },
   "org.sounder.chip/Slow Shutter": {
-    "description": "MDRC. A warm, tonal sound with a sharp attack that holds while the key is down, a short tail of 230 ms, mono.",
+    "description": "Two pulses an octave apart. The pulse width moves slowly from thin to full and back.",
     "tags": [
+      "keys",
       "warm",
-      "tonal",
-      "sustained",
+      "pulse",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Slow Tide": {
+    "description": "A dark pad whose pulse and filter need many seconds for one pass. The mod wheel adds resonance.",
+    "tags": [
+      "pad",
+      "evolving",
+      "dark",
+      "poly",
+      "frame table",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Small Reward": {
+    "description": "A quick run up a major chord that rings at the top: a signal.",
+    "tags": [
+      "fx",
+      "signal",
+      "major",
+      "bright",
+      "frame table",
       "mdrc"
     ]
   },
   "org.sounder.chip/Spinning Dime": {
-    "description": "MDRC. A bright, tonal sound with a sharp attack that fades while the key is down, a short tail of 120 ms, mono.",
+    "description": "One key plays a major chord as a very fast arpeggio.",
     "tags": [
+      "arp",
       "bright",
-      "tonal",
+      "major",
+      "chord",
+      "frame table",
       "mdrc"
     ]
   },
   "org.sounder.chip/Square Comet": {
-    "description": "MDRC. A bright, tonal sound with a sharp attack that fades while the key is down, a short tail of 170 ms, mono.",
+    "description": "A lead of two detuned pulses with a glide and a late vibrato.",
     "tags": [
+      "lead",
       "bright",
-      "tonal",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Stone Slab": {
+    "description": "One key plays a short major chord with a closing filter, for stabs.",
+    "tags": [
+      "keys",
+      "chord",
+      "major",
+      "stab",
+      "bright",
+      "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Storm Window": {
+    "description": "Wind that moves slowly through a resonant band. The mod wheel plays the gusts.",
+    "tags": [
+      "fx",
+      "wind",
+      "noise",
+      "noisy",
+      "long",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Stutter Kestrel": {
+    "description": "A held note plays a gated rhythm in the project tempo. The mod wheel opens the filter.",
+    "tags": [
+      "lead",
+      "gate",
+      "tempo",
+      "rhythm",
+      "bright",
+      "frame table",
+      "mod kit",
+      "mod wheel",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Suspended Moth": {
+    "description": "A fast suspended chord that goes to major after a quarter of a second. The end of the note jumps up an octave.",
+    "tags": [
+      "arp",
+      "suspended",
+      "major",
+      "chord",
+      "bright",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Three Candles": {
+    "description": "A small organ: up to three notes share one chip. The mod wheel adds a tremble.",
+    "tags": [
+      "keys",
+      "organ",
+      "three notes",
+      "frame table",
+      "mod kit",
+      "mod wheel",
       "mdrc"
     ]
   },
   "org.sounder.chip/Tin Boot": {
-    "description": "MDRC. A bright, tonal sound with a sharp attack that is short like a pluck or a hit, almost no tail, mono.",
+    "description": "The drum of the old music programs: a click, a falling body and a noise tail. All keys sound the same.",
     "tags": [
-      "bright",
-      "tonal",
+      "drums",
+      "kick",
       "short",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Tin Whistler": {
+    "description": "A soft flute with a breath of noise. The mod wheel adds vibrato and tremolo.",
+    "tags": [
+      "lead",
+      "flute",
+      "soft",
+      "mod kit",
+      "mod wheel",
+      "mono",
       "mdrc"
     ]
   },
   "org.sounder.chip/Torn Sync": {
-    "description": "MDRC. A bright, tonal sound with a sharp attack that holds while the key is down, a short tail of 170 ms, mono.",
+    "description": "A hard lead: a synced saw that sounds above its own pitch.",
     "tags": [
+      "lead",
       "bright",
-      "tonal",
-      "sustained",
+      "sync",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Twin Meteor": {
+    "description": "A power lead: two pulses a fifth apart over a saw. Play one key at a time.",
+    "tags": [
+      "lead",
+      "fifth",
+      "power",
+      "frame table",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Violet Slab": {
+    "description": "One key plays a warm minor chord of three saws. The mod wheel opens the filter.",
+    "tags": [
+      "keys",
+      "chord",
+      "minor",
+      "synthwave",
+      "warm",
+      "mod kit",
+      "mod wheel",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Wax Piano": {
+    "description": "A small piano with a hammer of noise. Hard keys are brighter.",
+    "tags": [
+      "keys",
+      "piano",
+      "velocity",
+      "warm",
+      "frame table",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Wet Concrete": {
+    "description": "A slap bass: soft keys are round, hard keys snap.",
+    "tags": [
+      "bass",
+      "slap",
+      "funk",
+      "velocity",
+      "frame table",
+      "mod kit",
+      "mono",
+      "mdrc"
+    ]
+  },
+  "org.sounder.chip/Wide Aurora": {
+    "description": "A wide pad of six chips with a fifth in it. Play one key: it fits major and minor chords. The mod wheel opens the filter.",
+    "tags": [
+      "pad",
+      "wide",
+      "fifth",
+      "synthwave",
+      "unison",
+      "mod kit",
+      "mod wheel",
       "mdrc"
     ]
   },

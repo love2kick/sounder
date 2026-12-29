@@ -149,10 +149,19 @@ Supernova, FM6, Workstation (`plugin:org.sounder.<name>`), MDRC
   whole patch first: on an error nothing changes, and the error has a path
   (`mods.routes[1].target: No parameter`). Use `dry_run: true` to check.
   `params` can be an object: `{"Filter 1 cutoff": "800 Hz"}`.
-- `frame_tables` of MDRC (`plugin:org.sounder.chip`) change a note 50 times in one
-  second: `{"pitch": {"steps": ["+0", "+4", "+7"], "loop": 1}}` is a fast chord,
-  `{"wave": {"steps": ["N", "TP", "P"]}, "pitch": {"steps": ["=90", "=50", "=36"]}}`
-  a drum. The user guide ("Frame tables") has all steps.
+- MDRC is the synth for chiptune, for the 8-bit part of a synthwave song, and for fast chords from
+  one key. Start with a preset (`browser_search` with `mdrc` and `bass`, `lead`, `arp`, `kick`,
+  `snare`, `hat`, `minor`, `major`). A preset with the tag `unison` or `mono` plays one key at a time.
+- `frame_tables` of MDRC change a note 50 times in one second. A table has `steps`, `speed` (frames
+  for each step), `loop` and `release` (step numbers from 1, or `null`) and `oscillators`:
+  - A minor chord from one key: `{"pitch": {"steps": ["+0", "+3", "+7"], "loop": 1}}`. Without
+    `loop`, the last step stays.
+  - A drum: `{"wave": {"steps": ["N", "TP", "P"]}, "pitch": {"steps": ["=90", "=50", "=36"]}}`
+    (`=` is a fixed key), with `Osc 1 sustain` 0.
+  - A moving pulse: `{"pulse": {"steps": ["=800", "+30*50", "-30*50"], "loop": 2}}`.
+  - Held keys as an arpeggio: `k1`, `k2`, `k3` with `Voice mode` `Mono`. In the tempo of the song:
+    `Frame clock` `1/32` with `speed` 2 gives sixteenths.
+  The user guide ("Frame tables") has all steps.
 - `mod_route` adds, changes or removes one Mod kit route by names:
   `source` (`LFO 3`, `Env 4`, `Velocity`, `Macro 1`) to `target`
   (`Filter 1 cutoff`, or `route 2` for the amount of route 2), with

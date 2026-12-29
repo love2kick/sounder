@@ -1,0 +1,10 @@
+(
+    plugin_id: "org.sounder.chip",
+    name: "Copper Cow",
+    state: Some("c291bmRlci1zeW50aCAxCjEgNAoyIDAuNQozIDI1CjQgMjAKNSAwCjYgMAo3IDEKOCAwCjkgMAoxMCA3CjExIDAKMTIgNgoxMyA0CjE0IDAuNQoxNSAzMgoxNiAtMjAKMTcgMAoxOCAwCjE5IDEKMjAgMAoyMSAwCjIyIDcKMjMgMAoyNCA2CjI1IDAKMjYgMC41CjI3IDAKMjggMAoyOSAwCjMwIDAKMzEgMQozMiAxCjMzIDAKMzQgNgozNSAxMAozNiA2CjM3IDAKMzggMQozOSAwCjQwIDAuNDQKNDEgMC41Mwo0MiAwCjQzIDAKNDQgMAo0NSAwCjQ2IDAKNDcgMTUKNDggMQo0OSAxCjUwIDAKNTEgMAo1MiAwCjUzIDAKNTQgMTIKNTUgMC41CjU2IDAKNTcgMgo1OCAwCjU5IDAuOAo2MCA2CjYxIDAKNjIgMC4zCjYzIDMwCjY0IDAKNjUgMAo2NiAtMQpmcmFtZXRhYmxlcyAxIHdhdmU6bzMsczEsbC0sci06TixQCg=="),
+    tags: [
+        "drums",
+        "cowbell",
+        "metal",
+    ],
+)

@@ -110,6 +110,35 @@ fn a_preset_state_loads_into_a_running_instance() {
     assert_eq!(String::from_utf8_lossy(&saved), state);
 }
 
+/// Each factory preset plays in the plugin, and the plugin saves its values, tables and routes.
+#[test]
+fn all_presets_load_into_the_plugin() {
+    let mut host = host();
+    let model = instrument(&mut host);
+    let owner = Owner::Instrument(TrackId(1));
+    let mut synth = host.instrument(TrackId(1), &model, RATE);
+    // The first block sends the values of the model: a load before it would lose its values.
+    peak(&mut synth, 480);
+    for preset in &PRESETS {
+        let state = preset_state(preset);
+        host.load_preset_state(owner, state.as_bytes())
+            .expect("the state loads");
+        // The change of the voice mode ends all notes: it must come before the note.
+        peak(&mut synth, 480);
+        synth.note_on(60, 100);
+        assert!(peak(&mut synth, 24_000) > 0.02, "{}", preset.name);
+        synth.note_off(60);
+        let saved = host.live_state(owner).expect("a state");
+        let saved = String::from_utf8_lossy(&saved);
+        assert!(
+            state.lines().all(|line| saved.contains(line)),
+            "{}",
+            preset.name
+        );
+        assert_eq!(state.len(), saved.len(), "{}", preset.name);
+    }
+}
+
 /// The state keeps the frame tables and the routes next to the values. A state without their lines
 /// plays without them, also after a state that had them.
 #[test]

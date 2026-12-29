@@ -3,8 +3,10 @@
 use std::any::Any;
 use std::path::{Path, PathBuf};
 
+use sounder_core::denormal::flush_denormals;
 use sounder_dsp::analysis::peak;
 use sounder_model::{PRESET_EXTENSION, PluginPreset};
+use sounder_modkit::Kit;
 use sounder_synths::SynthEngine;
 use sounder_synths::params::Params;
 use sounder_synths::testing::render;
@@ -104,18 +106,21 @@ fn preset_changes_are_in_range_and_are_changes() {
 
 #[test]
 fn all_presets_play_clean_and_end_in_rest() {
+    // As on the audio thread: the output filter falls to tiny numbers after a rest in a table.
+    flush_denormals();
     for preset in PRESETS {
         let name = preset.name;
         let values = preset_values(&PARAMS, preset.changes);
         let mut engine = engine_with::<Mdrc>(48_000.0, &values);
         let mut tables: Box<dyn Any + Send> = Box::new(preset.frame_tables());
         engine.swap_data(&mut tables);
+        engine.swap_kit(&mut Kit::new(&preset.mod_patch()));
         engine.note_on(48, 0.9);
         engine.note_on(55, 0.9);
         let (held, right) = render(&mut engine, 48_000);
         engine.note_off(48);
         engine.note_off(55);
-        let (tail, _) = render(&mut engine, 4 * 48_000);
+        let (tail, _) = render(&mut engine, 6 * 48_000);
         assert!(
             !has_bad_samples(&held) && !has_bad_samples(&right),
             "{name}"
@@ -144,7 +149,11 @@ fn factory_preset_files_match_the_code() {
             name: name.to_owned(),
             state: Some(preset_state(&source).into_bytes()),
             rack: None,
-            tags: vec![source.category.to_owned()],
+            tags: [&[source.category], source.tags]
+                .concat()
+                .into_iter()
+                .map(str::to_owned)
+                .collect(),
         };
         let path = folder.join(format!("{name}.{PRESET_EXTENSION}"));
         if write {

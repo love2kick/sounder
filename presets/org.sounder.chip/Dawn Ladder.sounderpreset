@@ -1,0 +1,12 @@
+(
+    plugin_id: "org.sounder.chip",
+    name: "Dawn Ladder",
+    state: Some("c291bmRlci1zeW50aCAxCjEgNAoyIDAuNQozIDAKNCAwCjUgMAo2IDAKNyAxCjggMQo5IDAKMTAgOQoxMSAxMgoxMiA4CjEzIDQKMTQgMC41CjE1IDAKMTYgMTAKMTcgMAoxOCAwCjE5IDEKMjAgMQoyMSAwCjIyIDkKMjMgMTEKMjQgOAoyNSAwCjI2IDAuNQoyNyAwCjI4IDAKMjkgMAozMCAwCjMxIDEKMzIgMQozMyAwCjM0IDYKMzUgMTAKMzYgNgozNyAxCjM4IDAKMzkgMAo0MCAwLjg2CjQxIDAuMQo0MiAwCjQzIDAKNDQgMAo0NSAwCjQ2IDAKNDcgMTUKNDggMQo0OSAxCjUwIDAKNTEgMAo1MiAwCjUzIDUKNTQgMTIKNTUgMC41CjU2IDAKNTcgMgo1OCAwCjU5IDAuNQo2MCA2CjYxIDAKNjIgMC4zCjYzIDMwCjY0IDAKNjUgMAo2NiAtOC41CmZyYW1ldGFibGVzIDEgcGl0Y2g6bzMsczEsbDAsci06KzAsKzQsKzcsKzEyLCs3LCs0IHB1bHNlOm8zLHMxLGwxLHItOj02MDAsKzMwKjUwLC0zMCo1MAo="),
+    tags: [
+        "arp",
+        "major",
+        "chord",
+        "bright",
+        "synthwave",
+    ],
+)

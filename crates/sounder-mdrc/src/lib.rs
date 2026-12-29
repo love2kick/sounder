@@ -50,6 +50,7 @@ mod tables;
 mod volume;
 mod waves;
 
+use sounder_synths::kit::replace_kit;
 use sounder_synths::params::{ParamSpec, encode_state, preset_values};
 use sounder_synths::{StateData, SynthDef};
 
@@ -81,7 +82,8 @@ pub const ID: &str = "org.sounder.chip";
 /// Give the state text of a factory preset.
 pub fn preset_state(preset: &Preset) -> String {
     let values = encode_state(&PARAMS, &preset_values(&PARAMS, preset.changes));
-    replace_frame_tables(&values, &preset.frame_tables())
+    let with_tables = replace_frame_tables(&values, &preset.frame_tables());
+    replace_kit(&with_tables, &preset.mod_patch())
 }
 
 /// The plugin description of MDRC.

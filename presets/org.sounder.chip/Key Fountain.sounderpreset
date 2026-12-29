@@ -1,0 +1,11 @@
+(
+    plugin_id: "org.sounder.chip",
+    name: "Key Fountain",
+    state: Some("c291bmRlci1zeW50aCAxCjEgMgoyIDAuNQozIDAKNCAwCjUgMAo2IDAKNyAxCjggMQo5IDAKMTAgOQoxMSAxNQoxMiA2CjEzIDQKMTQgMC4zCjE1IDEyCjE2IDAKMTcgMAoxOCAwCjE5IDEKMjAgMQoyMSAwCjIyIDkKMjMgMTEKMjQgNgoyNSAwCjI2IDAuNQoyNyAwCjI4IDAKMjkgMAozMCAwCjMxIDEKMzIgMQozMyAwCjM0IDYKMzUgMTAKMzYgNgozNyAxCjM4IDAKMzkgMAo0MCAwLjc1CjQxIDAuNDcKNDIgMAo0MyAwCjQ0IDAKNDUgMAo0NiAwCjQ3IDE1CjQ4IDEKNDkgMQo1MCAwCjUxIDAKNTIgMgo1MyA1CjU0IDEyCjU1IDAuNQo1NiAwCjU3IDIKNTggMAo1OSAwLjUKNjAgNgo2MSAwCjYyIDAuMwo2MyAzMAo2NCA1CjY1IDEKNjYgLTkKZnJhbWV0YWJsZXMgMSBwaXRjaDpvMyxzMixsMCxyLTprMSxrMixrMyxrNCBjdXRvZmY6czEsbDAsci06PTE1MDAsLTQyMAo="),
+    tags: [
+        "arp",
+        "held keys",
+        "tempo",
+        "octaves",
+    ],
+)

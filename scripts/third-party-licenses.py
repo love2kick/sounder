@@ -31,7 +31,7 @@ STANDARD = ROOT / "scripts" / "licenses"
 CARGO = os.environ.get("CARGO", "cargo")
 # The crates of the package: the program and the plugin files (scripts/build-plugins.sh).
 PACKAGED = ["sounder"] + [
-    f"sounder-{synth}-clap" for synth in ("sketch", "mono", "supernova", "fm6", "workstation")
+    f"sounder-{synth}-clap" for synth in ("sketch", "mono", "mdrc", "supernova", "fm6", "workstation")
 ]
 LICENSE_FILE = re.compile(r"(un)?licen[sc]e|copying|copyright|notice", re.IGNORECASE)
 # License files that have another name: the default fonts of egui.

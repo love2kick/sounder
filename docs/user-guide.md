@@ -135,7 +135,7 @@ The program needs these system libraries. Most desktops have them:
 3. Get the source code: `git clone https://github.com/love2kick/sounder.git`. Go into the folder `sounder`.
 4. Build and start: `cargo run --release`.
 5. The synths of Sounder (Sketch, Mono, MDRC, Supernova, FM6 and Workstation) are
-   part of the program. No extra build step is necessary. To use them (not MDRC) in
+   part of the program. No extra build step is necessary. To use them in
    another host, build the `.clap` files: `scripts/build-plugins.sh release`.
    The script puts them into `target/release/plugins`.
 6. For the application menu on Linux, run `cargo build --release` and then
@@ -6630,7 +6630,12 @@ no audio to its instrument.
 
 MDRC is a synth with the sound of a home computer chip of the early 1980s. One
 chip has three oscillators, one filter and a volume with 16 steps. MDRC can
-play up to eight chips.
+play up to eight chips. In the computer, a program changed the settings of this one chip many
+times in each second: thus three oscillators played drums, chords and melodies together.
+MDRC has the chip and also these fast changes.
+
+Start with a preset: "Brick Stomp" is a bass, "Neon Needle" a lead, "Dusk Ladder" a fast minor
+chord, "Wide Aurora" a pad and "Cellar Kick" a drum. The full list is at the end of this section.
 
 MDRC models the behavior of the sound chips MOS 6581 and 8580, which were in
 the Commodore 64 home computer. It is not a product of the owners of these
@@ -6794,10 +6799,59 @@ frametable 2 wave off
 
 The project, the presets and the A/B compare keep the tables. A change is one undo step.
 
-**Presets.** MDRC has "Init" and eleven sounds: "Clay Bass", "Square Comet", "Quick
-Bead", "Slow Kiln", "Gravel Drum", "Ring Lantern" and "Torn Sync". Four sounds use the frame
-tables: "Spinning Dime" (a fast arpeggio), "Tin Boot" (a drum), "Slow Shutter" (a
-moving pulse width) and "Key Carousel" (hold a chord).
+**Example: an arpeggio.** This makes a minor chord from one key.
+
+1. Load the preset "Init" and open the page "Tables".
+2. Select the pitch table. Write `+0,+3,+7,+12` into the text field and press Enter.
+3. Hold a key: you hear the four tones one time, and the last tone stays.
+4. Right-click step 1 and put the loop there. The tones now play again and again, and you hear
+   them as one chord. For a major chord, use `+4` in place of `+3`.
+5. Set the speed to 2 for a slower arpeggio. Or set the "Frame clock" to 1/32 and the speed to 2:
+   each tone is then a sixteenth note in the tempo of the project.
+6. Select the pulse table, write `=800,+30*50,-30*50` and put the loop on step 2. The pulse gets
+   wide and thin, and the chord sounds alive.
+
+In the console, the same sound is:
+
+```
+frametable 2 pitch +0,+3,+7,+12 loop=1 speed=2
+frametable 2 pulse =800,+30*50,-30*50 loop=2
+```
+
+**Example: a drum.** A drum is a short note with a different wave and pitch in each frame.
+
+1. Load the preset "Init". On the page "Sound", set "Sustain" of oscillator 1 to 0 and "Decay" to
+   300 ms. Turn off "Filter" of oscillator 1.
+2. Open the page "Tables". Write `N,TP,P,P,N` into the wave table: one frame of noise is the hit,
+   three frames of pulse are the body, and the noise is the tail.
+3. Write `=90,=50,=42,=36,=80` into the pitch table. A number with `=` is a fixed key, so each key
+   of the keyboard plays the same drum. The body falls from `=50` to `=36`.
+4. Leave the loop off in both tables: the last step stays until the end of the decay.
+5. Change the drum. For a kick, use `N,T` and `=90,=60,=48,=40,=34,=31`. For a tom that follows the
+   keys, use `+12,+7,+4,+2,+0` as the pitch. For a finer fall, set the "Frame clock" to 200 Hz and
+   use more steps.
+
+**Presets.** MDRC has "Init" and 67 sounds. The browser shows a description of each one.
+
+| Category | Presets |
+|----------|---------|
+| Bass | Clay Bass, Brick Stomp, Rubber Anvil, Acid Thimble, Octave Mule, Peat Bog, Hollow Barrel, Deep Cistern, Wet Concrete |
+| Lead | Square Comet, Torn Sync, Neon Needle, Paper Trumpet, Kite String, Tin Whistler, Ring Hornet, Twin Meteor, Stutter Kestrel |
+| Arpeggio | Spinning Dime (major), Dawn Ladder (major), Dusk Ladder (minor), Seventh Stair (minor seventh), Chord Relay (major seventh with a bass note), Suspended Moth, Octave Hopper, Grid Walker, Key Carousel, Key Fountain |
+| Pad and strings | Slow Kiln, Wide Aurora, Harbor Lights, Cold Attic, Fog Engine, Slow Tide, Paper Strings |
+| Keys and pluck | Slow Shutter, Stone Slab, Violet Slab, Three Candles, Wax Piano, Chapel Toy, Quill Box, Quick Bead, Knuckle Marimba, Bent Wire |
+| Bell | Ring Lantern, Iron Chime, Ice Marble, Clock Tower |
+| Drums | Gravel Drum, Tin Boot, Cellar Kick, Crater Boom, Cardboard Snare, Gated Shed, Sand Hat, Loose Foil, Paper Clap, Oil Drum, Copper Cow, Photon Zap |
+| Effects | Falling Elevator, Rising Kettle, Broken Modem, Small Reward, Storm Window, Paper Engine |
+
+- One key plays a full chord with most of the arpeggios, with "Stone Slab" (major), "Violet Slab"
+  and "Harbor Lights" (minor). "Key Carousel" and "Key Fountain" play the keys that you hold.
+- "Octave Mule", "Stutter Kestrel", "Grid Walker" and "Key Fountain" play in the tempo of the
+  project.
+- "Wide Aurora", "Harbor Lights", "Peat Bog" and "Kite String" use the mode "Unison": they play one
+  key at a time.
+- Many sounds react to the mod wheel. In most of them it opens the filter. In "Ring Hornet" it
+  moves the ring modulation, and in "Paper Engine" it is the speed of the motor.
 
 ### Supernova
 
@@ -8607,8 +8661,8 @@ The tools of the music check help an agent that writes notes and picks sounds:
 - `sound_check` finds what the notes do not show: a preset that plays an
   octave lower than the notes, a glide or a pitch envelope, a reverb that
   fills the rests.
-- Each factory preset has a description and words for the search, made from
-  a preview of one note (`presets/descriptions.json`). `browser_search`
+- Each factory preset has a description and words for the search, written by hand or
+  made from a preview of one note (`presets/descriptions.json`). `browser_search`
   gives the description of each preset.
 
 A genre profile compares your song with the style that you want, from your own

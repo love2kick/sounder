@@ -16,7 +16,7 @@ options=("${@:2}")
 cd "$root"
 
 # Each entry: the crate of the CLAP file and the plugin file name.
-plugins=("sounder-sketch-clap:Sketch" "sounder-mono-clap:Mono" "sounder-supernova-clap:Supernova" "sounder-fm6-clap:FM6" "sounder-workstation-clap:Workstation")
+plugins=("sounder-sketch-clap:Sketch" "sounder-mono-clap:Mono" "sounder-mdrc-clap:MDRC" "sounder-supernova-clap:Supernova" "sounder-fm6-clap:FM6" "sounder-workstation-clap:Workstation")
 
 case "$profile" in
     dev) folder=debug ;;

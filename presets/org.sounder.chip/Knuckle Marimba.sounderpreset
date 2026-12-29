@@ -1,0 +1,10 @@
+(
+    plugin_id: "org.sounder.chip",
+    name: "Knuckle Marimba",
+    state: Some("c291bmRlci1zeW50aCAxCjEgMQoyIDAuNQozIDAKNCAwCjUgMAo2IDAKNyAwCjggMQo5IDAKMTAgOQoxMSAwCjEyIDcKMTMgMQoxNCAwLjUKMTUgMjQKMTYgMAoxNyAwCjE4IDAKMTkgMAoyMCAxCjIxIDAKMjIgNQoyMyAwCjI0IDUKMjUgMAoyNiAwLjUKMjcgMAoyOCAwCjI5IDAKMzAgMAozMSAxCjMyIDEKMzMgMAozNCA2CjM1IDEwCjM2IDYKMzcgMQozOCAwCjM5IDAKNDAgMC43NQo0MSAwLjIKNDIgMAo0MyAwCjQ0IDAKNDUgMAo0NiAwCjQ3IDE1CjQ4IDEKNDkgMQo1MCAwCjUxIDAKNTIgMAo1MyA1CjU0IDEyCjU1IDAuNQo1NiAwCjU3IDIKNTggMAo1OSAwLjcKNjAgNgo2MSAwCjYyIDAuMwo2MyAzMAo2NCAwCjY1IDAKNjYgLTEuNQpmcmFtZXRhYmxlcyAxIHdhdmU6bzIsczEsbC0sci06TixUCg=="),
+    tags: [
+        "pluck",
+        "mallet",
+        "wood",
+    ],
+)

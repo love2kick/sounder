@@ -1,0 +1,11 @@
+(
+    plugin_id: "org.sounder.chip",
+    name: "Clock Tower",
+    state: Some("c291bmRlci1zeW50aCAxCjEgMQoyIDAuNQozIDAKNCAwCjUgMAo2IDAKNyAwCjggMQo5IDAKMTAgMTIKMTEgMAoxMiAxMgoxMyAxCjE0IDAuNQoxNSAxNgoxNiAtNDAKMTcgMQoxOCAwCjE5IDAKMjAgMQoyMSAwCjIyIDExCjIzIDAKMjQgMTIKMjUgMQoyNiAwLjUKMjcgNwoyOCAyMAoyOSAxCjMwIDAKMzEgMAozMiAxCjMzIDAKMzQgMTAKMzUgMAozNiAxMAozNyAxCjM4IDAKMzkgMAo0MCAwLjc1CjQxIDAuMgo0MiAwCjQzIDAKNDQgMAo0NSAwCjQ2IDAKNDcgMTUKNDggMQo0OSAxCjUwIDAKNTEgMAo1MiAwCjUzIDUKNTQgMTIKNTUgMC41CjU2IDAKNTcgMgo1OCAwCjU5IDAuNQo2MCA2CjYxIDAKNjIgMC4zCjYzIDMwCjY0IDAKNjUgMAo2NiAtNgo="),
+    tags: [
+        "bell",
+        "gong",
+        "low",
+        "long",
+    ],
+)
