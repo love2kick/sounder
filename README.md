@@ -24,7 +24,7 @@ through the Model Context Protocol (MCP).
 
 > **Status:** beta. Linux is the main platform. Windows works, but expect some bugs. On macOS, VST3
 > plugins and plugin windows are new: one person tested them with real plugins on Apple silicon.
-> See the [known issues](docs/release-notes/0.6.2.md#known-issues) of version 0.6.2.
+> See the [known issues](docs/release-notes/0.7.0.md#known-issues) of version 0.7.0.
 
 ![The Sounder window: the Arrangement view of a song that plays, with the track list, the clips and the devices](docs/images/readme-main.png)
 
@@ -33,8 +33,7 @@ through the Model Context Protocol (MCP).
 **Download:** the packages for Linux, macOS and Windows are on the page
 [Releases](https://github.com/love2kick/sounder/releases). On Linux, extract the package and run
 `scripts/install-desktop.sh` in its folder: the script installs Sounder for your user account and
-adds it to the application menu (in 0.6.2 it adds only the menu entry: keep the extracted
-folder). The details for all systems are in the
+adds it to the application menu. The details for all systems are in the
 [user guide, section 1](docs/user-guide.md#1-install). You can also [build Sounder](#build-and-run) from the
 source code.
 

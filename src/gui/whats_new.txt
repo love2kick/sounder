@@ -1,4 +1,18 @@
-Sounder 0.6.2 (2026-12-27)
+Sounder 0.7.0 (2026-12-29)
+Versions: Sounder keeps a version of the project at each save, at each close and before large steps. File → "Versions…" opens an old one as a copy.
+Send a song as one file: File → "Pack into one file…" writes the project and all its audio into a ZIP file. "Open packed project…" opens it on another computer.
+Knobs: a drag and the wheel go in useful steps, and a drag waits a moment at marks such as 0 dB. Shift is fine, Ctrl goes from mark to mark. Settings → General → "Marks hold a knob" turns the hold off.
+Edits during the playback need less CPU: add a device, draw notes, undo. Held notes and echoes go on.
+MIDI: a new keyboard connects by itself. MIDI learn works on handles, lists and switches of all instruments, and buttons can play, stop, record, undo and select tracks.
+Session: right-click a slot → "Loop" sets how often its clip plays in the line: one time, a number of times or until the end of the line.
+Browser: the menu "Sort" over the list has Name, Most used, Last used and By type.
+Steps and notes that you edit during the playback make no extra sound. Pads and keys still play.
+Gate: a line tells why the gate is closed, and "Set threshold" finds a good value.
+Check for a new version: Sounder asks one time. If you say yes, it looks at GitHub one time each day. Help (F1) → "Check now" does it at once.
+Linux: scripts/install-desktop.sh copies Sounder to your user account. After it, you can delete the download.
+The symbols on the buttons show on each computer. On some Linux systems they were empty boxes.
+"Collect and save" also copies the impulses of the reverbs, the zones of the Workstation and the originals of frozen tracks.
+Projects that you save in 0.7.0 do not open in older versions. Keep a copy if you want to go back.
 Effects on pictures: Compressor, Glue, Multiband, Gate, Limiter, Clipper, Saturator, Redux, the filters, Chorus, Phaser, Auto pan, the delays, Beat repeat, Time shaper, Convolution and Utility show what they do to the sound. Drag the handles on the picture. "Large" opens a large window.
 Vocoder: up to 32 bands that you draw in one drag, formant shift, consonants, gate and Freeze. The card on the left tells what is missing if you hear nothing.
 MIDI effects show the notes that go in and come out. Draw the steps of the Arpeggiator, build chords with five voices, make your own scale.
@@ -8,7 +22,6 @@ Tuner with a large display, Spectrum with a spectrogram, Loudness with its histo
 Distortion: "4x" has less aliasing on high notes. Synth v2: "Warp quality" 2x does the same for the warps with corners.
 Sounder Patch works in a chain of an instrument rack, and opens in a large window.
 The A and B sides of a synth are saved in the project.
-Projects that you save in 0.6.2 do not open in 0.6.0. Projects of 0.6.0 open and sound the same.
 Monitor: "Dim" (Ctrl+Alt+Q) makes the output quieter, "Mono" (Ctrl+Alt+M) plays both sides as one. Right-click "Ref" and choose a song that you know: Ctrl+Alt+R then changes between your mix and this song at the same loudness. An export never changes.
 Again: do a command on one clip, for example "Quantize" or a transform, select another clip and press F4. Shift+F4 goes to the next clip or track and does it there. Ctrl+Shift+Right and Ctrl+Shift+Left select the next and the previous clip. F4 also repeats paste, gain, transpose, fades, warp and color. Edit → "What F4 repeats" has the list.
 Knobs: rest the pointer on a knob or a slider, then turn the mouse wheel. Shift gives fine steps. A panel that you scroll changes no value. Settings → General turns this off.

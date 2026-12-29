@@ -47,11 +47,11 @@ fn start(
     harness
 }
 
-/// Give the window of a picture an answer with version 0.7.0. With `check`, the check runs.
+/// Give the window of a picture an answer with version 9.9.0. With `check`, the check runs.
 pub(super) fn offer_new_version(harness: &mut Harness<'static, SounderApp>, check: bool) {
     let app = harness.state_mut();
     app.update_settings(|s| s.updates.allowed = Some(check));
-    app.updates = UpdatesUi::new(Some(asks(Ok(release("0.7.0"))).0));
+    app.updates = UpdatesUi::new(Some(asks(Ok(release("9.9.0"))).0));
 }
 
 /// The choices of a user who said yes, with the last check on an old day.

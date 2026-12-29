@@ -141,9 +141,9 @@ pub(super) const PICTURES: &[Picture] = &[
         View::Arrangement,
         |w| {
             offer_new_version(w, true);
-            wait_for(w, "the line", |w| shows_text(w, "Version 0.7.0"));
+            wait_for(w, "the line", |w| shows_text(w, "Version 9.9.0"));
             live(w, 0.4);
-            let line = text_rect(w, "Version 0.7.0");
+            let line = text_rect(w, "Version 9.9.0");
             let close = nearest_rect(w, "×", line.right_center());
             around(&[line, close], 24.0)
         },
