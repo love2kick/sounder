@@ -147,7 +147,7 @@ impl Journal<'_> {
         let mut file = self.c.document(Some(self.folder)).0;
         // Each run has another ID.
         file.id = None;
-        let text = file.to_text().unwrap();
+        let text = without_version(&file.to_text().unwrap());
         let text = steady(&self.without_folder(&readable(&text)));
         assert!(
             !text.contains(env!("CARGO_MANIFEST_DIR")),
@@ -225,6 +225,18 @@ impl Journal<'_> {
         }
         without_stamps(&text)
     }
+}
+
+/// Give the text of a project file with the version that wrote the first journal, so a new version of
+/// the program changes no hash.
+fn without_version(text: &str) -> String {
+    let now = concat!(
+        "saved_by: Some(\"Sounder ",
+        env!("CARGO_PKG_VERSION"),
+        "\")"
+    );
+    assert!(text.contains(now), "the project file names the program");
+    text.replacen(now, "saved_by: Some(\"Sounder 0.6.2\")", 1)
 }
 
 /// Give a short hash (FNV-1a) that is the same on each system.

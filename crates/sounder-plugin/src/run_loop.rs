@@ -221,7 +221,8 @@ mod tests {
         assert!(ready[0].1.write && !ready[0].1.read);
 
         run_loop.watch_fd(fd, read);
-        drop(far);
+        // Not only a drop: a process that another test starts can hold a copy of `far` for a moment.
+        far.shutdown(std::net::Shutdown::Both).unwrap();
         assert!(run_loop.ready_fds()[0].1.error);
         run_loop.forget_fd(fd);
         assert!(!run_loop.has_fd(fd));
