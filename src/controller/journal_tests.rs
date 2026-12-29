@@ -148,7 +148,11 @@ impl Journal<'_> {
         // Each run has another ID.
         file.id = None;
         let text = without_version(&file.to_text().unwrap());
-        let text = steady(&self.without_folder(&readable(&text)));
+        let text = self.without_folder(&readable(&text));
+        // Rounded by `steady`, a time would change the hash only each 28 hours.
+        let time = crate::controller::renders::chrono_stamp().to_string();
+        assert!(!text.contains(&format!("-{}", &time[..5])), "a time");
+        let text = steady(&text);
         assert!(
             !text.contains(env!("CARGO_MANIFEST_DIR")),
             "a path of this computer"
@@ -262,7 +266,7 @@ fn readable(text: &str) -> String {
 }
 
 /// Take out the time and the number of a render, `-<seconds since 1970>-<number>`, of the file
-/// names in `text`.
+/// names in `text`. The file of a slice has only the time.
 fn without_stamps(text: &str) -> String {
     let digits = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
     let mut parts = text.split('-');
@@ -271,6 +275,8 @@ fn without_stamps(text: &str) -> String {
         if part.len() == 10 && digits(part) == 10 {
             let next = parts.next().unwrap_or_default();
             result.push_str(&next[digits(next)..]);
+        } else if digits(part) == 10 {
+            result.push_str(&part[10..]);
         } else {
             result.push('-');
             result.push_str(part);
@@ -310,8 +316,8 @@ fn steady(text: &str) -> String {
 
 #[test]
 fn file_names_lose_the_time_of_the_render() {
-    let text = "a-1 b-S1-1789000000-12-3.wav c-1789000000-2.wav";
-    assert_eq!(without_stamps(text), "a-1 b-S1-3.wav c.wav");
+    let text = "a-1 b-S1-1789000000-12-3.wav c-1789000000-2.wav d-01-1789000000.wav";
+    assert_eq!(without_stamps(text), "a-1 b-S1-3.wav c.wav d-01.wav");
 }
 
 #[test]
