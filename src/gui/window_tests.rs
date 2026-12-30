@@ -133,6 +133,7 @@ mod session_record;
 mod settings_tabs;
 mod shaper_panel;
 mod shapers;
+mod shortcut_sheet;
 mod snap;
 mod space;
 #[cfg(target_os = "linux")]

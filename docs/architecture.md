@@ -2815,6 +2815,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/menus.rs` | The shared items of the right-click menus and the track colors |
 | `src/gui/menus/` | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
 | `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
+| `src/gui/shortcut_sheet.rs`, `src/gui/shortcut_sheet/` | The cheat sheet of the keys: the window, the search and the columns. `groups.rs`: the groups and the order of their lines (the texts come from the tables). `key_caps.rs`: the keys as key caps |
 | `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` with `local/panels.rs` and `local/views.rs` (keys and mouse gestures of one view). `command.rs`: `KeyCommand`, the name of a function with keys, and `menu_button`, the menu entry that shows the keys from the tables ("Cmd" on macOS) |
 | `src/gui/versions.rs` | The window "Versions" |
 | `src/gui/pack_window.rs` | The window "Packed project" |

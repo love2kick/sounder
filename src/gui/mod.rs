@@ -121,6 +121,7 @@ mod session;
 mod settings;
 mod shape_picture;
 mod shaper_panel;
+mod shortcut_sheet;
 mod shortcuts;
 mod sketch_filter;
 mod sound_chooser;

@@ -129,6 +129,7 @@ impl SounderApp {
             }
             Shortcut::Settings => self.settings.toggle(controller),
             Shortcut::Help => self.help.open = !self.help.open,
+            Shortcut::Sheet => self.sheet.open = !self.sheet.open,
             Shortcut::Palette => self.palette.toggle(),
             Shortcut::InfoView => {
                 let show = !self.settings.saved().show_info;

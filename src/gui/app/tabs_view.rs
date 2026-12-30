@@ -211,11 +211,7 @@ impl SounderApp {
 
     /// Show the buttons at the right of the tab bar, for the tab `active`.
     fn tab_bar_buttons(&mut self, ui: &mut Ui, active: ViewTab, actions: &mut Vec<Action>) {
-        let place = match active {
-            ViewTab::Devices(_) | ViewTab::Patch(_) => "Device panel",
-            ViewTab::Agent => "Global",
-            tab => View::of(tab).map_or("Clip editor", view_name),
-        };
+        let place = keys_place(active);
         if ui
             .small_button("?")
             .hint("The keys of the active tab (Help window)")
@@ -313,6 +309,15 @@ impl SounderApp {
             self.update_settings(move |s| s.lane_height = lane_height);
         }
         rect
+    }
+}
+
+/// Give the place of the tab `tab` in the tables of the keys.
+pub(super) fn keys_place(tab: ViewTab) -> &'static str {
+    match tab {
+        ViewTab::Devices(_) | ViewTab::Patch(_) => "Device panel",
+        ViewTab::Agent => "Global",
+        tab => View::of(tab).map_or("Clip editor", view_name),
     }
 }
 

@@ -99,7 +99,7 @@ impl From<Shortcut> for Option<KeyCommand> {
 
 /// Give the keys of `command` as the table has them, or an empty text for a function
 /// without keys.
-pub(super) fn table_keys(command: KeyCommand) -> &'static str {
+pub fn keys_of(command: KeyCommand) -> &'static str {
     match command {
         KeyCommand::Global(action) => GLOBAL
             .iter()
@@ -131,7 +131,7 @@ pub fn menu_button<'a>(
     command: impl Into<Option<KeyCommand>>,
 ) -> Button<'a> {
     let button = Button::new(text);
-    match command.into().map(table_keys) {
+    match command.into().map(keys_of) {
         None | Some("") => button,
         Some(keys) => button.shortcut_text(system_keys(keys)),
     }
@@ -144,6 +144,6 @@ pub fn menu_check(
     on: &mut bool,
     (text, command): (&str, KeyCommand),
 ) -> Response {
-    let keys = RichText::new(system_keys(table_keys(command))).weak();
+    let keys = RichText::new(system_keys(keys_of(command))).weak();
     ui.add_enabled(enabled, Checkbox::new(on, (text, Atom::grow(), keys)))
 }

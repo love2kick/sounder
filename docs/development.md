@@ -315,7 +315,7 @@ the question and loses the changes. `SOUNDER_VIEW=arrangement`
 (or `mixer`) selects the view at the start. `SOUNDER_VIEW=clip` with
 `SOUNDER_CLIP` opens that clip as a view tab. `SOUNDER_WINDOWS=mappings,history`
 opens these windows at the start. The window names are `mappings`, `history`,
-`help`, `whats_new`, `palette`, `settings`, `agent` (the agent panel),
+`help`, `shortcuts` (the cheat sheet of the keys), `whats_new`, `palette`, `settings`, `agent` (the agent panel),
 `notes`, `reference` and `messages`. `settings:plugins` opens the Settings window with this tab (the tab
 names are in lower case). `large:3` opens the large view of device 3.
 `SOUNDER_WINDOW_SIZE=1920x1080` sets the start size of the window in points

@@ -373,8 +373,14 @@ fn folded_lanes_lose_the_selection_of_their_points() {
     click_at(
         &mut harness,
         point.unwrap(),
-        Modifiers::CTRL | Modifiers::COMMAND,
+        // Cmd on macOS is only `COMMAND`, without the real Ctrl key (D248).
+        Modifiers::COMMAND,
     );
+    frames(&mut harness, 2);
+    assert!(harness.state().arrangement.lanes.has_selection());
+    // A Cmd+click beside the point keeps the selection too.
+    let beside = point.unwrap() + Vec2::new(40.0, 0.0);
+    click_at(&mut harness, beside, Modifiers::COMMAND);
     frames(&mut harness, 2);
     assert!(harness.state().arrangement.lanes.has_selection());
     let c = controller_mut(&mut harness);

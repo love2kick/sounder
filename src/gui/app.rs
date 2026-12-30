@@ -71,8 +71,8 @@ use crate::gui::session::SessionUi;
 use crate::gui::settings::SettingsUi;
 use crate::gui::{
     again, agents, automation_chooser, browser, detail, devices, engine_load, help, messages,
-    monitor, notes, palette, plugin_params, screenshot, sound_chooser, tabs, updates, wake_watch,
-    wave_editor, window_state,
+    monitor, notes, palette, plugin_params, screenshot, shortcut_sheet, sound_chooser, tabs,
+    updates, wake_watch, wave_editor, window_state,
 };
 #[cfg(test)]
 pub(super) use dialogs::DialogTarget;
@@ -150,6 +150,8 @@ pub(super) struct SounderApp {
     pub(super) system_file: Option<PathBuf>,
     pub(super) settings: SettingsUi,
     pub(super) help: help::HelpUi,
+    /// The cheat sheet of the keys.
+    pub(super) sheet: shortcut_sheet::ShortcutSheet,
     pub(super) palette: palette::PaletteUi,
     /// The window "Add automation".
     pub(super) automation: automation_chooser::AutomationChooser,
@@ -245,6 +247,7 @@ impl SounderApp {
             system_file: None,
             settings,
             help: help::HelpUi::with_open(window_from_env("help")),
+            sheet: shortcut_sheet::ShortcutSheet::with_open(window_from_env("shortcuts")),
             palette: palette::PaletteUi::from_env(window_from_env("palette")),
             automation: automation_chooser::AutomationChooser::default(),
             sounds: sound_chooser::SoundChooser::default(),

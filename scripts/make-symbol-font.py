@@ -32,7 +32,7 @@ EMOJI = "emoji"
 GLYPHS = {
     SYMBOLS_2: "⏮⏵⏶⏷⏻■▣▶▷▸▼▾◀◂◆◇○◌●★☆☰⚠✎✏✓✔✕⠿⬇🗑",
     SYMBOLS: "⚙ⓘ",
-    MATH: "←↑→↕↶↷↻⇄≡⟳",
+    MATH: "←↑→↓↕↶↷↻⇄≡⟳",
     EMOJI: "🎲",
 }
 UNITS = 1000

@@ -571,6 +571,6 @@ pub const GLOBAL: &[Binding] = &[
         Shortcut::Help,
         "Help",
         "F1",
-        "Keyboard shortcuts (this list)",
+        "Help: all keys with their long texts, and the console commands",
     ),
 ];

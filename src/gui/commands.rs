@@ -13,7 +13,7 @@ use super::actions::{
     TrackAction, WindowAction,
 };
 use super::clip_editor::EditorCommand;
-use super::shortcuts::{self, Shortcut};
+use super::shortcuts::{self, KeyCommand, Shortcut, keys_of};
 use super::sound_chooser::SoundGoal;
 use crate::browser::sort::SortOrder;
 use crate::controller::{ClipRef, Controller, RenderMode};
@@ -159,10 +159,14 @@ fn open_commands(clip: ClipRef, list: &mut Vec<Command>) {
 /// Add the commands of the MIDI clip `clip`, for the note editor too.
 fn midi_clip_commands(clip: ClipRef, list: &mut Vec<Command>) {
     let editor = [
-        ("Quantize", "Ctrl+U", EditorCommand::Quantize),
+        (
+            "Quantize",
+            keys_of(KeyCommand::Quantize),
+            EditorCommand::Quantize,
+        ),
         (
             "Quantize settings",
-            "Ctrl+Shift+U",
+            keys_of(KeyCommand::QuantizeSettings),
             EditorCommand::QuantizeSettings,
         ),
         (
@@ -217,13 +221,13 @@ fn slot_commands(track: TrackId, scene: usize, list: &mut Vec<Command>) {
         Command::new(
             "Clip",
             "Duplicate the slot clip",
-            "Ctrl+D",
+            keys_of(KeyCommand::Duplicate),
             Run::Action(Action::Slot(SlotAction::Duplicate(track, scene))),
         ),
         Command::new(
             "Clip",
             "Delete the slot clip",
-            "Delete",
+            keys_of(KeyCommand::Delete),
             Run::Action(Action::Slot(SlotAction::Clear(track, scene))),
         ),
     ]);
@@ -241,7 +245,7 @@ fn timeline_commands(
         Command::new(
             "Clip",
             "Consolidate",
-            "Ctrl+J",
+            keys_of(KeyCommand::Consolidate),
             Run::Action(Action::Edit(EditAction::Consolidate(
                 track,
                 model.start(),
@@ -257,13 +261,13 @@ fn timeline_commands(
         Command::new(
             "Clip",
             "Duplicate the clip",
-            "Ctrl+D",
+            keys_of(KeyCommand::Duplicate),
             Run::Action(Action::Clip(ClipAction::Duplicate(id))),
         ),
         Command::new(
             "Clip",
             "Delete the clip",
-            "Delete",
+            keys_of(KeyCommand::Delete),
             Run::Action(Action::Clip(ClipAction::Delete(id))),
         ),
     ]);
@@ -280,13 +284,13 @@ fn audio_commands(id: ClipId, on: bool, list: &mut Vec<Command>) {
         Command::new(
             "Clip",
             if on { "Warp on" } else { "Warp off" },
-            "W",
+            keys_of(KeyCommand::Warp),
             Run::Action(super::audio_panel::warp_action(ClipRef::Timeline(id), on)),
         ),
         Command::new(
             "Clip",
             "Open the clip settings in the Clip tab",
-            "Ctrl+Shift+W",
+            keys_of(Shortcut::ClipSettings.into()),
             Run::Action(Action::Window(WindowAction::Show(ShowAction::Editor(
                 ClipRef::Timeline(id),
             )))),
@@ -342,7 +346,7 @@ fn track_commands(controller: &Controller, track: Option<TrackId>, list: &mut Ve
         Command::new(
             "Track",
             "Delete the track",
-            "Delete",
+            keys_of(KeyCommand::Delete),
             Run::Action(Action::Track(TrackAction::Remove(id))),
         ),
     ]);
@@ -397,19 +401,19 @@ fn device_commands(device: Option<(ChannelTarget, DeviceId)>, list: &mut Vec<Com
         Command::new(
             "Device",
             "Duplicate the device",
-            "Ctrl+D",
+            keys_of(KeyCommand::Duplicate),
             Run::Action(Action::Device(DeviceAction::Duplicate(device))),
         ),
         Command::new(
             "Device",
             "Group the device into a rack",
-            "Ctrl+G",
+            keys_of(KeyCommand::GroupDevice),
             Run::Action(Action::Rack(RackAction::Group(device))),
         ),
         Command::new(
             "Device",
             "Delete the device",
-            "Delete",
+            keys_of(KeyCommand::Delete),
             Run::Action(Action::Device(DeviceAction::Remove(device))),
         ),
     ]);
@@ -450,6 +454,12 @@ fn global_commands() -> Vec<Command> {
         "Moving lines: on or off",
         "",
         Run::Shortcut(Shortcut::LineLight),
+    ));
+    list.push(Command::new(
+        "Global",
+        "Keyboard shortcuts: all keys on one page",
+        "",
+        Run::Shortcut(Shortcut::Sheet),
     ));
     list
 }

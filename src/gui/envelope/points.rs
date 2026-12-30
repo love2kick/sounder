@@ -67,7 +67,7 @@ pub(super) fn lane_point(
         value_label(&painter, area, center, &lane.label(shown.0, shown.1));
     }
     let modifiers: Modifiers = ui.input(|i| i.modifiers);
-    if response.clicked() && modifiers.ctrl {
+    if response.clicked() && modifiers.command {
         let mut indexes = selected.to_vec();
         match indexes.iter().position(|i| *i == index) {
             Some(at) => {

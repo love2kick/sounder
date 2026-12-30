@@ -15,7 +15,8 @@ pub struct ViewKeys {
     pub command: Option<KeyCommand>,
     /// The part of the window.
     pub place: &'static str,
-    /// The short label, or an empty text in a line without a name.
+    /// The short label for the cheat sheet, or an empty text in a line that only the Help list
+    /// shows. Two lines without a command never have the same label.
     pub label: &'static str,
     /// The keys for people, for example `Ctrl+C`.
     pub keys: &'static str,
@@ -29,6 +30,22 @@ const fn row(place: &'static str, keys: &'static str, text: &'static str) -> Vie
         command: None,
         place,
         label: "",
+        keys,
+        text,
+    }
+}
+
+/// A line without a name for menus. The cheat sheet shows its `label`.
+const fn short(
+    place: &'static str,
+    label: &'static str,
+    keys: &'static str,
+    text: &'static str,
+) -> ViewKeys {
+    ViewKeys {
+        command: None,
+        place,
+        label,
         keys,
         text,
     }

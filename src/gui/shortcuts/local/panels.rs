@@ -1,17 +1,19 @@
 //! The keys of the browser and the device panel.
 
 use super::super::KeyCommand;
-use super::{ViewKeys, named, row};
+use super::{ViewKeys, named, row, short};
 
 /// The keys of the browser and the device panel.
 pub(super) const KEYS: &[ViewKeys] = &[
-    row(
+    short(
         "Browser list",
+        "Next, previous sound",
         "Up, Down",
         "Select the row before or after. With \"Preview\" on, the row plays",
     ),
-    row(
+    short(
         "Browser list",
+        "Next sound not heard yet",
         "Ctrl+Up, Ctrl+Down",
         "Go to the next row without a ✓: a sound that you did not hear in this run",
     ),
@@ -44,8 +46,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Remove the selected row from the candidates",
     ),
     row("Browser list", "Esc", "Give the keys back to the views"),
-    row(
+    short(
         "Browser list",
+        "Compare the candidates",
         "Shift+Right",
         "Compare: show only the candidates, or the full list again",
     ),

@@ -18,6 +18,10 @@ use crate::updates::{Release, UpdateChoices, Version, today};
 /// The title of the window with the text of the new version.
 pub const TITLE: &str = "New version";
 
+/// Why a run cannot ask for a new version.
+pub const NO_REQUESTS: &str =
+    "Check now: this run of Sounder sends no requests (--no-audio or a screenshot)";
+
 /// The space between the line and the edges of the view, in points.
 const MARGIN: f32 = 6.0;
 
@@ -89,17 +93,13 @@ impl UpdatesUi {
     pub fn check_row(&mut self, ui: &mut Ui, choices: &mut UpdateChoices) {
         let button = ui
             .add_enabled(self.ask.is_some(), egui::Button::new("Check now"))
-            .why("Check now: this run of Sounder sends no requests (--no-audio or a screenshot)")
+            .why(NO_REQUESTS)
             .hint(
                 "Ask GitHub now if there is a new version of Sounder. The request has no data \
                  about you or this computer.",
             );
         if button.clicked() {
-            self.by_person = true;
-            self.result = None;
-            if self.answer.is_none() {
-                self.check(ui.ctx(), choices);
-            }
+            self.check_now(ui.ctx(), choices);
         }
         let (error, text) = match &self.result {
             _ if self.by_person => (false, "Checking…"),
@@ -111,6 +111,20 @@ impl UpdatesUi {
             shown = shown.color(Palette::of_ui(ui).error);
         }
         ui.add(Label::new(shown).truncate()).hint(text);
+    }
+
+    /// Tell if this run can ask for a new version.
+    pub fn online(&self) -> bool {
+        self.ask.is_some()
+    }
+
+    /// Ask now, because the person wants it. [`Self::check_row`] shows the answer.
+    pub fn check_now(&mut self, ctx: &egui::Context, choices: &mut UpdateChoices) {
+        self.by_person = true;
+        self.result = None;
+        if self.answer.is_none() {
+            self.check(ctx, choices);
+        }
     }
 
     /// Start a check on its own thread.

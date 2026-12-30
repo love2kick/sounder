@@ -39,6 +39,7 @@ impl SounderApp {
         history_picture::send_asked(ctx, controller, actions);
         scope_choice::send(ctx, controller, actions);
         self.help_window(ctx, controller, actions, file_request);
+        self.sheet_window(ctx);
         self.palette(ctx, controller, actions, file_request);
         self.show_choosers(frame);
         self.whats_new_window(&frame.ctx);

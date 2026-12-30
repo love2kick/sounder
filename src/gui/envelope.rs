@@ -432,7 +432,7 @@ fn lane_background(
             value_at_y(rect, scale, pointer.y),
         )));
     }
-    if background.clicked() && !modifiers.ctrl {
+    if background.clicked() && !modifiers.command {
         state.clear();
     }
     background.context_menu(|ui| lane_menu(ui, lane, state, actions));

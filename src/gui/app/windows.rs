@@ -5,11 +5,13 @@ use eframe::egui::{self, Key};
 use super::SounderApp;
 use super::edit_keys::text_field_focused;
 use super::startup::{window_from_env, window_size_from_env};
+use super::tabs_view::keys_place;
 use crate::controller::{Controller, Notice, NoticeKind};
 use crate::gui::actions::{Action, BrowserAction};
 use crate::gui::file::FileRequest;
 use crate::gui::{
-    again, browser, commands, monitor, notes, pack_window, palette, updates, versions, window_state,
+    again, browser, commands, monitor, notes, pack_window, palette, shortcut_sheet, updates,
+    versions, window_state,
 };
 use crate::settings::DetailTab;
 
@@ -78,6 +80,7 @@ impl SounderApp {
     fn window_flag(&mut self, title: &str) -> Option<&mut bool> {
         match title {
             "Help" => Some(&mut self.help.open),
+            shortcut_sheet::TITLE => Some(&mut self.sheet.open),
             "Messages" => Some(&mut self.windows.messages),
             "Settings" => Some(&mut self.settings.open),
             "Undo history" => Some(&mut self.windows.history),
@@ -185,6 +188,12 @@ impl SounderApp {
         }
     }
 
+    /// Show the cheat sheet of the keys. The group of the active view comes first.
+    pub(super) fn sheet_window(&mut self, ctx: &egui::Context) {
+        let place = keys_place(self.active_tab());
+        self.sheet.show(ctx, place);
+    }
+
     /// Show the command palette and run the command that the user chose.
     pub(super) fn palette(
         &mut self,
@@ -286,8 +295,9 @@ impl SounderApp {
 }
 
 /// The titles of the floating windows that Escape closes.
-const FLOATING_WINDOWS: [&str; 11] = [
+const FLOATING_WINDOWS: [&str; 12] = [
     "Help",
+    shortcut_sheet::TITLE,
     "Messages",
     "Settings",
     "Undo history",

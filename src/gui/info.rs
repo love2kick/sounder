@@ -6,6 +6,8 @@
 
 use eframe::egui::{self, Context, Id, Response, RichText, Ui, WidgetText};
 
+use super::shortcuts::system_keys;
+
 /// A tooltip that also goes into the info view.
 pub trait Hint {
     /// Show `text` as the tooltip, and in the info view while the pointer is on the control.
@@ -21,9 +23,17 @@ pub trait Hint {
     fn hint_with<T: Into<WidgetText>>(self, text: impl FnOnce() -> T) -> Self;
 }
 
+/// Give a tooltip with the names of the keys on this system ("Cmd" on macOS).
+fn with_system_keys(text: WidgetText) -> WidgetText {
+    match text {
+        WidgetText::Text(text) if text.contains("Ctrl") => system_keys(&text).into_owned().into(),
+        text => text,
+    }
+}
+
 impl Hint for Response {
     fn hint(self, text: impl Into<WidgetText>) -> Self {
-        let text = text.into();
+        let text = with_system_keys(text.into());
         if self.hovered() {
             set(&self.ctx, text.text());
         }
@@ -31,7 +41,7 @@ impl Hint for Response {
     }
 
     fn why(self, text: impl Into<WidgetText>) -> Self {
-        let text = text.into();
+        let text = with_system_keys(text.into());
         if !self.enabled() && self.contains_pointer() {
             set(&self.ctx, text.text());
         }

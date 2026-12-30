@@ -1,7 +1,7 @@
 //! The keys of the views, the clip editor and the notes.
 
 use super::super::KeyCommand;
-use super::{ViewKeys, named, row};
+use super::{ViewKeys, named, row, short};
 
 /// The keys of the views, the clip editor and the notes.
 pub(super) const KEYS: &[ViewKeys] = &[
@@ -10,9 +10,15 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Delete",
         "Delete the selected track (click a track header to select it)",
     ),
-    row("Mixer", "Left, Right", "Select the channel before or after"),
-    row(
+    short(
         "Mixer",
+        "Select a channel",
+        "Left, Right",
+        "Select the channel before or after",
+    ),
+    short(
+        "Mixer",
+        "Volume, 1 dB",
         "Up, Down",
         "Volume of the selected channel: 1 dB, with Shift 0.1 dB",
     ),
@@ -21,7 +27,12 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Wheel, Shift+wheel",
         "Scroll the tracks to the side",
     ),
-    row("Mixer", "Ctrl+wheel", "Width of the strips"),
+    short(
+        "Mixer",
+        "Width of the strips",
+        "Ctrl+wheel",
+        "Width of the strips",
+    ),
     named(
         KeyCommand::NewClip,
         "Session",
@@ -41,13 +52,15 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Click Empty, + 4 bars, + file…, ■",
         "In an empty slot: only select it, make a MIDI clip with the length of the line, load a file, stop the track. A free row under the last scene becomes a scene",
     ),
-    row(
+    short(
         "Session",
+        "Move the selection",
         "Left, Right, Up, Down",
         "Move the selected slot. The scene follows. Left of the first track: the scene column",
     ),
-    row(
+    short(
         "Session",
+        "Select more slots",
         "Shift+Left, Right, Up, Down",
         "Select a rectangle of slots",
     ),
@@ -56,8 +69,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Drag from an empty slot, Shift+drag",
         "Select a rectangle of slots with the mouse (Shift: also from a full slot)",
     ),
-    row(
+    short(
         "Session",
+        "Select up to this slot",
         "Shift+click",
         "Select the rectangle from the selected slot to this slot",
     ),
@@ -83,8 +97,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Delete",
         "Clear the selected slots (one undo step), or cancel a recording",
     ),
-    row(
+    short(
         "Session",
+        "Solo only this track",
         "Ctrl+click on S",
         "Solo this track only (the other tracks lose the solo)",
     ),
@@ -98,13 +113,15 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Ctrl+D",
         "Duplicate the selected clips or the time selection",
     ),
-    row(
+    short(
         "Arrangement",
+        "Add to the selection",
         "Ctrl+click",
         "Add a clip to the selection. Drag, Delete and Ctrl+D act on all selected clips",
     ),
-    row(
+    short(
         "Arrangement",
+        "Copy a clip",
         "Ctrl+drag a clip",
         "Copy the selected clips. Press or release Ctrl during the drag: copy or move",
     ),
@@ -113,8 +130,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Z (piano off)",
         "Zoom to the time selection or the selected clips",
     ),
-    row(
+    short(
         "Automation lane",
+        "Select points",
         "Ctrl+click, Shift+drag",
         "Select points, select the points in a range. Delete removes them",
     ),
@@ -125,8 +143,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Double-click",
         "On a point: remove it. Also on a point of the tempo lane",
     ),
-    row(
+    short(
         "Automation lane",
+        "Bend the line",
         "Alt+drag",
         "Bend the segment under the pointer",
     ),
@@ -135,8 +154,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Ctrl+C, Ctrl+X, Ctrl+V",
         "Copy or cut the selected clips or the time selection, paste at the insert marker",
     ),
-    row(
+    short(
         "Arrangement",
+        "Select a time range",
         "Drag on an empty place",
         "Select a time range (Shift: over more tracks). Delete, Ctrl+C, Ctrl+X and Ctrl+D act on it",
     ),
@@ -150,14 +170,21 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Shift+click",
         "Select the clips from the selected clip to this clip on one track",
     ),
-    row(
+    short(
         "Arrangement",
+        "Insert a clip, silence",
         "Insert, Shift+Insert",
         "Insert a MIDI clip at the insert marker, insert silence (the time selection or one bar)",
     ),
-    row("Arrangement", "Esc", "Clear the selection"),
-    row(
+    short(
         "Arrangement",
+        "Clear the selection",
+        "Esc",
+        "Clear the selection",
+    ),
+    short(
+        "Arrangement",
+        "Split at the play head",
         "Ctrl+E or S",
         "Split the clip at the play head (S without the piano)",
     ),
@@ -180,9 +207,10 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "W (piano off)",
         "Warp on or off for the audio clip of the selected slot",
     ),
-    row("Arrangement", "Ctrl+wheel", "Zoom"),
-    row(
+    short("Arrangement", "Zoom the timeline", "Ctrl+wheel", "Zoom"),
+    short(
         "Arrangement",
+        "Move by a grid step",
         "Alt+Left, Alt+Right (Shift: one bar)",
         "Move the selected clips by one grid step",
     ),
@@ -193,8 +221,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Ctrl+Delete",
         "Delete the time selection on all tracks and close the gap",
     ),
-    row(
+    short(
         "Arrangement",
+        "Stretch at the right edge",
         "Alt+drag the right edge of a clip",
         "Stretch the clip with its notes or its audio. It holds at × 0.5, 0.667, 0.75, 1.5 and 2",
     ),
@@ -222,8 +251,9 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Shift+drag on an automation lane, right-click",
         "Write a shape into the range (ramp, saw, triangle, sine, square, pump), scale or stretch its points",
     ),
-    row(
+    short(
         "Arrangement",
+        "Scrub on the ruler",
         "Shift+drag on the ruler",
         "Scrub: hear the audio under the pointer",
     ),
@@ -247,10 +277,11 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Drag the bottom edge of a track header",
         "Change the height of the track (24 to 200 points). Below 48 points the header shows only the name",
     ),
-    row(
+    short(
         "Arrangement",
-        "Alt+wheel, ↕ Fit",
-        "Change the height of all tracks, give all tracks the height that fills the view",
+        "Height of all tracks",
+        "Alt+wheel",
+        "Change the height of all tracks. ↕ Fit gives all tracks the height that fills the view",
     ),
     row(
         "Arrangement",
@@ -342,23 +373,27 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Ctrl+C, Ctrl+V, Ctrl+D",
         "Copy, paste, duplicate notes",
     ),
-    row(
+    short(
         "Clip editor",
+        "Move up or down",
         "Up, Down (Shift: octave)",
         "Move the selected notes",
     ),
-    row(
+    short(
         "Clip editor",
+        "Move in time",
         "Left, Right (Shift: one bar)",
         "Move the selected notes by one grid step",
     ),
-    row(
+    short(
         "Clip editor",
+        "Next, previous note",
         "Tab, Shift+Tab",
         "Select the next or the previous note",
     ),
-    row(
+    short(
         "Clip editor",
+        "Shorter, longer",
         "Alt+Left, Alt+Right",
         "Make the selected notes shorter or longer by one grid step",
     ),
@@ -411,20 +446,28 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Alt+click",
         "On a note: mute it, or not",
     ),
-    row(
+    short(
         "Clip editor",
+        "Step input",
         "Ctrl+Shift+E",
         "Step input on or off (Right: rest, Left: back, Backspace: back and remove)",
     ),
-    row(
+    short(
         "Clip editor",
+        "Velocity of the notes",
         "1 to 9, 0",
         "Set the velocity of the selected notes (12 to 108, 0: 127)",
     ),
-    row("Clip editor", "B (piano off)", "Draw mode on or off"),
-    row("Clip editor", "Esc", "Clear the selection"),
-    row(
+    short(
         "Clip editor",
+        "Draw mode",
+        "B (piano off)",
+        "Draw mode on or off",
+    ),
+    row("Clip editor", "Esc", "Clear the selection"),
+    short(
+        "Clip editor",
+        "Change the velocity",
         "Alt+drag",
         "Change the velocity of the selected notes",
     ),
@@ -433,13 +476,15 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Ctrl+drag, Shift+drag on a note",
         "Copy the notes, move on one axis only",
     ),
-    row(
+    short(
         "Clip editor",
+        "Draw a note",
         "Drag on a free place",
         "Draw a note, the drag sets its length (Draw mode: a note on each grid step). Esc cancels it",
     ),
-    row(
+    short(
         "Clip editor",
+        "Select in a box",
         "Ctrl+drag, Shift+drag on a free place",
         "Select the notes in a box, add a box to the selection",
     ),
@@ -458,13 +503,15 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Wheel, drag on the keys",
         "Scroll the pitches. Shift+wheel scrolls the time",
     ),
-    row(
+    short(
         "Clip editor",
+        "Zoom time, rows",
         "Ctrl+wheel, Ctrl+Shift+wheel",
         "Zoom the time, change the row height",
     ),
-    row(
+    short(
         "Piano",
+        "Play the notes",
         "A to L, W E T Y U O P",
         "Play the selected MIDI track and the armed tracks (Ctrl+Shift+K: keyboard on or off)",
     ),
@@ -489,13 +536,15 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "Edit the text of the selected note (or double-click)",
     ),
     row("Notes", "Delete", "Remove the selected note"),
-    row(
+    short(
         "Devices",
+        "Fine steps, only marks",
         "Shift+drag, Ctrl+drag on a knob, a slider or a handle",
         "Fine steps without marks, only from mark to mark",
     ),
-    row(
+    short(
         "Devices",
+        "Depth of the modulation",
         "Alt+drag on a knob",
         "Change the depth of the newest modulation of the knob",
     ),
@@ -509,8 +558,8 @@ pub(super) const KEYS: &[ViewKeys] = &[
         "A to L, Q to P",
         "With \"Keys in scale\" (Ctrl+Alt+K): the notes of the project scale from its root, and the same notes one octave higher",
     ),
-    row("Piano", "Z, X", "Octave down, up"),
-    row("Piano", "C, V", "Velocity down, up"),
+    short("Piano", "Octave down, up", "Z, X", "Octave down, up"),
+    short("Piano", "Velocity down, up", "C, V", "Velocity down, up"),
     row(
         "MIDI learn, key map",
         "Esc",

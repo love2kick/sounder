@@ -10,7 +10,7 @@ mod local;
 
 use eframe::egui::{Event, InputState, Key, KeyboardShortcut, Modifiers};
 
-pub use self::command::{KeyCommand, menu_button, menu_check, system_keys};
+pub use self::command::{KeyCommand, keys_of, menu_button, menu_check, system_keys};
 pub use self::global::GLOBAL;
 pub use self::local::local;
 
@@ -122,6 +122,8 @@ pub enum Shortcut {
     Settings,
     /// Open or close the Help window with this list.
     Help,
+    /// Open or close the cheat sheet with all keys on one page.
+    Sheet,
     /// Show or hide the info view.
     InfoView,
     /// Open or close the window of the MIDI connections and key mappings.

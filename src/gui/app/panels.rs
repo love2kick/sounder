@@ -5,7 +5,7 @@ use eframe::egui::{self, Align, Key, Layout, Ui};
 use sounder_engine::TrackId;
 
 use super::frame::FrameState;
-use super::main_menus::{edit_menu, view_menu};
+use super::main_menus::{HelpChoice, edit_menu, help_menu, view_menu};
 use super::playing::play_state;
 use super::tabs_view::{View, view_name};
 use super::{MAX_PANEL_PART, SounderApp};
@@ -113,6 +113,7 @@ impl SounderApp {
         line_light::show_panel(egui::Panel::top("transport"), ui, |ui| {
             let mut menu_keys = Vec::new();
             let mut view_choice = None;
+            let mut help_choice = None;
             let zoom = self.settings.saved().zoom;
             let detail_shown = !self.detail_state().hidden;
             let light = self.settings.saved().line_light.mode != LightMode::Off;
@@ -120,6 +121,7 @@ impl SounderApp {
             if let Some(request) = file::menu(ui, &mut self.file, |ui| {
                 menu_keys = edit_menu(ui, self.again.last(), actions);
                 view_choice = view_menu(ui, zoom, (fullscreen, detail_shown, light));
+                help_choice = help_menu(ui, self.updates.online());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     self.notes.button(ui, controller);
                     self.monitor
@@ -132,6 +134,19 @@ impl SounderApp {
             self.keys.press(menu_keys);
             if let Some(shortcut) = view_choice {
                 self.shortcut(ctx, shortcut, controller, actions, file_request);
+            }
+            match help_choice {
+                Some(HelpChoice::Window(shortcut)) => {
+                    self.shortcut(ctx, shortcut, controller, actions, file_request);
+                }
+                Some(HelpChoice::WhatsNew) => self.help.whats_new = true,
+                Some(HelpChoice::CheckVersion) => {
+                    let mut choices = self.settings.saved().updates.clone();
+                    self.updates.check_now(ctx, &mut choices);
+                    self.keep_update_choices(choices);
+                    self.help.open_at("Global");
+                }
+                None => {}
             }
             let automation = transport::RecordButtons {
                 arrangement: controller.is_arrangement_recording(),

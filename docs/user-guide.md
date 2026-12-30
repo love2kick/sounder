@@ -304,6 +304,9 @@ The Edit menu next to the File menu has Undo, Redo, Copy, Paste, Duplicate,
 Select all and Delete. Each item does the same as its key, for the place in
 "Edit keys".
 
+The Help menu is the last menu of the row. It opens the cheat sheet of the keys, the Help window, the user
+guide and "What's new". See [Keyboard shortcuts](#13-keyboard-shortcuts).
+
 "Clipboard: …" in the status bar shows the copied clips and the copied
 device, for example "Clipboard: 2 clips (4 bars) · EQ". Ctrl+V pastes the
 clips in the Arrangement view and the device in a device chain. A copy or a
@@ -7899,7 +7902,21 @@ Real-time priority:
 
 ## 13. Keyboard shortcuts
 
-Press F1 (or click "Help" in the status bar) to see this list in the window.
+Open the menu **Help → Keyboard shortcuts** to see all keys and mouse gestures on one page, the cheat sheet:
+
+- The group of the active view comes first. It has the mark "this view".
+- Type words into the search field to find a function, a key or a word of the details. "✕" shows all keys again.
+- Point at a line to read the details.
+- Move the window or change its size. The number of columns follows the width. The window can stay open while you
+  work: the keys go to the program, and only the search field takes letters.
+
+![The cheat sheet of the keyboard shortcuts](images/guide-shortcuts-sheet.png)
+*The cheat sheet in the Arrangement view.*
+
+The menu Help also opens the Help window, the user guide of your version in the browser of the system, and "What's new".
+"Check for a new version" asks GitHub, and the Help window shows the answer.
+
+Press F1 (or click "Help" in the status bar) to see the keys with longer texts.
 The Help window opens at the right half of the window. It has a tab for each part of the window (Global, Session,
 Arrangement, Clip editor, Device panel, Piano and others) and a tab with the
 console commands. Type words into "Search" to filter the lists. Click the keys
@@ -7907,7 +7924,7 @@ of a global shortcut to run it. "Check now" at the top looks for a
 [new version](#check-for-a-new-version). Press Ctrl+Shift+P to find any command by its
 name (see [Command palette](#command-palette)).
 Escape closes the floating window that opened last or that got the last click:
-Help, Messages, Settings, Undo history, Notes, Mappings and MIDI. After a click in
+Keyboard shortcuts, Help, Messages, Settings, Undo history, Notes, Mappings and MIDI. After a click in
 the views, Escape goes to the views again.
 "Ctrl" is "Cmd" on macOS. The shortcuts do not work while a text field has
 the focus. Ctrl+Shift+N also works there.

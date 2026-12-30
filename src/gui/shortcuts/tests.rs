@@ -1,4 +1,4 @@
-use super::command::{keys_on, table_keys};
+use super::command::{keys_of, keys_on};
 use super::local::ViewKeys;
 use super::*;
 use crate::gui::ui_driver::parse_key;
@@ -217,10 +217,10 @@ fn the_functions_of_the_views_have_real_keys() {
 
 #[test]
 fn a_command_gives_the_keys_of_the_table() {
-    assert_eq!(table_keys(Shortcut::Save.into()), "Ctrl+S");
-    assert_eq!(table_keys(Shortcut::InterfaceLarger.into()), "Ctrl+Alt+=");
-    assert_eq!(table_keys(Shortcut::LineLight.into()), "");
-    assert_eq!(table_keys(KeyCommand::DeleteTime), "Ctrl+Delete");
+    assert_eq!(keys_of(Shortcut::Save.into()), "Ctrl+S");
+    assert_eq!(keys_of(Shortcut::InterfaceLarger.into()), "Ctrl+Alt+=");
+    assert_eq!(keys_of(Shortcut::LineLight.into()), "");
+    assert_eq!(keys_of(KeyCommand::DeleteTime), "Ctrl+Delete");
 }
 
 #[test]

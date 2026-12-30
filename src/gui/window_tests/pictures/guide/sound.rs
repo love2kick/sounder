@@ -634,6 +634,19 @@ pub(super) const PICTURES: &[Picture] = &[
     )
     .with(wide),
     Picture::new(
+        "guide-shortcuts-sheet",
+        Song::Neon,
+        (1366.0, 768.0),
+        1.25,
+        View::Arrangement,
+        |w| {
+            open_sheet(w);
+            live(w, 0.3);
+            window_area(w, "Keyboard shortcuts")
+        },
+    )
+    .with(wide),
+    Picture::new(
         "guide-help",
         Song::Neon,
         (1300.0, 760.0),

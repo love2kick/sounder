@@ -13,6 +13,7 @@ use crate::gui::actions::Action;
 use crate::gui::info::Hint;
 use crate::gui::keyboard::ComputerKeyboard;
 use crate::gui::messages::notice_text;
+use crate::gui::shortcuts::{Shortcut, keys_of};
 use crate::gui::{
     compressor_panel, distortion_panel, engine_load, line_light, midi, program_buttons, theme,
 };
@@ -173,10 +174,18 @@ impl SounderApp {
 
     /// Show the buttons of the status bar, from the right to the left.
     fn status_buttons(&mut self, ui: &mut Ui, controller: &Controller, actions: &mut Vec<Action>) {
-        if ui.button("Help").hint("F1").clicked() {
+        if ui
+            .button("Help")
+            .hint(keys_of(Shortcut::Help.into()))
+            .clicked()
+        {
             self.help.open = !self.help.open;
         }
-        if ui.button("Settings").hint("Ctrl+,").clicked() {
+        if ui
+            .button("Settings")
+            .hint(keys_of(Shortcut::Settings.into()))
+            .clicked()
+        {
             self.settings.toggle(controller);
         }
         self.agents.status(ui);

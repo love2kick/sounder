@@ -245,6 +245,32 @@ fn check_now_tells_each_result() {
     }
 }
 
+/// Phase 255: the Help menu asks only after the click, and the Help window shows the answer.
+#[test]
+fn the_help_menu_checks_for_a_version_and_opens_the_guide() {
+    let (ask, calls) = asks(Err("No connection to GitHub.".into()));
+    let no = UpdateChoices {
+        allowed: Some(false),
+        ..UpdateChoices::default()
+    };
+    let mut harness = start(no, None, Some(ask));
+    shortcut_sheet::open_menu(&mut harness);
+    let guide = rects_of(&harness, "User guide")[0].center();
+    let page = page_of_click(&mut harness, guide).expect("a page opens");
+    let version = env!("CARGO_PKG_VERSION");
+    assert!(page.ends_with(&format!("/blob/v{version}/docs/user-guide.md")));
+
+    shortcut_sheet::open_menu(&mut harness);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    click_exact(&mut harness, "Check for a new version");
+    wait_for(&mut harness, "the answer", |h| {
+        shows_text(h, "No connection to GitHub.")
+    });
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(harness.state().help.open);
+    assert_eq!(choices(&harness).allowed, Some(false));
+}
+
 #[test]
 fn a_slow_check_does_not_stop_the_window() {
     let (go, wait) = std::sync::mpsc::channel::<()>();

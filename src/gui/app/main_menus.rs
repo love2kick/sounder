@@ -1,4 +1,4 @@
-//! The menus "Edit" and "View" of the transport bar.
+//! The menus "Edit", "View" and "Help" of the transport bar.
 
 use eframe::egui::{self, Key, Ui};
 
@@ -7,6 +7,8 @@ use crate::gui::actions::{Action, TrackAction, WindowAction};
 use crate::gui::again;
 use crate::gui::info::Hint;
 use crate::gui::shortcuts::{KeyCommand, Shortcut, menu_button};
+use crate::gui::ui_driver::person_only;
+use crate::gui::updates::NO_REQUESTS;
 
 /// Show the Edit menu. Give the key presses of the chosen item: the place
 /// that has the edit keys (see the status bar) handles them in the next frame.
@@ -145,4 +147,73 @@ pub(super) fn view_menu(
         "Full screen, the detail area and the size of the interface. Settings → Appearance has more.",
     );
     chosen
+}
+
+/// What the user chose in the Help menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum HelpChoice {
+    /// Open the window of a shortcut: the cheat sheet or the Help window.
+    Window(Shortcut),
+    /// Show the window "What's new".
+    WhatsNew,
+    /// Ask GitHub for a new version.
+    CheckVersion,
+}
+
+/// Show the Help menu, and give the chosen item. `online` tells if this run can ask for a new
+/// version.
+pub(super) fn help_menu(ui: &mut Ui, online: bool) -> Option<HelpChoice> {
+    let mut chosen = None;
+    ui.menu_button("Help", |ui| {
+        let sheet = menu_button("Keyboard shortcuts", Shortcut::Sheet);
+        if ui
+            .add(sheet)
+            .hint("All keys and mouse gestures on one page. It can stay open while you work")
+            .clicked()
+        {
+            chosen = Some(HelpChoice::Window(Shortcut::Sheet));
+        }
+        if ui
+            .add(menu_button("Help window", Shortcut::Help))
+            .hint("The keys with their long texts, and the console commands")
+            .clicked()
+        {
+            chosen = Some(HelpChoice::Window(Shortcut::Help));
+        }
+        let guide = user_guide_page();
+        if ui
+            .button("User guide")
+            .hint(format!("Open {guide} in the browser of the system"))
+            .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(guide));
+            ui.close();
+        }
+        ui.separator();
+        if ui.button("What's new").clicked() {
+            chosen = Some(HelpChoice::WhatsNew);
+        }
+        person_only(ui, |ui| {
+            if ui
+                .add_enabled(online, egui::Button::new("Check for a new version"))
+                .why(NO_REQUESTS)
+                .hint("Ask GitHub now. The answer shows in the Help window")
+                .clicked()
+            {
+                chosen = Some(HelpChoice::CheckVersion);
+            }
+        });
+        if chosen.is_some() {
+            ui.close();
+        }
+    })
+    .response
+    .hint("The keyboard shortcuts, the user guide and the check for a new version");
+    chosen
+}
+
+/// Give the page of the user guide of this version.
+fn user_guide_page() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    format!("https://github.com/love2kick/sounder/blob/v{version}/docs/user-guide.md")
 }
