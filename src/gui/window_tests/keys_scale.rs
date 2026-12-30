@@ -8,6 +8,7 @@ use super::add_instrument::bus_window;
 use super::mixer::Window;
 use super::*;
 use crate::controller::{InstrumentChoice, NewTrack};
+use crate::gui::shortcuts::system_keys;
 use crate::settings::Settings;
 
 const A_MINOR: ProjectScale = ProjectScale {
@@ -119,7 +120,8 @@ fn the_switch_needs_a_project_scale() {
     assert!(shows_text(&harness, "Keys: C3 · vel 100"));
     open_menu(&mut harness);
     let at = {
-        let node = harness.get_by_label("Keys in scale Ctrl+Alt+K");
+        let label = system_keys("Keys in scale Ctrl+Alt+K");
+        let node = harness.get_by_label(&label);
         assert!(node.accesskit_node().is_disabled());
         node.rect().center()
     };

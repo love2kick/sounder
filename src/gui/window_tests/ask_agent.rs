@@ -4,6 +4,7 @@
 use super::cells::{cells_window, menu, put_clip};
 use super::mixer::{Window, control, name_rect, small_mixer};
 use super::*;
+use crate::gui::shortcuts::system_keys;
 
 /// Make sure that the open menu has the item `item` and no item for the agent.
 fn check_menu(harness: &Window, item: &str) {
@@ -71,7 +72,11 @@ fn the_mixer_menus_do_not_ask_the_agent() {
     let track = name_rect(&harness, snare).center();
     check_menu_at(&mut harness, track, "Delete the track Delete");
     let master = name_rect(&harness, ChannelTarget::Master).center();
-    check_menu_at(&mut harness, master, "Add return track Ctrl+Shift+B");
+    check_menu_at(
+        &mut harness,
+        master,
+        &system_keys("Add return track Ctrl+Shift+B"),
+    );
     let eq = control(&harness, snare, "EQ").center();
     check_menu_at(&mut harness, eq, "Remove Delete");
 }

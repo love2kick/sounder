@@ -5,6 +5,7 @@ use sounder_patch::{Cable, ModuleId, ModuleKind, Patch};
 
 use super::*;
 use crate::controller::PatchOwner;
+use crate::gui::shortcuts::system_keys;
 
 type Window = Harness<'static, SounderApp>;
 
@@ -113,7 +114,7 @@ fn close(harness: &mut Window) {
 fn the_menu_of_a_module_duplicates_and_removes() {
     let (mut harness, owner) = cable_window();
     let at = title(&harness, owner, OSC);
-    menu(&mut harness, at, "Duplicate Ctrl+D");
+    menu(&mut harness, at, &system_keys("Duplicate Ctrl+D"));
     assert_eq!(undo_label(&harness), "Paste modules");
     let now = patch(&harness, owner).graph;
     let copy = now.modules.last().unwrap();
@@ -134,7 +135,7 @@ fn the_menu_of_a_module_duplicates_and_removes() {
     click_at(&mut harness, at, Modifiers::SHIFT);
     frames(&mut harness, 4);
     assert_eq!(patch_editor::selected(&harness.ctx, owner), [VOICE, OSC]);
-    menu(&mut harness, at, "Duplicate Ctrl+D");
+    menu(&mut harness, at, &system_keys("Duplicate Ctrl+D"));
     let now = patch(&harness, owner).graph;
     assert_eq!((now.modules.len(), now.cables.len()), (5, 3));
     controller_mut(&mut harness).undo().unwrap();
@@ -143,7 +144,7 @@ fn the_menu_of_a_module_duplicates_and_removes() {
     // A module that is not selected: only this one.
     click_at(&mut harness, voice, Modifiers::NONE);
     frames(&mut harness, 4);
-    menu(&mut harness, at, "Duplicate Ctrl+D");
+    menu(&mut harness, at, &system_keys("Duplicate Ctrl+D"));
     assert_eq!(modules(&harness, owner).len(), 4);
     controller_mut(&mut harness).undo().unwrap();
     frames(&mut harness, 2);
@@ -181,7 +182,7 @@ fn the_menu_of_the_empty_graph_adds_and_pastes_at_the_click() {
     let (mut harness, owner) = cable_window();
     let at = free(&harness);
     right_click(&mut harness, at);
-    assert!(rects_of(&harness, "Paste Ctrl+V").is_empty());
+    assert!(rects_of(&harness, &system_keys("Paste Ctrl+V")).is_empty());
     let group = nearest_rect(&harness, "Filters", at).center();
     click_at(&mut harness, group, Modifiers::NONE);
     frames(&mut harness, 3);
@@ -200,7 +201,7 @@ fn the_menu_of_the_empty_graph_adds_and_pastes_at_the_click() {
     let osc = title(&harness, owner, OSC);
     click_at(&mut harness, osc, Modifiers::NONE);
     press_key(&mut harness, Key::C, Modifiers::COMMAND);
-    menu(&mut harness, at, "Paste Ctrl+V");
+    menu(&mut harness, at, &system_keys("Paste Ctrl+V"));
     let now = patch(&harness, owner).graph;
     let new = now.modules.last().unwrap();
     assert_eq!((now.modules.len(), new.kind), (4, ModuleKind::Osc));
