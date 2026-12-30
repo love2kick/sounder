@@ -27,6 +27,7 @@ mod describe;
 pub mod ears;
 pub mod harmony;
 pub mod hearing;
+mod limits;
 pub mod music;
 mod numbers;
 pub mod paths;

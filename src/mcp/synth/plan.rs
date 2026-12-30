@@ -13,10 +13,11 @@ use super::plan_route::plan_route;
 use super::plan_waves::{WavePlace, plan_fm_routing, plan_waves};
 use super::read::{INFO_KEYS, to_json};
 use super::{Synth, plugin_parts, synth_of};
-use crate::controller::Controller;
 use crate::controller::mods::ModOwner;
 use crate::controller::synth_edit::{SynthEdit, SynthOwner};
+use crate::controller::{Controller, ValueScale};
 use crate::mcp::args::{param_index, param_value};
+use crate::mcp::limits::limit_message;
 
 /// The errors of a write, each with its path.
 #[derive(Default)]
@@ -40,6 +41,8 @@ pub(super) struct Plan {
     pub(super) edit: SynthEdit,
     /// The changes for people, one line each.
     pub(super) changes: Vec<String>,
+    /// A message for each parameter whose value was outside its range.
+    pub(super) limits: Vec<String>,
 }
 
 /// The parts of a patch that a write knows.
@@ -113,7 +116,8 @@ pub(super) fn plan(c: &Controller, owner: SynthOwner, patch: &Value) -> Result<P
 /// A write while its parts are read.
 struct Draft<'a> {
     synth: &'a Synth<'a>,
-    /// The new values of the parameters by their index.
+    /// The new values of the parameters by their index. A value can be outside its range
+    /// until [`Draft::finish`].
     params: BTreeMap<usize, f32>,
     edit: SynthEdit,
     changes: Vec<String>,
@@ -285,8 +289,11 @@ impl Draft<'_> {
         if !self.errors.0.is_empty() {
             return Err(self.errors.0);
         }
-        for (index, value) in self.params {
+        let mut limits = Vec::new();
+        for (index, given) in self.params {
             let info = &self.synth.infos[index];
+            let value = info.clamp(given);
+            limits.extend(limit_message(info.name, ValueScale::Param(info), &[given]));
             let old = self.synth.value(index);
             if (value - old).abs() > 1e-6 * (info.max - info.min).abs().max(1.0) {
                 self.changes.push(format!(
@@ -301,6 +308,7 @@ impl Draft<'_> {
         Ok(Plan {
             edit: self.edit,
             changes: self.changes,
+            limits,
         })
     }
 }

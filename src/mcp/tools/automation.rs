@@ -4,12 +4,13 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sounder_engine::DeviceId;
-use sounder_model::AutomationTarget;
+use sounder_model::{AutomationOwner, AutomationTarget};
 
 use super::MAX_NOTES;
 use crate::console;
 use crate::controller::{AutomationShape, Controller, ShapeEdit};
 use crate::mcp::args::{beats, param_value, ticks};
+use crate::mcp::limits::tell_limits;
 use crate::mcp::tools::table::{Body, Effect, NO_PATHS, SUMMARY_ONLY, Tool, Transport};
 
 /// Give the tools of this module.
@@ -174,9 +175,7 @@ pub(in crate::mcp) fn modulation_set(
 }
 
 /// Read the owner and the target of an automation tool.
-fn automation_owner(
-    args: &AutomationArgs,
-) -> Result<(sounder_model::AutomationOwner, AutomationTarget), String> {
+fn automation_owner(args: &AutomationArgs) -> Result<(AutomationOwner, AutomationTarget), String> {
     let owner = console::parse_owner(&args.owner)?;
     let target = AutomationTarget::parse(&args.target).ok_or_else(|| {
         format!(
@@ -272,17 +271,31 @@ pub(in crate::mcp) fn automation_write(
     {
         c.clear_automation(owner, Some(target))?;
     }
-    for (tick, value) in points {
+    for &(tick, value) in &points {
         c.add_automation_point(owner, target, tick, value)?;
     }
+    let given: Vec<f32> = points.iter().map(|(_, value)| *value).collect();
+    tell_target_limits(c, owner, target, &given);
     automation_read(c, &args)
+}
+
+/// Tell the agent which of the `given` values of a target went to the limit of its range.
+fn tell_target_limits(
+    c: &mut Controller,
+    owner: AutomationOwner,
+    target: AutomationTarget,
+    given: &[f32],
+) {
+    if let Some(info) = c.target_info(owner.channel(), target) {
+        tell_limits(c, &info.name(), info.scale, given);
+    }
 }
 
 /// Write the shape of `automation_write`.
 fn automation_shape(
     c: &mut Controller,
     args: &AutomationArgs,
-    (owner, target): (sounder_model::AutomationOwner, AutomationTarget),
+    (owner, target): (AutomationOwner, AutomationTarget),
     shape: &ShapeArgs,
     read_value: impl Fn(&Value) -> Result<f32, String>,
 ) -> Result<Value, String> {
@@ -291,6 +304,7 @@ fn automation_shape(
         .shape_values(owner, target, range)
         .ok_or_else(|| format!("The {} has no {target}.", owner.channel()))?;
     let value = |given: &Option<Value>, default| given.as_ref().map_or(Ok(default), &read_value);
+    let values = (value(&shape.low, low)?, value(&shape.high, high)?);
     let edit = ShapeEdit {
         shape: match shape.kind {
             ShapeKind::RampUp => AutomationShape::RampUp,
@@ -303,8 +317,9 @@ fn automation_shape(
         },
         range,
         cycle: ticks(shape.cycle.unwrap_or(1.0)),
-        values: Some((value(&shape.low, low)?, value(&shape.high, high)?)),
+        values: Some(values),
     };
     c.write_automation_shape(owner, target, edit)?;
+    tell_target_limits(c, owner, target, &[values.0, values.1]);
     automation_read(c, args)
 }

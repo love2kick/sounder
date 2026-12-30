@@ -6,6 +6,10 @@
 //! reverb and delay. The metronome and the test tone are off. Clip slots do
 //! not play.
 //!
+//! A range inside the song sounds like this part of the song: the play starts
+//! before the range (see [`PreRoll`]), and only the range goes to the output. A
+//! sound that still plays at the end of the tail fades out (see [`TailEnd`]).
+//!
 //! The project must have all audio in memory: a streamed clip reads only the
 //! chunks that the disk thread loaded, and an offline render does not wait
 //! for the disk.
@@ -17,6 +21,12 @@ use crate::engine::{Command, Engine, EngineSettings, ToneParams};
 use crate::graph::compile_with;
 use crate::plugins::{NoPlugins, PluginProvider};
 use crate::workers::WorkerPool;
+
+mod pre_roll;
+mod tail;
+
+use pre_roll::PreRoll;
+use tail::TailEnd;
 
 /// The number of frames for each engine call.
 const BLOCK_FRAMES: usize = 1024;
@@ -104,6 +114,12 @@ pub fn render_with<E>(
     mut sink: impl FnMut(&[f32]) -> Result<(), E>,
     mut progress: impl FnMut(f32),
 ) -> Result<u64, E> {
+    let timeline = project.song().timeline(
+        f64::from(render.sample_rate),
+        settings.tempo,
+        settings.time_signature,
+    );
+    let before = PreRoll::new(project, &timeline, render.start);
     let engine_settings = EngineSettings {
         tone: ToneParams {
             volume: 0.0,
@@ -111,51 +127,65 @@ pub fn render_with<E>(
         },
         metronome: false,
         loop_enabled: false,
-        position: render.start.max(0.0),
+        position: before.position,
         playing: true,
         ..*settings
     };
     let (mut engine, mut handle) = Engine::new(render.sample_rate as f32, &engine_settings);
     engine.set_limiter_enabled(render.limiter);
-    if render.workers > 0 {
-        // Without the threads the render is slower, not wrong: go on with one thread.
-        if let Ok(pool) = WorkerPool::parked(render.workers) {
-            engine.set_worker_pool(Some(std::sync::Arc::new(pool)));
-            engine.keep_pool_on();
-        }
-    }
-    let timeline = project.song().timeline(
-        f64::from(render.sample_rate),
-        settings.tempo,
-        settings.time_signature,
-    );
+    add_workers(&mut engine, render.workers);
     let mut graph = compile_with(project, render.sample_rate, plugins);
     graph.set_tempo_timeline(&timeline);
     graph.set_line_times(project, settings.tempo, settings.time_signature);
     engine.set_graph(graph);
 
     let range = render.range_frames_in(&timeline);
-    let total = range + render.tail_frames();
+    // The frames count from the start of the play.
+    let range_end = before.frames + range;
+    let total = range_end + render.tail_frames();
+    let mut end = TailEnd::new(render, range);
     let mut buffer = vec![0.0_f32; BLOCK_FRAMES * CHANNELS];
     let mut done = 0_u64;
     while done < total {
-        if done == range {
+        if done == range_end {
             // The clips stop with a short fade. The tails of notes and effects go on.
             let _ = handle.send(Command::Stop);
         }
-        // A block never crosses the range end: the stop comes on the exact frame.
-        let limit = if done < range { range } else { total };
+        // A block never crosses the range start and the range end: the output starts and the
+        // stop comes on the exact frame.
+        let limit = if done < before.frames {
+            before.frames
+        } else if done < range_end {
+            range_end
+        } else {
+            total
+        };
         let frames = (limit - done).min(BLOCK_FRAMES as u64) as usize;
         let block = &mut buffer[..frames * CHANNELS];
         engine.process_at(block, CHANNELS, 0);
         // Nobody reads the status here. Empty the queues so that they never get full.
         while handle.pop_status().is_some() {}
         while handle.pop_returned().is_some() {}
-        sink(block)?;
+        if done >= before.frames {
+            end.push(block, done - before.frames, &mut sink)?;
+        }
         done += frames as u64;
         progress(done as f32 / total as f32);
     }
-    Ok(total)
+    end.finish(&mut sink)?;
+    Ok(total - before.frames)
+}
+
+/// Give the engine `count` worker threads for the tracks.
+fn add_workers(engine: &mut Engine, count: usize) {
+    if count == 0 {
+        return;
+    }
+    // Without the threads the render is slower, not wrong: go on with one thread.
+    if let Ok(pool) = WorkerPool::parked(count) {
+        engine.set_worker_pool(Some(std::sync::Arc::new(pool)));
+        engine.keep_pool_on();
+    }
 }
 
 #[cfg(test)]

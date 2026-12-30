@@ -42,7 +42,8 @@ impl Controller {
         std::mem::take(&mut self.notices)
     }
 
-    pub(super) fn notice(&mut self, kind: NoticeKind, text: String) {
+    /// Add a message for the user. An agent gets the messages of its call too.
+    pub(crate) fn notice(&mut self, kind: NoticeKind, text: String) {
         if self.notices.len() >= MAX_NOTICES {
             self.notices.remove(0);
         }

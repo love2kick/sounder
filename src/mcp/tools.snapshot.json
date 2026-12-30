@@ -3990,7 +3990,7 @@
   },
   {
     "name": "mix_audit",
-    "description": "Tell for each track (also inside a group) if it is heard in the mix: its audible share (its loudness in the mix against its loudness alone, from a partial loudness model in critical bands), a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there, and a ranking of the most masked parts. `track` puts the answer for one track in the summary (\"can the arpeggio be heard?\"). The project does not change. Answer `result`: `range`, `parts` (list of `part`, `group`, `audible_percent`, `mark`, `loudness_share_percent`, `drowns_in`, `masked_by`, `text`), `ranking`, `table`, `note`.",
+    "description": "Tell for each track (also inside a group) if it is heard in the mix: its audible share (its loudness in the mix against its loudness alone, from a partial loudness model in critical bands), a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there, and a ranking of the most masked parts. `track` puts the answer for one track in the summary (\"can the arpeggio be heard?\"). The project does not change. Answer `result`: `range`, `parts` (list of `part`, `group`, `audible_percent`, `mark`, `loudness_share_percent`, `drowns_in`, `masked_by`, `text`), `not_in_mix` (list of `part`, `reason`), `ranking`, `table`, `note`.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

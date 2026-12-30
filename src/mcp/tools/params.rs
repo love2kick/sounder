@@ -5,8 +5,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sounder_engine::idle_param;
 
-use crate::controller::Controller;
+use crate::controller::{Controller, ValueScale};
 use crate::mcp::args::{ParamOwner, param_index, param_owner, param_value, params_of};
+use crate::mcp::limits::tell_limits;
 use crate::mcp::tools::table::{Body, Effect, NO_PATHS, Tool, Transport};
 
 /// Give the tools of this module.
@@ -145,12 +146,14 @@ pub(in crate::mcp) fn param_set(c: &mut Controller, args: ParamSetArgs) -> Resul
     let (infos, _) = params_of(c, owner)?;
     let param = patch_param_name(c, owner, &args.param).unwrap_or_else(|| args.param.clone());
     let index = param_index(infos, &param)?;
-    let info = infos[index];
-    let value = param_value(&info, &args.value)?;
+    let info = &infos[index];
+    let given = param_value(info, &args.value)?;
+    let value = info.clamp(given);
     let set = match owner {
         ParamOwner::Device(id) => c.set_device_param(id, index, value)?,
         ParamOwner::Instrument(track) => c.set_instrument_param(track, index, value)?,
     };
+    tell_limits(c, info.name, ValueScale::Param(info), &[given]);
     let mut answer =
         json!({ "param": index + 1, "name": info.name, "value": set, "text": info.format(set) });
     if let ParamOwner::Device(id) = owner

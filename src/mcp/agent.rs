@@ -257,9 +257,12 @@ impl Agent {
             Ok(Started::Task(task)) => {
                 self.calls.add(&call.tool, Ok(()), None);
                 let pictures = ears::picture_folder(c);
-                self.renders.start(call.tool, task, pictures, call.reply);
+                let notices = c.take_notices();
+                let texts = messages(&notices);
+                self.renders
+                    .start(call.tool, task, pictures, texts, call.reply);
                 return Handled {
-                    notices: c.take_notices(),
+                    notices,
                     window_call: None,
                 };
             }

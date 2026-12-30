@@ -399,3 +399,32 @@ fn old_renders_are_removed_and_other_files_stay() {
     assert!(names.contains(&"render-100-24.wav".to_owned()));
     assert!(!names.contains(&"render-100-05.wav".to_owned()));
 }
+
+/// D242: a render of a bar in the middle of a long note was silent.
+#[test]
+fn a_render_of_a_bar_inside_a_long_note_plays_the_note() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let track = json_of(call(
+        &mut agent,
+        &mut c,
+        "track_add",
+        json!({ "kind": "midi" }),
+    ));
+    let clip = json_of(call(
+        &mut agent,
+        &mut c,
+        "clip_create",
+        json!({ "track": track["track"], "bar": 1, "bars": 4 }),
+    ));
+    let notes = json!([{ "pitch": 57, "start": 0, "length": 16 }]);
+    let args = json!({ "clip": clip["clip"], "notes": notes });
+    json_of(call(&mut agent, &mut c, "notes_write", args));
+    let range = json!({ "range": "3-3", "tail_seconds": 0 });
+    let answer = json_of(call(&mut agent, &mut c, "render", range));
+    let peak = answer["files"][0]["analysis"]["peak_dbfs"]
+        .as_f64()
+        .unwrap();
+    assert!(peak > -40.0, "{answer}");
+    assert_eq!(answer["seconds"], 2.0, "{answer}");
+}

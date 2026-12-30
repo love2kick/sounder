@@ -20,12 +20,13 @@ impl Renders {
     }
 
     /// Run `task` of the tool `tool` on a worker thread and send its answer. Its pictures go
-    /// into the folder `pictures`.
+    /// into the folder `pictures`. The answer has the `messages` of the start of the call.
     pub(super) fn start(
         &self,
         tool: String,
         task: ears::Task,
         pictures: PathBuf,
+        messages: Vec<String>,
         reply: oneshot::Sender<Answer>,
     ) {
         let running = Arc::clone(&self.0);
@@ -33,7 +34,7 @@ impl Renders {
         thread::spawn(move || {
             // An agent render must not slow the playback of the person.
             lower_this_thread();
-            let answer = ears::finish(task(), &pictures).in_envelope(&tool, &[]);
+            let answer = ears::finish(task(), &pictures).in_envelope(&tool, &messages);
             running.fetch_sub(1, Ordering::Relaxed);
             // The agent is gone if the receiver is gone: no answer is needed.
             let _ = reply.send(answer);

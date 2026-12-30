@@ -4,8 +4,8 @@ use serde_json::{Value, json};
 
 use super::owner_of;
 use super::plan::plan;
-use crate::controller::Controller;
 use crate::controller::synth_edit::{SynthEdit, SynthOwner};
+use crate::controller::{Controller, NoticeKind};
 use crate::mcp::tools::synths::SynthWriteArgs;
 
 /// The undo label of a write.
@@ -36,6 +36,9 @@ pub fn write(c: &mut Controller, args: &SynthWriteArgs) -> Result<Value, String>
     if !dry && !plan.edit.is_empty() {
         c.apply_synth_edit(owner, plan.edit, WRITE_LABEL)?;
     }
+    for text in plan.limits {
+        c.notice(NoticeKind::Info, text);
+    }
     Ok(json!({ "summary": summary, "changes": plan.changes, "dry_run": dry }))
 }
 
@@ -47,11 +50,12 @@ pub fn write(c: &mut Controller, args: &SynthWriteArgs) -> Result<Value, String>
 ///
 /// Gives the errors of each patch with the variant number.
 pub fn variant_edits(
-    c: &Controller,
+    c: &mut Controller,
     owner: SynthOwner,
     values: &[Value],
 ) -> Result<Vec<(String, SynthEdit)>, String> {
-    values
+    let mut limits = Vec::new();
+    let edits = values
         .iter()
         .enumerate()
         .map(|(i, value)| {
@@ -66,7 +70,12 @@ pub fn variant_edits(
                     [one] => one.clone(),
                     [one, rest @ ..] => format!("{one} and {} more", rest.len()),
                 });
+            limits.extend(plan.limits);
             Ok((label, plan.edit))
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+    for text in limits {
+        c.notice(NoticeKind::Info, text);
+    }
+    Ok(edits)
 }

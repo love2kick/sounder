@@ -4801,8 +4801,8 @@ decay, one semitone step), Up and Down (the mix, 5 %), Page Up and Page Down
 **Freeze** holds the tail without an end. New sound gives only early
 reflections. Play a chord, then click "Freeze". A tank without sound holds
 silence: turn Freeze on after the sound starts. An export with Freeze on ends
-after its tail time (2 s if you do not change it), and the held sound stops at
-the end of the file.
+after its tail time (2 s if you do not change it), and the held sound fades out
+at the end of the tail (see [Projects and export](#11-projects-and-export)).
 
 A long decay keeps its track awake until the tail is silent: with a decay of
 30 s this takes about 90 s. The track needs the CPU in this time. A Classic
@@ -4864,7 +4864,7 @@ Page Down (the feedback, 5 %) and Enter (Freeze). Shift gives fine steps.
 **Freeze** holds the loop with no change. New sound does not go into it. Turn Freeze
 on while the repeats sound: an empty loop holds silence. The controls of the loop
 wait until Freeze is off. An export with Freeze on ends after its tail time (2 s if
-you do not change it).
+you do not change it), and the repeats fade out at the end of the tail.
 
 The repeats play to their end after you stop the song. A high feedback
 keeps its track awake until nobody can hear the repeats (-120 dB): with 95 % and a
@@ -7600,6 +7600,15 @@ Export:
   range, or bars ("Bars 5 to 8" renders from the start of bar 5 to the end of
   bar 8). The tail continues after the range, for the end of the reverb and
   the delay. At the range end, the clips stop. Clip slots do not play.
+- A range sounds like this part of the full song: a note that started before the
+  range plays on, and the reverbs and delays have the sound from before the range.
+  For this, the export plays the song from 4 seconds before the range, or from the
+  start of the longest note that sounds there, and does not write this part. This
+  takes the time of a longer export. The file still has only the range and its tail.
+- A sound without an end, for example a reverb with Freeze, still plays at the end of
+  the tail. Then the last second of the tail fades out (the second half of a tail
+  shorter than 2 seconds). A tail that is silent at its end does not change. An
+  export with a tail of 0 has no fade: use it for loops.
 - Files:
   - The mix: one file.
   - Stems: one file for each track, `<name>-<NN>-<track>.wav` next to the mix
@@ -8580,8 +8589,8 @@ during the call. The description of each tool names the main fields of
 | `browser_search`, `device_add`, `device_remove`, `device_bypass` | Find and add instruments, effects, presets, kits and samples. A preset for another instrument than the instrument of the track goes to a new track: the `preset` of the answer names the new track, and `note` tells it. |
 | `candidates` | Show (`list`), `add`, `remove` or `clear` the candidates of the browser: `paths` of files in the allowed folders, or browser `keys`, at most 32. The person compares them with Shift+Right. It changes no project and makes no undo step. `in_browser` is false for a file outside the folders of the browser: it shows no row there. |
 | `notes` | Show (`list`), `add` (`text`, `bar`, `track`), set to `done` or `remove` the text notes of the project (`note` is the number). They are not MIDI notes. Ask an agent to leave the findings of `mix_audit` as notes, then work through the list (F3). The tool makes no undo step. An agent cannot remove your open notes. |
-| `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`, `50 %`). For an amount, the texts `50 %`, `50` and `0.5` are 50 %, and a number is the part (0.5). `idle` tells why a parameter does nothing now, for example of a Distortion band that does not run. For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. |
-| `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. |
+| `params_read`, `param_set` | Read and set the parameters of a device or an instrument, with units (`800 Hz`, `-6 dB`, `50 %`). For an amount, the texts `50 %`, `50` and `0.5` are 50 %, and a number is the part (0.5). `idle` tells why a parameter does nothing now, for example of a Distortion band that does not run. For a Sounder Patch, `params_read` gives only the knobs that the patch uses, with their names (`Blur`, `Mix`). `param_set` takes these names. A value outside the range goes to the nearest limit, and `messages` tells the given value, the used value and the range. |
+| `automation_read`, `automation_write` | Read and write automation points. A point of a device or instrument parameter takes the texts of `param_set` (`200 Hz`, a step name). `shape` writes a shape into a range: `{"kind": "pump", "from": 16, "to": 32, "cycle": 1, "low": "-12db", "high": "0db"}` (beats). The kinds are `ramp_up`, `ramp_down`, `saw`, `triangle`, `sine`, `square` and `pump`. Values outside the range go to the nearest limit, and one text in `messages` tells it. |
 | `clip_stretch` | Stretch a timeline clip with its content by `factor` (0.5 is half as long). An audio clip without warp gets warp (`warp_turned_on`). |
 | `section_move`, `section_duplicate`, `section_delete` | Move, copy or delete a section of the song (from a locator to the next one) with all tracks, automation and tempo points. `project_info` gives the `sections` with their numbers. `before` is the number of the section that comes after the place. |
 | `synth_patch_read` | Read the full state of a synth as JSON: Synth v2, Supernova, Mono, MDRC, Sketch, FM6, Workstation or Sounder Patch (`track`), or a Sounder Patch effect (`device`). It gives each parameter with its name, unit and text value, the effect chain of Synth v2 in its order, the Mod kit routes by names and the kit LFOs, envelopes and lanes, the user wavetables (name, factory or not, frames, and the samples only with `samples`), the voice route by node names, the frame tables of MDRC, and the patch of a Sounder Patch with its module parameters by names. `only_changed` gives only the parameters that are not at their default. |
@@ -8593,7 +8602,7 @@ during the call. The description of each tool names the main fields of
 | `analyze_file` | Analyze an audio file, with the same `detail`, `images` and `views` options (no `stem_panel`). `start_bar` gives the bar of the project where the file starts. The integrated loudness needs 0.4 s of sound. For a one-shot (a drum hit), use `momentary_max_lufs` (the loudest 400 ms) and the peak. `loudness_note` tells it. |
 | `render_diff` | Render a range now and in a second state, and give the difference in loudness, true peak and each band in dB: the project some undo steps back (`undo_steps`) or with one device bypassed (`bypass_device`). A difference spectrogram shows where the sound is louder now (orange) or quieter now (blue). |
 | `render_variants` | Compare 2 to 6 tries of one change in one call: a parameter value (`change: "param"` with `device` or `track`, `param` and `values`), a preset (`"preset"`, the preset keys in `values`), a device on and bypassed (`"bypass"`), a track volume (`"volume"`: fader levels in dB in `values`, such as `-6 dB`, or changes from the current level, such as `-3 dB change`), or a synth patch (`"patch"`, the patches of `synth_patch_write` in `values`). Each try renders on a copy, so the project does not change. With `reference` (a sample in an allowed folder), each try also gets the timbre distance of the changed track to the sample, and `closest` names the closest try. Gives the loudness, the bands, how much of the changed track is heard and the difference to the current state of each try, with one picture of a spectrogram of each try. Only the tracks that the change reaches render for each try. The other tracks render one time and stay in `Agent/Cache`. |
-| `mix_audit` | Tell for each track (also inside a group) how much of it is heard in the mix, with a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there. `track` puts the answer for one track first. |
+| `mix_audit` | Tell for each track (also inside a group) how much of it is heard in the mix, with a mark (not heard, low, good, too loud), the band where it drowns and the track that covers it there. `track` puts the answer for one track first. A track whose sound does not go to the master, for example a muted track that only controls a vocoder, gets no mark: `not_in_mix` names it with the reason. |
 | `rhythm_check` | Render each drum part alone and check the groove: the timing of the hits against the 1/16 grid (mean and spread in ms), the swing, the punch of the hits (the first 30 ms against the body, the crest factor, the attack time), flams, and the side-chain depth of each ducked track in each bar. The drum parts are the tracks with a drum machine or a drum name (Kick, Snare, Hats), or the tracks in `tracks`. FX hits (`fx_hits`) are not in the timing and make no flams: the end of a build (a reverse cymbal, a riser), a slow swell, or a hit with no note of its MIDI part (the tail of an impact). |
 | `repetition_check` | Render the mix and find the bars that repeat (audio and MIDI similarity), the longest stretch without a change (no part comes in or stops, no new note pattern, no automation), the moments that bring something new and the novelty of each bar, as a table and a picture with the columns of the song map. |
 | `arrangement_map` | Give the map of the song: for each bar the section, the loudness, the transients, the punch of the hits, the novelty, the MIDI notes and the tracks that play, as a table and a picture. |

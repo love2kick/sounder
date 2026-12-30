@@ -117,6 +117,16 @@ impl ValueScale {
         }
     }
 
+    /// Give the lowest and the highest value of the scale.
+    pub fn range(self) -> (f32, f32) {
+        match self {
+            Self::Gain => (0.0, db_to_gain(LANE_MAX_DB)),
+            Self::Pan => (-1.0, 1.0),
+            Self::Toggle => (0.0, 1.0),
+            Self::Param(info) => (info.min, info.max),
+        }
+    }
+
     /// Give a value in the range of the scale.
     pub fn clamp(self, value: f32) -> f32 {
         match self {

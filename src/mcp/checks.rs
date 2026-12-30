@@ -23,9 +23,10 @@ pub(super) use reference::{broad_bands, curves_picture, tilt};
 pub use sound_check::sound_check;
 
 use sounder_core::buffer::AudioBuffer;
+use sounder_engine::TrackId;
 
-use super::ears::{Export, stem_exports};
-use crate::controller::Controller;
+use super::ears::{Export, cache_folder, cached_export, stem_groups};
+use crate::controller::{Controller, Stem};
 use crate::project_io::ExportRange;
 use masking::db;
 
@@ -40,22 +41,55 @@ pub(super) fn mono(buffer: &AudioBuffer) -> Vec<f32> {
         .collect()
 }
 
-/// Give the renders of the parts of a mix: the name, the group and the
-/// export of each track alone, also inside a group, so a group never counts
+/// Give the renders of the parts of a mix: each track alone, also inside a group, so a group never counts
 /// against its own tracks. The stem of a track has the sound of its sends
 /// in the return tracks, so a return track is not a part of its own: its
-/// sound counts for the tracks that send to it.
+/// sound counts for the tracks that send to it. A muted track is silent, as in
+/// the mix (see [`Controller::part_project`]): only `open` plays with an open fader.
 pub(super) fn part_exports(
-    c: &mut Controller,
+    c: &Controller,
     range: ExportRange,
-) -> Result<Vec<(String, Option<String>, Export)>, String> {
-    let kinds = crate::mcp::ears::stem_groups(c, true);
-    Ok(stem_exports(c, range, 0.0, true)?
-        .into_iter()
-        .zip(kinds)
-        .filter(|(_, (kind, _))| *kind != "return")
-        .map(|((name, export), (_, group))| (name, group, export))
-        .collect())
+    open: Option<TrackId>,
+) -> Result<Vec<PartExport>, String> {
+    let dir = cache_folder(c)?;
+    let settings = *c.settings();
+    let groups = stem_groups(c, true);
+    let mut parts = Vec::new();
+    for ((name, stem), (_, group)) in c.stems_of(true).into_iter().zip(groups) {
+        let Stem::Track(id) = stem else {
+            continue;
+        };
+        let project = if open == Some(id) {
+            c.stem_project(stem)
+        } else {
+            c.part_project(id)
+        };
+        let Some(project) = project else {
+            continue;
+        };
+        parts.push(PartExport {
+            id,
+            name,
+            group,
+            closed: c.closed_reason(id),
+            export: cached_export(c, &dir, project, settings, range, 0.0),
+        });
+    }
+    Ok(parts)
+}
+
+/// The render of one part of a mix.
+pub(super) struct PartExport {
+    /// The track.
+    pub(super) id: TrackId,
+    /// The name of the track.
+    pub(super) name: String,
+    /// The name of the group around the track.
+    pub(super) group: Option<String>,
+    /// The reason why the master does not get the signal of the track after its fader, or `None`.
+    pub(super) closed: Option<String>,
+    /// The render.
+    pub(super) export: Export,
 }
 
 /// Give the RMS level in dB of a part of a signal.

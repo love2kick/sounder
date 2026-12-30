@@ -2574,6 +2574,15 @@ audio thread does not use it: it has the processor. The tests in
 2. `sounder_engine::render` makes its own engine and render graph, plays from
    the range start, stops the transport at the exact range end and renders
    the tail. A block never crosses the range end.
+   - The play starts before the range (`offline/pre_roll.rs`) and drops the audio
+     up to the range start: 4 seconds, or back to the start of the earliest note that
+     sounds at the range start. The live play starts no note in its middle and does
+     not change. The cost is the render of this time: about 4 seconds of audio
+     for a short range, and for a drone all its bars before the range. A range from
+     the song start has no such play.
+   - The last second of the tail (half of a shorter tail) waits in memory
+     (`offline/tail.rs`). If its last 50 ms have a sample over -70 dBFS, it gets
+     a fade out to 0. If not, it keeps its bytes. A render without a tail has no fade.
    `RenderSettings::workers` gives the engine a worker pool
    (`WorkerPool::parked`): the workers park at once when they have no track,
    they do not spin and have no real-time priority. The pool stays on for
@@ -2741,6 +2750,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/racks.rs` | Rack chains, chain settings, chain devices, macro mappings, pad chains |
 | `src/controller/impulse_jobs.rs` | The impulses of the convolution reverbs: worker, new graph, pictures |
 | `src/controller/pad_pictures.rs`, `src/pad_picture.rs` | The pictures of the drum pads: worker, cache, waveform and spectrogram |
+| `src/controller/mix_parts.rs` | One track as the mix hears it, and why the master does not get a track |
 | `src/controller/render_project.rs` | Copies of the project for a render: one track, a stem, the rest, one slot |
 | `src/controller/renders.rs`, `renders/` | Freeze, flatten, bounce and unfreeze; the queue of the renders, their files, their place in the project, the "heavy project" notice |
 | `src/controller/timeline.rs`, `timeline/` | Timeline clip edits; session capture, input monitor, recording, resample, takes, audio slots, warp, warp renders |
@@ -2784,6 +2794,7 @@ Start, files and settings of the program, in `src/`.
 | `src/mcp/tools.rs`, `tools/`, `tools.snapshot.json` | The table of the tools. One file for each subject: the entries, the input types, the code. `table.rs`: the form of an entry. The snapshot has the schemas |
 | `src/mcp/ears.rs`, `ears/` | Renders for the tools: request, stems, render cache, `render`, `render_diff`, `arrangement_map` |
 | `src/mcp/hearing.rs`, `hearing/` | The numbers over time (`bands.rs`, `clock.rs`) and their pictures (`plot.rs`, `spectrogram.rs`, `map.rs`) |
+| `src/mcp/limits.rs` | The message for values that a tool put to the limit of their range |
 | `src/mcp/checks.rs`, `checks/` | `masking`, `sound_check` (`heard.rs`: the pitch of a note, `notes.rs`: the comparison with the written notes), `reference_compare`, `describe_sound`, the preview of a preset |
 | `src/mcp/synth.rs`, `synth/` | `synth_patch_read` (`read.rs`), `synth_patch_write` (`plan*.rs` read the input, `write.rs` applies it), `mod_route`, `wavetable_make`, the moves of `timbre_compare` |
 | `src/mcp/profile.rs`, `profile/` | Style profiles: measure, store, compare, picture |
@@ -3022,6 +3033,7 @@ The device panel and the panels of the devices.
 | `crates/sounder-engine/src/workers.rs` | Worker pool for the tracks |
 | `crates/sounder-engine/src/level.rs`, `graph/returns.rs` | Tracks of a play level and return tracks as jobs of the worker pool |
 | `crates/sounder-engine/src/preview.rs` | Preview voice: plays one file once on top of the mix |
+| `crates/sounder-engine/src/offline.rs`, `offline/` | The offline render. `pre_roll.rs`: the play before the range. `tail.rs`: the fade of a tail that still sounds |
 | `crates/sounder-engine/src/pad_sound.rs` | The offline render of one drum pad with its chain |
 | `crates/sounder-engine/benches/tracks.rs` | Benchmark: one thread against the worker pool, and a rack with 1 and 8 chains |
 | `crates/sounder-io/src/midi.rs`, `midi/` | MIDI ports with `midir`: the lists, the connections, what is behind a port (a device, a program or the system) |

@@ -7,7 +7,7 @@ use sounder_engine::TrackId;
 use sounder_io::import::ImportOptions;
 
 use super::{mono, part_exports};
-use crate::controller::Controller;
+use crate::controller::{Controller, Stem};
 use crate::mcp::ears::request::check_render_length;
 use crate::mcp::ears::{Export, Pictures, Task, range_of, rate_of, run_exports};
 use crate::mcp::tools::checks::MaskingArgs;
@@ -142,6 +142,8 @@ struct Parts {
     rate: f64,
     /// The place and the hits (in seconds) of the kick part, or `None` without one.
     kick: Option<(usize, Vec<f64>)>,
+    /// Tells if the kick is not in the mix: it only gives the hits.
+    key_only: bool,
 }
 
 /// Prepare `masking`: render each stem and find the bands where two parts
@@ -154,14 +156,22 @@ pub fn masking(c: &mut Controller, args: MaskingArgs) -> Result<Task, String> {
     let (range, range_name) = range_of(args.range.as_deref())?;
     check_render_length(c, range, ExportContent::Mix, 0.0)?;
     c.store_plugin_states();
-    let kick_name = kick_name(c, args.kick_track)?;
-    let stems: Vec<_> = part_exports(c, range)?
-        .into_iter()
-        .map(|(name, _, export)| (name, export))
-        .collect();
+    let kick = kick_track(c, args.kick_track)?;
+    let mut kick_name = None;
+    let mut key_only = false;
+    let mut stems = Vec::new();
+    // The hits of a muted kick are the key of the side-chain check.
+    for part in part_exports(c, range, kick)? {
+        if Some(part.id) == kick {
+            kick_name = Some(part.name.clone());
+            key_only = part.closed.is_some();
+        }
+        stems.push((part.name, part.export));
+    }
     let options = c.import_options(rate_of(c));
     Ok(Box::new(move || {
-        let parts = Parts::render(stems, &options, kick_name.as_deref())?;
+        let mut parts = Parts::render(stems, &options, kick_name.as_deref())?;
+        parts.key_only = key_only;
         let pairs = parts.pairs();
         let summary = match pairs.first() {
             Some(first) => format!(
@@ -190,19 +200,21 @@ pub fn masking(c: &mut Controller, args: MaskingArgs) -> Result<Task, String> {
     }))
 }
 
-/// Give the name of the kick part: the track `track`, or the first part with "kick" in its name.
-fn kick_name(c: &Controller, track: Option<u32>) -> Result<Option<String>, String> {
+/// Give the kick part: the track `track`, or the first part with "kick" in its name.
+fn kick_track(c: &Controller, track: Option<u32>) -> Result<Option<TrackId>, String> {
     match track {
         Some(n) => {
             let track = c.project().track(TrackId(n));
             let track = track.ok_or_else(|| format!("Track {n} does not exist."))?;
-            Ok(Some(track.name.clone()))
+            Ok(Some(track.id))
         }
         None => Ok(c
             .stems_of(true)
             .into_iter()
-            .map(|(name, _)| name)
-            .find(|name| name.to_lowercase().contains("kick"))),
+            .find_map(|(name, stem)| match stem {
+                Stem::Track(id) if name.to_lowercase().contains("kick") => Some(id),
+                _ => None,
+            })),
     }
 }
 
@@ -232,14 +244,20 @@ impl Parts {
             parts,
             rate: rate.unwrap_or(48_000.0),
             kick,
+            key_only: false,
         })
     }
 
     /// Give the pairs of parts that share a band, the strongest first, at most 12.
     fn pairs(&self) -> Vec<Value> {
+        let outside = self.kick.as_ref().filter(|_| self.key_only);
+        let in_mix: Vec<&StemBands> = (self.parts.iter().enumerate())
+            .filter(|(i, _)| outside.is_none_or(|(kick, _)| kick != i))
+            .map(|(_, part)| part)
+            .collect();
         let mut pairs = Vec::new();
-        for (i, a) in self.parts.iter().enumerate() {
-            for b in &self.parts[i + 1..] {
+        for (i, a) in in_mix.iter().enumerate() {
+            for b in &in_mix[i + 1..] {
                 pairs.extend((0..MASK_BANDS.len()).filter_map(|band| a.masks(b, band)));
             }
         }

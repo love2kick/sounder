@@ -18,7 +18,7 @@ use sounder_dsp::fft::{Fft, hann};
 use sounder_engine::TrackId;
 
 use super::analysis;
-use super::checks::{MASK_BANDS, mono, part_exports};
+use super::checks::{MASK_BANDS, PartExport, mono, part_exports};
 use super::ears::{Pictures, Task, range_of, rate_of, run_exports};
 use super::tools::checks::MixAuditArgs;
 use crate::controller::Controller;
@@ -226,6 +226,27 @@ pub(super) struct Part {
     power: Vec<Frame>,
 }
 
+impl Part {
+    /// Tell if the part gives no sound in the range.
+    fn is_silent(&self) -> bool {
+        heard(&self.power, &[]).percent().is_none()
+    }
+}
+
+/// A track whose signal does not go to the master: the audit does not judge it.
+struct Outside {
+    name: String,
+    /// What the track is for, or why it is silent.
+    reason: String,
+}
+
+impl Outside {
+    /// Give the text for people.
+    fn text(&self) -> String {
+        format!("{} is not in the mix: {}.", self.name, self.reason)
+    }
+}
+
 /// The audit of one part.
 #[derive(Debug, Clone, PartialEq)]
 struct Audit {
@@ -382,34 +403,46 @@ pub fn mix_audit(c: &mut Controller, args: MixAuditArgs) -> Result<Task, String>
         None => None,
     };
     c.store_plugin_states();
-    let (names, exports): (Vec<_>, Vec<_>) = part_exports(c, range)?
+    let (names, exports): (Vec<_>, Vec<_>) = part_exports(c, range, None)?
         .into_iter()
-        .map(|(name, group, export)| ((name.clone(), group), (name, export)))
+        .map(|part| {
+            let PartExport { name, export, .. } = part;
+            ((name.clone(), part.group, part.closed), (name, export))
+        })
         .unzip();
     let options = c.import_options(rate_of(c));
     Ok(Box::new(move || {
         let mut parts = Vec::new();
-        for ((name, group), (_, summary)) in names.into_iter().zip(run_exports(exports)) {
+        let mut outside = Vec::new();
+        for ((name, group, closed), (_, summary)) in names.into_iter().zip(run_exports(exports)) {
             let summary = summary?;
             let Some(file) = summary.files.first() else {
                 continue;
             };
             let buffer = analysis::read_file(file, &options)?;
-            parts.push(Part {
+            let part = Part {
                 name,
                 group,
                 power: band_power(&buffer),
-            });
+            };
+            // A closed track can still sound through a send before its fader.
+            match closed {
+                Some(reason) if part.is_silent() => outside.push(Outside {
+                    name: part.name,
+                    reason,
+                }),
+                _ => parts.push(part),
+            }
         }
         Ok((
-            answer(&audit(&parts), focus.as_deref(), &range_name),
+            answer(&audit(&parts), &outside, focus.as_deref(), &range_name),
             Pictures::new(),
         ))
     }))
 }
 
-/// Give the answer of `mix_audit`.
-fn answer(audits: &[Audit], focus: Option<&str>, range: &str) -> Value {
+/// Give the answer of `mix_audit`. `outside` has the tracks that the mix does not have.
+fn answer(audits: &[Audit], outside: &[Outside], focus: Option<&str>, range: &str) -> Value {
     let mut table = String::from("part | heard % | mark | loudness share % | drowns in | under\n");
     let list: Vec<Value> = audits
         .iter()
@@ -450,8 +483,13 @@ fn answer(audits: &[Audit], focus: Option<&str>, range: &str) -> Value {
         .map(|a| text_of(a, audits))
         .collect();
     let count = |mark: &str| audits.iter().filter(|a| a.mark == mark).count();
-    let summary = match focus.and_then(|name| audits.iter().find(|a| a.name == name)) {
-        Some(a) => text_of(a, audits),
+    let of_focus = focus.and_then(|name| {
+        let part = audits.iter().find(|a| a.name == name);
+        let part = part.map(|a| text_of(a, audits));
+        part.or_else(|| outside.iter().find(|o| o.name == name).map(Outside::text))
+    });
+    let summary = match of_focus {
+        Some(text) => text,
         None => {
             let mut line = format!(
                 "{} parts: {} good, {} low, {} not heard, {} too loud.",
@@ -464,6 +502,9 @@ fn answer(audits: &[Audit], focus: Option<&str>, range: &str) -> Value {
             if let Some(first) = ranking.first() {
                 line.push_str(&format!(" The most masked: {first}"));
             }
+            for track in outside {
+                line.push_str(&format!(" {}", track.text()));
+            }
             line
         }
     };
@@ -471,6 +512,9 @@ fn answer(audits: &[Audit], focus: Option<&str>, range: &str) -> Value {
         "range": range,
         "summary": summary,
         "parts": list,
+        "not_in_mix": outside.iter()
+            .map(|o| json!({ "part": o.name, "reason": o.reason }))
+            .collect::<Vec<_>>(),
         "ranking": ranking,
         "table": table,
         "note": "A part is one track (also inside a group) with the sound of its sends in the \
@@ -478,7 +522,9 @@ fn answer(audits: &[Audit], focus: Option<&str>, range: &str) -> Value {
                  of the part in the mix against its loudness alone, from a partial loudness \
                  model in 24 critical bands: under 15 % is \"not heard\", under 40 % is \
                  \"low\". \"too loud\" is a part with half the loudness of the mix or more \
-                 that covers a low part. `drowns_in` is the band where the part loses the most.",
+                 that covers a low part. `drowns_in` is the band where the part loses the most. \
+                 `not_in_mix` has the tracks whose sound does not go to the master, for \
+                 example a muted track that only controls a vocoder: they get no mark.",
     })
 }
 
@@ -540,7 +586,7 @@ mod tests {
         ]);
         assert_eq!(audits[3].mark, "silent", "{audits:?}");
         assert_eq!(audits[0].mark, "too loud", "{audits:?}");
-        let value = answer(&audits, Some("Arp"), "all");
+        let value = answer(&audits, &[], Some("Arp"), "all");
         assert!(
             value["summary"]
                 .as_str()

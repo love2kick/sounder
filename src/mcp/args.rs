@@ -150,14 +150,15 @@ fn stored_params(
 }
 
 /// Read a value of parameter `info`: a number in its unit, a text with
-/// the unit (`800 Hz`) or a step name, or a bool.
+/// the unit (`800 Hz`) or a step name, or a bool. The value can be outside
+/// the range: clamp it, and tell the agent with [`super::limits::tell_limits`].
 pub(super) fn param_value(info: &ParamInfo, value: &Value) -> Result<f32, String> {
     match value {
         Value::Number(n) => n
             .as_f64()
-            .map(|v| info.clamp(v as f32))
+            .map(|v| v as f32)
             .ok_or_else(|| "The value is not a number.".to_owned()),
-        Value::String(text) => info.parse(text).ok_or_else(|| {
+        Value::String(text) => info.read(text).ok_or_else(|| {
             if info.steps.is_empty() {
                 format!("`{text}` is not a value of {}.", info.name)
             } else {

@@ -194,6 +194,12 @@ impl ParamInfo {
     /// value (`0.5`) or a percent without its sign (`50`), see [`percent_scale`].
     /// Gives `None` if the text has no number. The value is clamped to the range.
     pub fn parse(&self, text: &str) -> Option<f32> {
+        self.read(text).map(|value| self.clamp(value))
+    }
+
+    /// Read a value like [`ParamInfo::parse`], but do not clamp it: the caller can tell people
+    /// that it is outside the range.
+    pub fn read(&self, text: &str) -> Option<f32> {
         let text = text.trim();
         if let Some(step) = self.steps.iter().position(|s| s.eq_ignore_ascii_case(text)) {
             return Some(step as f32);
@@ -201,7 +207,7 @@ impl ParamInfo {
         if self.unit == Unit::Note
             && let Some(note) = note_number(text)
         {
-            return Some(self.clamp(f32::from(note)));
+            return Some(f32::from(note));
         }
         let end = text
             .find(|c: char| !(c.is_ascii_digit() || matches!(c, '.' | '-' | '+')))
@@ -219,7 +225,7 @@ impl ParamInfo {
             Unit::None if rest.starts_with('%') && self.largest() <= PART_MAX => number / 100.0,
             _ => number,
         };
-        Some(self.clamp(value))
+        Some(value)
     }
 
     /// Give the largest distance of a value from 0.
@@ -352,6 +358,12 @@ mod tests {
     fn clamp_keeps_range_and_replaces_nan() {
         assert_eq!(MIX.clamp(3.0), 1.0);
         assert_eq!(MIX.clamp(f32::NAN), 0.5);
+    }
+
+    #[test]
+    fn read_keeps_a_value_outside_the_range() {
+        assert_eq!(MIX.read("150 %"), Some(1.5));
+        assert_eq!(MIX.parse("150 %"), Some(1.0));
     }
 
     #[test]

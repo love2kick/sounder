@@ -167,7 +167,7 @@ fn quiet_track(render: &mut Project, other: TrackId, stem: Stem, sink: TrackId) 
 }
 
 /// Add a muted group track `name`: the tracks that play into it are not in the mix.
-fn add_sink(render: &mut Project, name: &str) -> TrackId {
+pub(super) fn add_sink(render: &mut Project, name: &str) -> TrackId {
     let sink = render.add_track(name);
     if let Some(track) = render.track_mut(sink) {
         track.routing.group = true;

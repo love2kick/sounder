@@ -563,3 +563,89 @@ fn masking_parts_are_the_tracks_with_their_returns() {
         );
     }
 }
+
+/// Add the track of a vocoder carrier to the song of [`two_bar_song`]: it plays in both bars, it
+/// is muted, and the vocoder on `voice` takes it before the fader.
+fn add_carrier(agent: &mut Agent, c: &mut Controller, voice: TrackId) -> TrackId {
+    let track = json_of(call(agent, c, "track_add", json!({ "kind": "midi" })));
+    let id = TrackId(u32::try_from(track["track"].as_u64().unwrap()).unwrap());
+    c.rename_track(id, "Carrier").unwrap();
+    let clip = json_of(call(
+        agent,
+        c,
+        "clip_create",
+        json!({ "track": id.0, "bar": 1, "bars": 2 }),
+    ));
+    let notes = json!([{ "pitch": 45, "start": 0, "length": 8 }]);
+    let args = json!({ "clip": clip["clip"], "notes": notes });
+    json_of(call(agent, c, "notes_write", args));
+    let kind = crate::controller::DeviceChoice::Builtin(sounder_engine::DeviceKind::Vocoder);
+    let target = sounder_engine::ChannelTarget::Track(voice);
+    let vocoder = c.insert_device(target, None, &kind).unwrap();
+    let side = sounder_model::Sidechain {
+        track: id,
+        tap: sounder_model::Tap::PostFx,
+    };
+    c.set_sidechain(vocoder, Some(side)).unwrap();
+    json_of(call(
+        agent,
+        c,
+        "track_set",
+        json!({ "track": id.0, "mute": true }),
+    ));
+    id
+}
+
+/// D243: a mute track that only controls a vocoder gave its full sound to the audit.
+#[test]
+fn mix_audit_and_masking_do_not_judge_a_track_that_the_master_does_not_get() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    two_bar_song(&mut agent, &mut c);
+    let voice = c.project().tracks()[0].id;
+    c.rename_track(voice, "Voice").unwrap();
+    let carrier = add_carrier(&mut agent, &mut c, voice);
+    let mut audit = |c: &mut Controller, args| json_of(call(&mut agent, c, "mix_audit", args));
+    let all = audit(&mut c, json!({ "range": "1-2" }));
+    let parts = all["parts"].as_array().unwrap();
+    assert!(parts.iter().all(|p| p["part"] != "Carrier"), "{all}");
+    assert!(parts.iter().all(|p| p["masked_by"] != "Carrier"), "{all}");
+    let reason = "only a side-chain source of Voice";
+    assert_eq!(
+        all["not_in_mix"],
+        json!([{ "part": "Carrier", "reason": reason }])
+    );
+    let one = audit(&mut c, json!({ "range": "1-2", "track": carrier.0 }));
+    let summary = one["summary"].as_str().unwrap();
+    assert!(summary.contains(reason), "{one}");
+
+    // With an open fader the carrier is a part again.
+    c.set_channel(
+        sounder_engine::ChannelTarget::Track(carrier),
+        sounder_engine::ChannelParam::Mute(false),
+    )
+    .unwrap();
+    let open = audit(&mut c, json!({ "range": "1-2" }));
+    assert_eq!(open["not_in_mix"], json!([]), "{open}");
+    let mut parts = open["parts"].as_array().unwrap().iter();
+    let part = parts.find(|p| p["part"] == "Carrier").unwrap();
+    assert!(part["audible_percent"].as_f64().unwrap() > 0.0, "{open}");
+}
+
+/// A muted kick is still the key of the side-chain check, but it masks nothing.
+#[test]
+fn masking_takes_the_hits_of_a_muted_kick_and_does_not_count_it_as_a_part() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    two_bar_song(&mut agent, &mut c);
+    let voice = c.project().tracks()[0].id;
+    let carrier = add_carrier(&mut agent, &mut c, voice);
+    let mut masking = |args| json_of(call(&mut agent, &mut c, "masking", args));
+    for args in [
+        json!({ "range": "1-2" }),
+        json!({ "range": "1-2", "kick_track": carrier.0 }),
+    ] {
+        let answer = masking(args);
+        assert!(!answer["pairs"].to_string().contains("Carrier"), "{answer}");
+    }
+}

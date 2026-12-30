@@ -264,6 +264,9 @@ written here.
   (`"mode": "Free"`, `points` as a list of objects).
 - `automation_write` takes the value texts of `param_set` (`200 Hz`, a step
   name) for parameter targets.
+- `param_set`, `automation_write`, `synth_patch_write` and `render_variants` put a value outside
+  the range to the nearest limit. `messages` tells it: read them. A volume point is a linear gain:
+  write `"-6db"`, not `-6`.
 - `patch <T> sample` answers when the sample is ready ("Sample N is
   ready"). A render after that answer has the sample.
 - A Granular module on a sample with a long silence can be silent. The

@@ -3,7 +3,7 @@
 use super::*;
 
 /// A frozen reverb holds its sound without an end. A render still ends after
-/// its tail time.
+/// its tail time, and the held sound fades out in the last second (D241).
 #[tokio::test]
 async fn a_render_with_a_frozen_reverb_ends() {
     let home = home("frozen_reverb");
@@ -26,12 +26,12 @@ async fn a_render_with_a_frozen_reverb_ends() {
     let target = format!("d{device}:{}", freeze.unwrap()["param"]);
     let lane = json!({ "owner": track.to_string(), "target": target, "points": points });
     ok(&client, "automation_write", lane).await;
-    let range = json!({ "range": "1-1", "tail_seconds": 3.0, "detail": true });
+    let range = json!({ "range": "1-1", "tail_seconds": 6.0, "detail": true });
     let render = ok(&client, "render", range).await;
-    assert_eq!(render["seconds"], json!(5.0), "{render}");
-    // The sound holds up to the end of the file.
+    assert_eq!(render["seconds"], json!(8.0), "{render}");
+    // The sound holds up to the fade and is silent at the end of the file.
     let heard = &render["files"][0]["analysis"]["sound_end_seconds"];
-    assert_eq!(*heard, json!(5.0), "{render}");
+    assert!((7.5..8.0).contains(&heard.as_f64().unwrap()), "{render}");
     let loudness = |bar: usize| {
         let bar = &render["detail"]["bars"][bar];
         bar["loudness_lufs"].as_f64().unwrap()

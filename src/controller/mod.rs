@@ -76,6 +76,7 @@ mod midi_files;
 mod midi_ports;
 mod midi_record;
 mod midi_tools;
+mod mix_parts;
 mod mixing;
 pub mod mods;
 mod modulation;

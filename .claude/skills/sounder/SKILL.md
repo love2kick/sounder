@@ -212,7 +212,7 @@ Supernova, FM6, Workstation (`plugin:org.sounder.<name>`), MDRC
 | Question | Tool |
 |----------|------|
 | How loud, how wide, where are the peaks, which bands? | `render` (`detail`, `views`: `spectrogram`, `loudness`, `low_end`, `stem_panel`; `stems: true` or `"leaf"`; `track` for one track) |
-| Which track is not heard, and what covers it? | `mix_audit` |
+| Which track is not heard, and what covers it? | `mix_audit` (`not_in_mix`: the tracks that the master does not get, for example a vocoder carrier) |
 | Which tracks sound in the same band at the same time? | `masking` |
 | Are the notes in the key? Clashes? Bass outside the chord? Does the audio fit the notes? | `music_check` (`audio: false` reads only the notes) |
 | Does the sound of a track play the written notes (octave, pitch, release)? | `sound_check` (`track`) |
@@ -225,7 +225,8 @@ Supernova, FM6, Workstation (`plugin:org.sounder.<name>`), MDRC
 | What does an audio file contain? | `analyze_file` |
 
 Renders use a copy of the project: the solo, the mute and the play position
-do not change. A render is at most 10 minutes long.
+do not change. A render is at most 10 minutes long. A range sounds like this part of the
+full song: Sounder renders at least 4 seconds before it, or back to the start of a held note.
 
 ## 8. Render and export
 

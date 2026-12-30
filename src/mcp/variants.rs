@@ -32,12 +32,13 @@ use super::ears::{
     range_of, rate_of, render_cached, request, run_exports, size_of, tail_of,
 };
 use super::hearing::{self, Hearing};
+use super::limits::tell_limits;
 use super::pictures::Canvas;
 use super::tools::render::{VariantChange, VariantsArgs};
 use super::{synth, timbre};
 use crate::controller::synth_edit::SynthOwner;
 use crate::controller::{
-    Controller, Exporter, Stem, live_project, live_tracks, rest_project, stem_project,
+    Controller, Exporter, Stem, ValueScale, live_project, live_tracks, rest_project, stem_project,
 };
 use crate::project_io::{ExportContent, ExportProgress, ExportRange, range_ticks};
 
@@ -215,12 +216,16 @@ fn param_variants(c: &mut Controller, args: &VariantsArgs) -> Result<Changed, St
         .ok_or("Give `param`: the parameter name or number.")?;
     let (infos, _) = params_of(c, owner)?;
     let index = param_index(infos, param)?;
-    let info = infos[index];
-    let list = args
+    let info = &infos[index];
+    let given = args
         .values
         .iter()
+        .map(|value| param_value(info, value))
+        .collect::<Result<Vec<f32>, String>>()?;
+    let list = given
+        .iter()
         .map(|value| {
-            let value = param_value(&info, value)?;
+            let value = info.clamp(*value);
             let (project, set) = match owner {
                 ParamOwner::Device(id) => c.project_with_device_param(id, index, value)?,
                 ParamOwner::Instrument(t) => c.project_with_instrument_param(t, index, value)?,
@@ -228,6 +233,7 @@ fn param_variants(c: &mut Controller, args: &VariantsArgs) -> Result<Changed, St
             Ok((format!("{} {}", info.name, info.format(set)), project))
         })
         .collect::<Result<Variants, String>>()?;
+    tell_limits(c, info.name, ValueScale::Param(info), &given);
     let what = format!("{} of {}", info.name, owner_text(owner));
     Ok((list, track_of(c, owner), what))
 }

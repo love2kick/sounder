@@ -164,3 +164,110 @@ fn automation_read_names_the_target_and_gives_its_value() {
     assert_eq!(read["value_text"], "-6.0 dB");
     assert_eq!(read["points"], json!([]));
 }
+
+/// Run a tool and give its result and its messages.
+fn with_messages(agent: &mut Agent, c: &mut Controller, tool: &str, args: Value) -> (Value, Value) {
+    let (reply, answer) = tokio::sync::oneshot::channel();
+    let Value::Object(args) = args else {
+        panic!("the input is an object");
+    };
+    let call = Call {
+        tool: tool.into(),
+        args,
+        client: None,
+        reply,
+        progress: Arc::default(),
+    };
+    agent.handle(c, call);
+    match raw_answer(answer) {
+        Answer::Json(value) | Answer::Pictures(value, _) => {
+            (value["result"].clone(), value["messages"].clone())
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// D240: a value outside the range goes to the limit, and one message tells it.
+#[test]
+fn a_value_outside_the_range_goes_to_the_limit_with_one_message() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let limiter = crate::controller::DeviceChoice::Builtin(sounder_engine::DeviceKind::Limiter);
+    let device = c
+        .insert_device(ChannelTarget::Master, None, &limiter)
+        .unwrap();
+    let set = |value| json!({ "device": device.0, "param": "Gain", "value": value });
+    for value in [json!(-8), json!("-8 dB")] {
+        let (result, messages) = with_messages(&mut agent, &mut c, "param_set", set(value));
+        assert_eq!(result["value"], 0.0);
+        let text = messages[0].as_str().unwrap();
+        assert!(text.starts_with("Gain: -8.0 dB is outside"), "{text}");
+        assert!(text.contains("Sounder used 0.0 dB."), "{text}");
+        assert_eq!(messages.as_array().unwrap().len(), 1);
+    }
+    let (_, messages) = with_messages(&mut agent, &mut c, "param_set", set(json!(3)));
+    assert_eq!(messages, json!([]));
+
+    let points = |values: &[f64]| -> Vec<Value> {
+        let points = values.iter().enumerate();
+        points
+            .map(|(beat, value)| json!({ "beat": beat, "value": value }))
+            .collect()
+    };
+    let target = format!("d{}:1", device.0);
+    let write = |values: &[f64]| json!({ "owner": "master", "target": target, "points": points(values), "replace": true });
+    let args = write(&[-8.0, 3.0, -2.0]);
+    let (result, messages) = with_messages(&mut agent, &mut c, "automation_write", args);
+    assert_eq!(result["points"][0]["value"], 0.0);
+    assert_eq!(messages.as_array().unwrap().len(), 1, "{messages}");
+    let text = messages[0].as_str().unwrap();
+    assert!(text.contains("2 of 3 values are outside"), "{text}");
+    let (_, messages) = with_messages(&mut agent, &mut c, "automation_write", write(&[1.0]));
+    assert_eq!(messages, json!([]));
+
+    // The low and the high value of a shape, and a level in dB as a number.
+    let shape = json!({ "kind": "pump", "from": 0, "to": 4, "low": -12, "high": 1 });
+    let args = json!({ "owner": "master", "target": "volume", "shape": shape });
+    let (_, messages) = with_messages(&mut agent, &mut c, "automation_write", args);
+    let text = messages[0].as_str().unwrap();
+    assert!(text.contains("-12 is outside"), "{text}");
+    assert!(text.contains("`-6db`"), "{text}");
+}
+
+#[test]
+fn a_synth_patch_tells_the_values_that_it_put_to_the_limit() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    let synth = crate::controller::InstrumentChoice::Builtin(InstrumentKind::Synth2);
+    let track = c
+        .add_track(crate::controller::NewTrack::Midi(Some(synth)), None)
+        .unwrap();
+    let patch = json!({ "params": { "Filter 1 cutoff": 90000 } });
+    let args = json!({ "track": track.0, "patch": patch });
+    let (_, messages) = with_messages(&mut agent, &mut c, "synth_patch_write", args);
+    let text = messages[0].as_str().unwrap();
+    assert!(
+        text.starts_with("Filter 1 cutoff: 90.00 kHz is outside"),
+        "{text}"
+    );
+}
+
+/// A tool that renders on a worker thread gives the messages of its start too.
+#[test]
+fn render_variants_tells_the_values_that_it_put_to_the_limit() {
+    let mut c = crate::controller::offline_controller();
+    let mut agent = Agent::new(Roots::default());
+    two_bar_song(&mut agent, &mut c);
+    let limiter = crate::controller::DeviceChoice::Builtin(sounder_engine::DeviceKind::Limiter);
+    let device = c
+        .insert_device(ChannelTarget::Master, None, &limiter)
+        .unwrap();
+    let args = json!({
+        "change": "param", "device": device.0, "param": "Gain", "values": [-8, 6],
+        "range": "1-1", "images": false,
+    });
+    let (_, messages) = with_messages(&mut agent, &mut c, "render_variants", args);
+    assert_eq!(messages.as_array().unwrap().len(), 1, "{messages}");
+    let text = messages[0].as_str().unwrap();
+    assert!(text.starts_with("Gain: -8.0 dB is outside"), "{text}");
+}

@@ -24,7 +24,7 @@ pub(super) use files::{folder, next_call};
 pub use map::arrangement_map;
 pub use render::{analyze, render};
 pub(super) use request::{clock_at, range_of, rate_of, request, size_of, tail_of};
-pub(super) use stems::{stem_exports, stem_groups};
+pub(super) use stems::stem_groups;
 
 use serde_json::Value;
 

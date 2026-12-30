@@ -306,7 +306,13 @@ Rust SDK). HTTP uses `hyper` and `hyper-util` (MIT) on a Tokio runtime.
      other parts spread over the bands (12 dB a band up, 27 dB down, the
      threshold 13 dB under it), and the loudness of each band with the
      exponent 0.23 over the threshold in quiet. The share is the loudness in
-     the mix against the loudness alone.
+     the mix against the loudness alone. Each part is a render of
+     `Controller::part_project`: a stem that keeps the mute of its track and of the
+     groups around it. A part that is silent there and whose fader or group is closed
+     (`Controller::closed_reason`) goes into `not_in_mix`, not into the parts.
+     `masking` uses the same renders. Only its kick plays with an open fader, for its
+     hits, and does not count in the pairs. The stems of `render` still play
+     a muted track with an open fader.
    - `mcp::rhythm` (`rhythm_check`) renders each drum part alone (a leaf stem
      from the render cache). A hit is a transient of `sounder_dsp::onset`,
      moved to the first sample at a quarter of the peak of the next 50 ms.
