@@ -1,4 +1,10 @@
-Sounder 0.7.0 (2026-12-29)
+Sounder 0.7.1 (2026-12-30)
+MDRC: a new synth with the sound of a home computer chip. It has 68 presets, live scopes and tables for fast arpeggios and chip drums. Press Ctrl+F and type "MDRC".
+MDRC: "Large" opens the synth in its own window. As a tab, its knobs and names are larger.
+"Mutate" keeps the output level and the pitch of all Sounder synths, and stays near the sound that you loaded.
+New demo song: "Cartridge Sunset" in demo/synthwave, synthwave with a chiptune part.
+Export: a sound that still plays at the end of the export fades out and does not stop with a cut.
+Export of a time range: long notes that start before the range play too, with their echoes.
 Versions: Sounder keeps a version of the project at each save, at each close and before large steps. File → "Versions…" opens an old one as a copy.
 Send a song as one file: File → "Pack into one file…" writes the project and all its audio into a ZIP file. "Open packed project…" opens it on another computer.
 Knobs: a drag and the wheel go in useful steps, and a drag waits a moment at marks such as 0 dB. Shift is fine, Ctrl goes from mark to mark. Settings → General → "Marks hold a knob" turns the hold off.
@@ -12,7 +18,7 @@ Check for a new version: Sounder asks one time. If you say yes, it looks at GitH
 Linux: scripts/install-desktop.sh copies Sounder to your user account. After it, you can delete the download.
 The symbols on the buttons show on each computer. On some Linux systems they were empty boxes.
 "Collect and save" also copies the impulses of the reverbs, the zones of the Workstation and the originals of frozen tracks.
-Projects that you save in 0.7.0 do not open in older versions. Keep a copy if you want to go back.
+Projects that you save in 0.7 do not open in 0.6 and older versions. Keep a copy if you want to go back.
 Effects on pictures: Compressor, Glue, Multiband, Gate, Limiter, Clipper, Saturator, Redux, the filters, Chorus, Phaser, Auto pan, the delays, Beat repeat, Time shaper, Convolution and Utility show what they do to the sound. Drag the handles on the picture. "Large" opens a large window.
 Vocoder: up to 32 bands that you draw in one drag, formant shift, consonants, gate and Freeze. The card on the left tells what is missing if you hear nothing.
 MIDI effects show the notes that go in and come out. Draw the steps of the Arpeggiator, build chords with five voices, make your own scale.

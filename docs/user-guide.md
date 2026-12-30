@@ -58,17 +58,17 @@ folder of the package. A wrong checksum means that the file is damaged or change
 2. Go into the folder: `cd sounder-<version>-linux-x86_64`.
 3. Start Sounder: `./sounder`. To keep it on your computer, [install it](#install).
 
-These are the commands and the files of version 0.7.0:
+These are the commands and the files of version 0.7.1:
 
 ```text
-$ tar -xzf sounder-0.7.0-linux-x86_64.tar.gz
-$ cd sounder-0.7.0-linux-x86_64
+$ tar -xzf sounder-0.7.1-linux-x86_64.tar.gz
+$ cd sounder-0.7.1-linux-x86_64
 $ ls
 assets  impulses    presets    sounder
 demo    LICENSE.md  README.md  THIRD_PARTY_LICENSES_RUST.html
 docs    plugins     scripts    THIRD_PARTY_LICENSES.txt
 $ ./sounder --version
-sounder 0.7.0
+sounder 0.7.1
 ```
 
 The folder has the program, the `demo`, `plugins` and `presets` folders,

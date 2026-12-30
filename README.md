@@ -24,7 +24,7 @@ through the Model Context Protocol (MCP).
 
 > **Status:** beta. Linux is the main platform. Windows works, but expect some bugs. On macOS, VST3
 > plugins and plugin windows are new: one person tested them with real plugins on Apple silicon.
-> See the [known issues](docs/release-notes/0.7.0.md#known-issues) of version 0.7.0.
+> See the [known issues](docs/release-notes/0.7.1.md#known-issues) of version 0.7.1.
 
 ![The Sounder window: the Arrangement view of a song that plays, with the track list, the clips and the devices](docs/images/readme-main.png)
 
