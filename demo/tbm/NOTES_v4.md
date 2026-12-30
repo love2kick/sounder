@@ -8,7 +8,7 @@ cargo build --release
 python3 demo/tbm/build_v4.py
 ```
 
-Version 3 stays as it was: you can compare the two songs.
+The older versions are only in the git history.
 
 ## Files
 

@@ -55,7 +55,7 @@ pub(super) fn all(dir: &Path) -> Vec<Song> {
     };
     vec![
         copied("jcore", "jcore/neon_sakura_overdrive.sounder", 64),
-        copied("tbm", "tbm/tbm_v3.sounder", 32),
+        copied("tbm", "tbm/tbm_v4.sounder", 32),
         made(dir),
     ]
 }

@@ -62,7 +62,7 @@ impl Song {
                 "jcore/neon_sakura_overdrive.sounder",
                 "Neon Sakura Overdrive",
             )),
-            Self::Signal => Some(("tbm/tbm_v3.sounder", "Dead Signal")),
+            Self::Signal => Some(("tbm/tbm_v4.sounder", "Dead Signal")),
         }
     }
 }

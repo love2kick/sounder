@@ -2408,7 +2408,7 @@ audio thread does not use it: it has the processor. The tests in
   with an unknown recipe version gives an error. Tables from audio files and
   edited tables keep their samples. Equal tables of a file share one copy
   after the load. A version 22 file opens without a change. The demo
-  projects went from 1.5 MB to 0.33 MB (`tbm_v3.sounder`) and 0.83 MB
+  projects went from 1.5 MB to 0.33 MB ("Dead Signal" v3) and 0.83 MB
   (`neon_sakura_overdrive.sounder`). A version 22 build cannot open a version
   23 file.
 - Version 24 (phase 135) adds the device kinds `Clipper` and `TimeShaper`. A
@@ -2598,15 +2598,15 @@ audio thread does not use it: it has the processor. The tests in
    | Project | Before | After |
    |---------|--------|-------|
    | `demo/demo.sounder` (38.2 s, mix) | 1.96 s | 1.75 s |
-   | `demo/tbm/tbm_v3.sounder` (111.7 s, mix) | 25.9 s | 19.3 s |
+   | "Dead Signal" v3 (111.7 s, mix) | 25.9 s | 19.3 s |
    | `demo/jcore/neon_sakura_overdrive.sounder` (172.7 s, mix) | 53.1 s | 30.8 s |
-   | `demo/tbm/tbm_v3.sounder`, 13 stems | 54.3 s | 21.0 s |
+   | "Dead Signal" v3, 13 stems | 54.3 s | 21.0 s |
 
    The return tracks, the master chain and a group after its tracks run on
    one thread: they limit the gain of the mix. Phase 124 (Supernova renders
    its voices in slices, the instruments get each slice between two events in
    one call) gives the same bytes. `jcore` takes 29.1 s (was 32.3 s in the
-   same run), `tbm_v3` 19.0 s, the demo 1.75 s.
+   same run), "Dead Signal" v3 19.0 s, the demo 1.75 s.
 4. `sounder_io::export::AudioExport` writes a WAV file (`WavExport`, through
    `hound`) or a FLAC file (`FlacExport`, through `flacenc`, pure Rust,
    Apache-2.0) into a temporary file and renames it at the end. An export

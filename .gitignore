@@ -1,5 +1,8 @@
 /target
 
+# Work files and temporary work folders
+/temp/
+
 # Internal development plan
 dev_plan.md
 /synthesizers.txt
@@ -7,7 +10,6 @@ dev_plan.md
 # Demo songs made through MCP: the projects, scripts and notes are in git,
 # the renders and the work files are not.
 /demo/tbm/*.wav
-/demo/tbm/backup-v1/
 /demo/jcore/*.wav
 /demo/synthwave/*.wav
 /demo/*/.mcp-run/

@@ -111,7 +111,7 @@ other hosts are in [docs/development.md](docs/development.md).
 | Project | Style | Notes |
 |---------|-------|-------|
 | [`demo/demo.sounder`](demo/demo.sounder) | The start project of the window | The sources and licenses of the demo sounds are in [`demo/SOURCES.md`](demo/SOURCES.md). |
-| [`demo/tbm/tbm_v3.sounder`](demo/tbm/tbm_v3.sounder) | "Dead Signal": industrial techno, 140 BPM | An AI agent made it through MCP with [`demo/tbm/build_v3.py`](demo/tbm/build_v3.py). Notes: [`demo/tbm/NOTES_v3.md`](demo/tbm/NOTES_v3.md). |
+| [`demo/tbm/tbm_v4.sounder`](demo/tbm/tbm_v4.sounder) | "Dead Signal": industrial techno, 140 BPM | An AI agent made it through MCP with [`demo/tbm/build_v4.py`](demo/tbm/build_v4.py). Notes: [`demo/tbm/NOTES_v4.md`](demo/tbm/NOTES_v4.md). |
 | [`demo/jcore/neon_sakura_overdrive.sounder`](demo/jcore/neon_sakura_overdrive.sounder) | "Neon Sakura Overdrive": J-Core, 180 BPM | An AI agent made it through MCP with [`demo/jcore/build_jcore.py`](demo/jcore/build_jcore.py). Notes: [`demo/jcore/NOTES.md`](demo/jcore/NOTES.md). |
 | [`demo/synthwave/cartridge_sunset.sounder`](demo/synthwave/cartridge_sunset.sounder) | "Cartridge Sunset": synthwave with a chiptune part, 108 BPM | An AI agent made it through MCP with [`demo/synthwave/build.py`](demo/synthwave/build.py). Notes: [`demo/synthwave/NOTES.md`](demo/synthwave/NOTES.md). |
 

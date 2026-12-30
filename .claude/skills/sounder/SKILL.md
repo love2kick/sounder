@@ -258,8 +258,9 @@ before a big task:
   128 bars. Drum machines with kits, Synth v2 wavetable bass, Supernova,
   FM6, Mono arp, Workstation piano, a granular Sounder Patch, returns,
   side-chains, a drum bus and automation. Notes: `demo/jcore/NOTES.md`.
-- `demo/tbm/build_v3.py`: "Dead Signal" v3, industrial techno, 140 BPM.
-  Notes: `demo/tbm/NOTES_v3.md`.
+- `demo/tbm/build_v4.py`: "Dead Signal" v4, industrial techno, 140 BPM,
+  104 bars. A Morse signal with MDRC, a vocoder, a rumble return, a broken
+  beat. Notes: `demo/tbm/NOTES_v4.md`.
 - `demo/synthwave/build.py`: "Cartridge Sunset", synthwave with a chiptune
   part, 108 BPM, 96 bars. MDRC with frame tables, a vocoder with a carrier
   track, Time Shaper, groups, automation of the loudness. The script has one

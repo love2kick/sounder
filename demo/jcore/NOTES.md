@@ -271,7 +271,7 @@ The limiter gain is 2.5 dB in drop A and 0 dB in drop B.
 - `synth_patch_write` (params, route, fm_routing, sequencer, zones) worked on the first try.
 - `device_add` with a plugin preset works now in `--no-audio` mode (v1 defect is gone).
 
-### Defects and weak spots (new, not in `demo/tbm/NOTES_v3.md`)
+### Defects and weak spots (new)
 
 - Console `patch N sample 1 FILE`: the answer is "The import of sample 1 started." A render
   right after it plays without the sample, with no message. Expected: an answer when the

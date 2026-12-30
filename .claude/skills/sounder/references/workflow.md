@@ -94,9 +94,9 @@ has all commands. These are the commands that the demo scripts use:
 ## The demo build scripts
 
 `demo/jcore/build_jcore.py` builds "Neon Sakura Overdrive" (J-Core, 180 BPM,
-A major, 128 bars) from nothing. `demo/tbm/build_v3.py` builds "Dead Signal"
-v3 (industrial techno, 140 BPM, F minor, 64 bars). Both use the same
-structure:
+A major, 128 bars) from nothing. `demo/tbm/build_v4.py` builds "Dead Signal"
+v4 (industrial techno, 140 BPM, F minor, 104 bars) in more than one module.
+The steps of a build:
 
 1. **Constants**: the tempo, the harmony (chord lists, roots), the mix levels
    in one `MIX` table, the section bars.
@@ -133,8 +133,8 @@ part, 108 BPM, D minor, 96 bars) with the same steps in more than one module.
 The gain of its sections is on a `utility` before the limiter: the gain of the
 limiter starts at 0 dB, and a lower value becomes 0 dB without a message.
 
-The notes files (`demo/jcore/NOTES.md`, `demo/tbm/NOTES_v3.md`) tell the
-check rounds: what each tool found and what changed in the script.
+The notes file `demo/jcore/NOTES.md` tells the check rounds: what each tool
+found and what changed in the script.
 
 ## The check loop
 

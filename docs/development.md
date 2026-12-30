@@ -261,7 +261,7 @@ Build profiles for development (phase 122, i5-1145G7, 4 cores):
   incremental builds and 16 codegen units. After a one-line change in
   `src/gui/session.rs` it takes 40 s, `cargo build --release` takes 76 s. The first
   fast build takes 6 min. The fast program is about 12 % slower (the export of
-  `tbm_v3.sounder`: 20.0 s against 17.8 s, the same bytes). Use `--release` or
+  "Dead Signal" v3: 20.0 s against 17.8 s, the same bytes). Use `--release` or
   `--profile dist` for measurements and packages.
 - The tests build the dependencies with `opt-level = 2` (`[profile.dev.package."*"]`).
   `cargo test --workspace` runs in 347 s instead of 393 s, the build after a one-line
