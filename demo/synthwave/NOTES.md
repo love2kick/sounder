@@ -29,6 +29,12 @@ python3 demo/synthwave/build.py
 | 73-88 | 2:40 | Return | The hook one tone higher. The band and the chip play together |
 | 89-96 | 3:16 | Outro | The theme for the last time, then the chip and the coin. The hall holds the last chord |
 
+## Scenes
+
+The Session view has one scene for each part of the song. "▶ In order" plays the full song. A scene has
+no automation of the master, the groups and the returns. Thus all scenes play with the same gain of the
+master, the tape does not stop in "Break", and the filter on the group "Cartridge" does not move.
+
 ## Tracks
 
 | Group | Tracks |

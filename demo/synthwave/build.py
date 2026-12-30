@@ -36,6 +36,9 @@ def build(project=PROJECT):
         for bar, name in SECTIONS:
             st.console(f"loc {bar} {name}")
         mix.make(st, tracks)
+        # One scene for each part, for the Session view.
+        for number in range(1, len(SECTIONS) + 1):
+            st.console(f"sectiontoscene {number}")
         st.call("project_save")
         print(st.console("tracks"))
     finally:
