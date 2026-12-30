@@ -49,6 +49,8 @@ The chords of the hook (D E C#m F#m) never play the tonic. The last chord of the
 - **Chip**: the pitch table of MDRC plays one of the held keys in each frame (50 frames in one second). The FM chip of
   v2 stays for the builds and as a second voice of the hook. MDRC has its own part and the answers.
 - **Robot**: the vocoder is on the group "Robot". The velocity of a note in "Robot vowels" is the vowel.
+- **Question and answer** (bars 33 to 40 and 97 to 104): the saw holds its last note into the answer and goes down under
+  the chip. Its last beat goes into the echo.
 - **Fills**: a Beat repeat on the Amen holds the last beat of a phrase. The kick stops for the fill.
 - **Tape stops**: a Time Shaper on the group "Chip" (bar 48) and on the group "Synths" (bar 88).
 - **Way into the chip** (bars 39 and 40): Redux takes bits from the group "Synths".

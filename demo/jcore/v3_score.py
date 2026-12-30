@@ -149,9 +149,11 @@ def answers(material, semitones=0, octave=0):
     return [n for n in material.take("chip B", 1, 8, semitones + 12 * octave) if n["start"] % 16 >= 8]
 
 
-def calls(notes):
-    """The bars 1, 2, 5 and 6 of a phrase: the part that asks."""
-    return [n for n in notes if n["start"] % 16 < 8]
+def calls(notes, landing):
+    """The bars 1, 2, 5 and 6 of a phrase: the part that asks. It lands on the first beat of the answer.
+
+    `landing` is the length of the last note in beats. Without this note the lead stops in the middle of its line."""
+    return [n for n in notes if n["start"] % 16 < 8] + [dict(n, length=landing) for n in notes if n["start"] % 16 == 8]
 
 
 # --- The robot ---

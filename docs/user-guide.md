@@ -7841,6 +7841,8 @@ Worker threads:
   (underruns). Then try a smaller number. "Use N" sets the suggested number
   for your processor, which is also the default.
 - A track with a CLAP plugin always processes on the audio thread.
+- If the sound server stops the output without an error, Sounder opens the output again
+  after about one second. The playback goes on at the same position.
 
 Real-time priority:
 

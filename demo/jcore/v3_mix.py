@@ -13,12 +13,24 @@ LOUDNESS = [(INTRO, AMEN_IN, 0, 0), (AMEN_IN, BUILD1, -1, -0.5), (BUILD1, DROP_A
             (OUTRO, LAST, 0.3, 0.3), (LAST, LAST + 8, 0, 0), (LAST + 8, END, -2, -2)]
 
 
+# The first bars of the answers of the chip: the line of the hook ends there.
+LANDINGS = (ANSWER + 2, ANSWER + 6, CHOPS + 2, CHOPS + 6)
+
+
 def spans(*parts):
     """Points that hold a value over each part: (first bar, last bar, start value, end value)."""
     points = []
     for first, last, start, end in parts:
         points += [(first, start), (last - 0.01, end)]
     return points
+
+
+def fades(landings, last, level):
+    """The hook goes down under the first notes of each answer and is back at its level for the next line."""
+    parts = []
+    for bar, end in zip(landings, (*landings[1:], last)):
+        parts += [(bar, bar + 0.5, f"{level}db", f"{level - 14}db"), (bar + 0.5, end, f"{level}db", f"{level}db")]
+    return parts
 
 
 def make_rooms(st):
@@ -99,9 +111,14 @@ def movement(st, hall):
         (CHOPS, 2500), (HALF_TIME, 3500), (FINAL2, 3000), (OUTRO - 0.1, 4500)])
     st.lane("Vox shots", "volume", [(1, "0db"), (103, "0db"), (104, "5db")])
     st.lane("Bass", "volume", [(1, "-3db"), (DROP_B - 0.01, "-3db"), (DROP_B, "-1.5db")])
-    st.lane("Hook", "volume", spans((1, DROP_A2, "-4.5db", "-4.5db"), (DROP_A2, PIANO, "-2.5db", "-2.5db"), (DROP_B, CHOPS, "-3.5db", "-3.5db"),
-                                    (CHOPS, HALF_TIME, "-1.5db", "-1.5db"), (HALF_TIME, FINAL, "-3.5db", "-3.5db"),
+    st.lane("Hook", "volume", spans((1, LANDINGS[0], "-4.5db", "-4.5db"), *fades(LANDINGS[:2], DROP_A2, -4.5),
+                                    (DROP_A2, PIANO, "-2.5db", "-2.5db"), (DROP_B, CHOPS, "-3.5db", "-3.5db"),
+                                    (CHOPS, LANDINGS[2], "-1.5db", "-1.5db"), *fades(LANDINGS[2:], HALF_TIME, -1.5), (HALF_TIME, FINAL, "-3.5db", "-3.5db"),
                                     (FINAL, END, "-2db", "-2db")))
+    # The last beat of a line goes into the echo: the lead does not stop at once.
+    throws = [(bar - 0.25, bar + 0.45) for bar in (*LANDINGS, PIANO, OUTRO)]
+    st.lane("Hook", "send:r2", [(1, "-18db")] + [point for first, last in throws for point in (
+        (first - 0.01, "-18db"), (first, "-7db"), (last, "-7db"), (last + 0.01, "-18db"))])
     st.lane("Amen", "volume", spans((1, 32, "-4db", "-4db"), (32, CHIP, "0db", "0db"), (DROP_A2, 64, "-2db", "-2db"), (64, PIANO, "0db", "0db"),
                                     (HALF_AMEN, DROP_B, "-4db", "-4db"), (DROP_B, HALF_TIME, "0db", "0db"),
                                     (HALF_TIME, FINAL, "-1db", "-1db"), (FINAL, OUTRO, "0db", "0db"), (OUTRO, END, "-4db", "-4db")))

@@ -392,6 +392,7 @@ impl Controller {
         self.handle_sync();
         self.overdub_tick();
         self.handle_stream_events();
+        self.check_stall();
         self.promote_audio_thread();
         self.update_input_monitoring();
         while let Some(done) = self.importer.poll() {

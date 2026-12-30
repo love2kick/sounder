@@ -11,8 +11,10 @@ use sounder_model::{AudioTimelineClip, ClipModel, TimelineContent};
 #[cfg(test)]
 mod bare;
 mod realtime;
+mod stall;
 
 use realtime::Realtime;
+use stall::{Stall, StallWatch};
 
 use super::{Controller, CpuLoad, NoticeKind};
 use crate::importer::ImportKind;
@@ -48,6 +50,7 @@ pub struct DeviceInfo {
 struct RunningAudio {
     output: AudioOutput,
     engine: EngineHandle,
+    stall: StallWatch,
 }
 
 /// The audio output of the controller: what the user asked for, the output that runs, its
@@ -236,6 +239,7 @@ impl Controller {
         self.output.running = Some(RunningAudio {
             output,
             engine: handle,
+            stall: StallWatch::default(),
         });
         if restart_plugins {
             // The plugin processes need a lag that covers one audio callback.
@@ -363,6 +367,34 @@ impl Controller {
                 "Audio output lost. Sounder tries to open it again.".into(),
             );
             self.restart_audio();
+        }
+    }
+
+    /// Open the output again if its audio thread stands still without an error of the driver.
+    pub(super) fn check_stall(&mut self) {
+        let Some(audio) = &mut self.output.running else {
+            return;
+        };
+        let pulse = audio.output.pulse();
+        match audio.stall.look(pulse, Instant::now()) {
+            None => {}
+            Some(Stall::Silent) => {
+                tracing::warn!(pulse.blocks, "The audio output stands still");
+                self.notice(
+                    NoticeKind::Error,
+                    "The audio output stopped. Sounder opens it again.".into(),
+                );
+                self.restart_audio();
+            }
+            // The output waits for its thread when it closes: a restart would stop the window too.
+            Some(Stall::Busy) => {
+                tracing::error!(pulse.blocks, "The audio thread does not come back");
+                self.notice(
+                    NoticeKind::Error,
+                    "The audio engine does not answer. Save the project and start Sounder again."
+                        .into(),
+                );
+            }
         }
     }
 

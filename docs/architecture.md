@@ -2732,7 +2732,7 @@ Start, files and settings of the program, in `src/`.
 | `src/controller/edit_sound.rs` | The sound of a new step or an edited note, silent while the transport runs |
 | `src/controller/song.rs`, `grooves.rs` | Locators, the tempo map and the time signatures; the groove pool |
 | `src/controller/scenes.rs`, `midi.rs`, `devices.rs` | Scenes and slot edits; MIDI tracks and MIDI learn; effect devices |
-| `src/controller/audio_output.rs`, `audio_output/realtime.rs` | The audio output: start, restart, default device, cue; worker threads and real-time priority |
+| `src/controller/audio_output.rs`, `audio_output/stall.rs`, `audio_output/realtime.rs` | The audio output: start, restart, default device, cue; the watch that opens an output again when its audio thread stands still without an error; worker threads and real-time priority |
 | `src/controller/status.rs`, `levels.rs` | The reports of the engine; meters, output peak, limiter gain |
 | `src/controller/transport.rs`, `channels.rs`, `slots.rs` | Play, tempo, loop; volume, mute, solo, returns, sends; the clip slots and their launch |
 | `src/controller/engine_link.rs` | Commands that wait for the engine, "Stop all sound" |

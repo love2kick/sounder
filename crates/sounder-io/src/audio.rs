@@ -10,7 +10,7 @@
 
 use std::str::FromStr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use assert_no_alloc::assert_no_alloc;
@@ -370,11 +370,50 @@ struct CallbackState {
     latency: AtomicU64,
     /// The system thread ID of the audio thread, 0 before the first callback.
     thread: AtomicI32,
+    /// The number of callbacks that started.
+    blocks: AtomicU64,
+    /// Tells if the audio thread is in a callback.
+    inside: AtomicBool,
     /// The request for real-time priority on the systems where a thread raises itself.
     priority: OwnPriority,
 }
 
+/// The sign of life of the audio thread (see [`AudioOutput::pulse`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Pulse {
+    /// The number of blocks that the audio thread started.
+    pub blocks: u64,
+    /// Tells if the audio thread renders a block now. Else it waits for the driver, or it ended.
+    pub inside: bool,
+}
+
+/// The mark of a callback that runs. It goes away at the end, also after a panic.
+struct Inside<'a>(&'a CallbackState);
+
+impl<'a> Inside<'a> {
+    fn new(state: &'a CallbackState) -> Self {
+        state.inside.store(true, Ordering::Relaxed);
+        state.blocks.fetch_add(1, Ordering::Relaxed);
+        Self(state)
+    }
+}
+
+impl Drop for Inside<'_> {
+    fn drop(&mut self) {
+        self.0.inside.store(false, Ordering::Relaxed);
+    }
+}
+
 impl AudioOutput {
+    /// The sign of life of the audio thread. A number of blocks that does not grow tells that the
+    /// output stands still: some drivers stop without a [`StreamEvent`].
+    pub fn pulse(&self) -> Pulse {
+        Pulse {
+            blocks: self.callback.blocks.load(Ordering::Relaxed),
+            inside: self.callback.inside.load(Ordering::Relaxed),
+        }
+    }
+
     /// The output latency in nanoseconds: the time from the start of the
     /// render callback to the moment the first frame plays. 0 before the
     /// first callback, or if the driver does not tell it.
@@ -500,6 +539,7 @@ where
     device.build_output_stream(
         config,
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            let _inside = Inside::new(&state);
             let time = info.timestamp();
             let nanos = time.playback.duration_since(time.callback).as_nanos();
             state.latency.store(nanos as u64, Ordering::Relaxed);
