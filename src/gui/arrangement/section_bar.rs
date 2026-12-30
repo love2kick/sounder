@@ -5,9 +5,7 @@
 //!   shows the place of the drop.
 //! - A double-click loops the section. The context menu has all the edits.
 
-use eframe::egui::{
-    Align2, Button, CursorIcon, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2,
-};
+use eframe::egui::{Align2, CursorIcon, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
 use sounder_model::Section;
 
 use super::ArrangementUi;
@@ -17,6 +15,7 @@ use crate::gui::actions::{Action, SceneAction, SectionEdit, SongAction, Transpor
 use crate::gui::edge_scroll::shown_part;
 use crate::gui::info::Hint;
 use crate::gui::label_font;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 use crate::gui::theme::Palette;
 
 /// The height of the section bar in points.
@@ -150,11 +149,8 @@ pub(super) fn show(
             }
         }
         response.context_menu(|ui| {
-            let item = |ui: &mut Ui, text: &str, key: &str, hint: &str| {
-                let clicked = ui
-                    .add(Button::new(text).shortcut_text(key))
-                    .hint(hint)
-                    .clicked();
+            let item = |ui: &mut Ui, text: &str, command: Option<KeyCommand>, hint: &str| {
+                let clicked = ui.add(menu_button(text, command)).hint(hint).clicked();
                 if clicked {
                     ui.close();
                 }
@@ -163,7 +159,7 @@ pub(super) fn show(
             if item(
                 ui,
                 "Loop this",
-                "Double-click",
+                Some(KeyCommand::LoopSection),
                 "Set the loop to the section and turn the loop on",
             ) {
                 actions.push(TransportAction::LoopTicks(section.start, section.end).into());
@@ -171,7 +167,7 @@ pub(super) fn show(
             if item(
                 ui,
                 "Duplicate section",
-                "Ctrl+drag",
+                Some(KeyCommand::CopySection),
                 "Put a copy after the section. The later sections move later.",
             ) {
                 actions.push(SongAction::Section(SectionEdit::Duplicate(index, index + 1)).into());
@@ -179,7 +175,7 @@ pub(super) fn show(
             if item(
                 ui,
                 "To the Session",
-                "",
+                None,
                 "Make a line of the Session from the section, with one clip for each track. \
                  The arrangement does not change.",
             ) {
@@ -188,7 +184,7 @@ pub(super) fn show(
             if item(
                 ui,
                 "Delete section",
-                "Delete",
+                Some(KeyCommand::Delete),
                 "Remove the section with its time on all tracks. The later sections move earlier.",
             ) {
                 actions.push(SongAction::Section(SectionEdit::Delete(index)).into());

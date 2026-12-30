@@ -27,6 +27,7 @@ use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
 use super::panel_window::DevicePanel;
 use super::params::{Knobs, MacroSource, ParamTarget};
+use super::shortcuts::{KeyCommand, menu_button, menu_check};
 use super::theme::Palette;
 use super::{knob_link, label_font, label_mono, learn, panel_window, small_mono};
 use crate::controller::Controller;
@@ -568,11 +569,11 @@ impl Panel<'_> {
         }
         ui.separator();
         let mut on = self.state(n) == eq::STATE_ON;
-        if ui.checkbox(&mut on, "On").clicked() {
+        if menu_check(ui, true, &mut on, ("On", KeyCommand::PanelSwitch)).clicked() {
             actions.push(self.toggle(n));
             ui.close();
         }
-        if ui.button("Remove").clicked() {
+        if ui.add(menu_button("Remove", KeyCommand::Delete)).clicked() {
             actions.push(self.remove(n));
             ui.close();
         }
@@ -580,7 +581,10 @@ impl Panel<'_> {
 
     /// Show the menu of the picture. `at` is the frequency and the gain of the click.
     fn picture_menu(&self, ui: &mut Ui, at: Option<(f32, f32)>, actions: &mut Vec<Action>) {
-        if ui.button("Add a point here").clicked() {
+        if ui
+            .add(menu_button("Add a point here", KeyCommand::AddPoint))
+            .clicked()
+        {
             if let Some(at) = at {
                 self.add_at(ui.ctx(), at, actions);
             }

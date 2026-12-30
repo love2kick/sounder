@@ -15,6 +15,7 @@ use super::learn;
 use super::panel_window;
 use super::params::{Knobs, MacroSource, ParamTarget, Reasons};
 use super::picture::{self, Shown, Spot};
+use super::shortcuts::{KeyCommand, menu_button};
 use super::theme::Palette;
 use crate::controller::Controller;
 
@@ -451,7 +452,18 @@ impl<'a> Parts<'a> {
 
 /// Show an item of the menu of a picture. Without an action it is off.
 pub fn menu_item(ui: &mut Ui, name: &str, action: Option<Action>, actions: &mut Vec<Action>) {
-    let button = Button::new(name);
+    menu_item_with(ui, name, None, action, actions);
+}
+
+/// Show an item of the menu of a picture with the keys of `command` (see [`menu_item`]).
+pub fn menu_item_with(
+    ui: &mut Ui,
+    name: &str,
+    command: impl Into<Option<KeyCommand>>,
+    action: Option<Action>,
+    actions: &mut Vec<Action>,
+) {
+    let button = menu_button(name, command);
     if ui.add_enabled(action.is_some(), button).clicked() {
         actions.extend(action);
         ui.close();

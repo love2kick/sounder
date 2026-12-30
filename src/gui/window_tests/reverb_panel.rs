@@ -121,8 +121,11 @@ pub(super) fn menu(harness: &mut Window, at: Pos2, label: &str) {
     play(harness, events);
     frames(harness, 2);
     let near = |a: &Rect| a.left_top().distance(at);
-    let rects = rects_of(harness, label);
-    let item = rects.iter().min_by(|a, b| near(a).total_cmp(&near(b)));
+    let items = super::menu_keys::entries(harness, label);
+    let item = items
+        .iter()
+        .map(|(rect, _)| rect)
+        .min_by(|a, b| near(a).total_cmp(&near(b)));
     let item = item.unwrap_or_else(|| panic!("no {label}")).center();
     click_at(harness, item, Modifiers::NONE);
     frames(harness, 2);

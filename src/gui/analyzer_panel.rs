@@ -20,8 +20,9 @@ use super::info::Hint;
 use super::lfo_panel::{button_row, step_menu};
 use super::lfo_picture::{self, Drag, LfoHandle};
 use super::modulator_panel::named;
-use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, menu_item_with, panel_width};
 use super::panel_window::DevicePanel;
+use super::shortcuts::KeyCommand;
 use super::{history_picture, label_mono, panel_window, picture, scope_choice, small_mono};
 use crate::controller::Controller;
 
@@ -340,7 +341,7 @@ impl Panel<'_> {
             "Freeze"
         };
         let freeze = Action::Analyzer(AnalyzerAction::Freeze(!self.is_frozen()));
-        menu_item(ui, name, item(freeze), actions);
+        menu_item_with(ui, name, KeyCommand::PanelSwitch, item(freeze), actions);
         menu_item(
             ui,
             "Clear hold",

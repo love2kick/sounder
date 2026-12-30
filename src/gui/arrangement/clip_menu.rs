@@ -1,6 +1,6 @@
 //! The context menu of a clip on the timeline.
 
-use eframe::egui::{self, Button, Response, Ui};
+use eframe::egui::{self, Response, Ui};
 use sounder_core::time::TICKS_PER_QUARTER;
 use sounder_engine::TrackId;
 use sounder_model::{AudioTimelineClip, ClipId, TimelineContent};
@@ -12,6 +12,7 @@ use crate::audio_edit::SliceMode;
 use crate::controller::{ClipRef, Controller};
 use crate::gui::actions::{Action, ClipAction, EditAction, ShowAction, TransportAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, Shortcut, menu_button};
 use crate::gui::{audio_panel, menus};
 use crate::settings::ViewTab;
 
@@ -31,7 +32,7 @@ pub(super) fn clip_menu(
     });
     response.context_menu(|ui| {
         let is_midi = matches!(clip.content, TimelineContent::Midi(_));
-        if is_midi && ui.button("Edit notes…").clicked() {
+        if is_midi && item(ui, "Edit notes…", KeyCommand::OpenClip) {
             actions.push(ShowAction::Editor(ClipRef::Timeline(clip.id)).into());
             ui.close();
         }
@@ -51,8 +52,8 @@ pub(super) fn clip_menu(
         bounce_item(ui, controller, state, (block, &ids), actions);
         ui.separator();
         if ui
-            .button("Consolidate")
-            .hint("Join the clips in the range of this clip into one clip (Ctrl+J)")
+            .add(menu_button("Consolidate", KeyCommand::Consolidate))
+            .hint("Join the clips in the range of this clip into one clip")
             .clicked()
         {
             let (start, end) = (clip.start(), clip.end(settings.tempo));
@@ -75,8 +76,8 @@ pub(super) fn clip_menu(
 }
 
 /// Show a menu item with its key at the right. Give `true` after a click.
-fn item(ui: &mut Ui, text: &str, key: &str) -> bool {
-    ui.add(Button::new(text).shortcut_text(key)).clicked()
+fn item(ui: &mut Ui, text: &str, command: impl Into<Option<KeyCommand>>) -> bool {
+    ui.add(menu_button(text, command)).clicked()
 }
 
 /// Do `action` and close the menu.
@@ -97,16 +98,16 @@ fn clips_items(
         actions.push(action.into());
         ui.close();
     };
-    if item(ui, "Duplicate", "Ctrl+D") {
+    if item(ui, "Duplicate", KeyCommand::Duplicate) {
         act(ui, ClipAction::DuplicateAll(ids.to_vec()));
     }
-    if item(ui, "Copy", "Ctrl+C") {
+    if item(ui, "Copy", KeyCommand::Copy) {
         act(ui, ClipAction::Copy(ids.to_vec()));
     }
-    if item(ui, "Cut", "Ctrl+X") {
+    if item(ui, "Cut", KeyCommand::Cut) {
         act(ui, ClipAction::Cut(ids.to_vec()));
     }
-    if item(ui, "Delete", "Delete") {
+    if item(ui, "Delete", KeyCommand::Delete) {
         let delete = if state.ripple {
             ClipAction::RippleDelete(ids.to_vec())
         } else {
@@ -114,7 +115,7 @@ fn clips_items(
         };
         act(ui, delete);
     }
-    if item(ui, "Loop this", "Ctrl+Shift+L") {
+    if item(ui, "Loop this", Shortcut::LoopThis) {
         if let Some((start, end)) = clips_span(controller, ids) {
             let signature = controller.settings().time_signature;
             let (start, end) = state.grid.loop_on_grid(start, end, signature);
@@ -162,7 +163,11 @@ fn warp_items(
     actions: &mut Vec<Action>,
 ) {
     let on = audio.warp.is_none();
-    if item(ui, if on { "Warp on" } else { "Warp off" }, "W") {
+    if item(
+        ui,
+        if on { "Warp on" } else { "Warp off" },
+        KeyCommand::Warp,
+    ) {
         // The menu acts on the audio clips of the selection.
         for id in ids {
             if let Some((_, found)) = controller.project().clip(*id)
@@ -173,7 +178,7 @@ fn warp_items(
         }
         ui.close();
     }
-    if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
+    if item(ui, "Open in the Clip tab", Shortcut::ClipSettings) {
         actions.push(ShowAction::Editor(ClipRef::Timeline(clip)).into());
         ui.close();
     }

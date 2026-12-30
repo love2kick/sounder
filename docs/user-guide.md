@@ -912,6 +912,11 @@ Use the right mouse button to add and remove tracks, instruments and effects.
 The menus are the same in the Session view, the Arrangement view and the
 mixer. Each change is one undo step: Ctrl+Z puts it back.
 
+A menu entry shows its keys or its mouse gesture at the right side, for example "Ctrl+D" or
+"Double-click". The keys act on the selected object: click the object first. For an entry of a
+device picture, keep the pointer on the picture. An entry without keys has none, or its keys act at a
+different place: "Paste here" pastes at the pointer, Ctrl+V at the insert marker.
+
 ![The menu of a track header](images/guide-window-track-menu.png)
 *The menu of the track "Kick" in the Arrangement view.*
 
@@ -7975,6 +7980,9 @@ the focus. Ctrl+Shift+N also works there.
 
 Keys with a key mapping (see [Mappings](#mappings-midi-learn-and-key-map))
 go to their mapping first, before these shortcuts.
+
+The menus show the same keys at the right side of their entries (see
+[Right-click menus](#right-click-menus)).
 
 The views have more keys: see [Session view](#4-session-view), [Arrangement view](#5-arrangement-view),
 [Clip editor](#7-clip-editor) and the computer keyboard in

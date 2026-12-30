@@ -16,8 +16,9 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit, step_menu};
 use super::lfo_picture::{self, Drag, LfoHandle};
-use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, menu_item_with, panel_width};
 use super::panel_window::DevicePanel;
+use super::shortcuts::KeyCommand;
 use super::{history_picture, panel_window, picture, small_mono};
 use crate::controller::Controller;
 
@@ -267,7 +268,11 @@ impl Panel<'_> {
                 vec![(BASS_MONO, 1.0), (BASS_FREQ, 120.0)],
             ),
         ] {
-            menu_item(ui, name, edit(parts, name, changes), actions);
+            // Enter goes to mono, or back to stereo.
+            let is_stereo = parts.values[CHANNELS] == STEREO;
+            let next = if is_stereo { MID } else { STEREO };
+            let key = (changes == [(CHANNELS, next)]).then_some(KeyCommand::PanelSwitch);
+            menu_item_with(ui, name, key, edit(parts, name, changes), actions);
         }
         ui.separator();
         let all: Vec<usize> = (0..parts.infos.len()).collect();

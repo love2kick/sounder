@@ -1,6 +1,6 @@
 //! The menus of a track, of a return track, of the master and of an empty area.
 
-use eframe::egui::{Button, RichText, Ui};
+use eframe::egui::{RichText, Ui};
 use sounder_engine::{ChannelTarget, TrackId};
 use sounder_model::TrackModel;
 
@@ -13,6 +13,7 @@ use crate::gui::actions::{
     Action, AskNameAction, AutomationAction, DeviceAction, MixerAction, ShowAction, TrackAction,
 };
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, Shortcut, menu_button};
 use crate::gui::sound_chooser::SoundGoal;
 use crate::settings::ViewTab;
 
@@ -38,7 +39,7 @@ pub fn track_menu(
         ui.close();
     }
     ui.separator();
-    if ui.button("Rename…").clicked() {
+    if ui.add(menu_button("Rename…", KeyCommand::Rename)).clicked() {
         actions.push(AskNameAction::Track(track.id).into());
         ui.close();
     }
@@ -76,7 +77,10 @@ pub fn track_menu(
         actions,
     );
     ui.separator();
-    if ui.button("Delete the track").clicked() {
+    if ui
+        .add(menu_button("Delete the track", KeyCommand::Delete))
+        .clicked()
+    {
         actions.push(TrackAction::Remove(track.id).into());
         ui.close();
     }
@@ -85,7 +89,7 @@ pub fn track_menu(
 /// Show the item that opens the window "Add automation" for `channel`.
 fn automation_item(ui: &mut Ui, channel: ChannelTarget, actions: &mut Vec<Action>) {
     if ui
-        .add(Button::new("Add automation…").shortcut_text("Ctrl+Alt+A"))
+        .add(menu_button("Add automation…", Shortcut::AddAutomation))
         .hint(
             "Find the volume, a knob of the instrument or a knob of an effect, and draw its \
              changes along the song",
@@ -160,7 +164,10 @@ pub fn bus_menu(
         actions,
     );
     ui.separator();
-    if ui.button("Add return track").clicked() {
+    if ui
+        .add(menu_button("Add return track", Shortcut::AddReturn))
+        .clicked()
+    {
         actions.push(MixerAction::AddReturn.into());
         ui.close();
     }
@@ -178,7 +185,10 @@ pub fn bus_menu(
 /// Show the menu of an empty area: add a track or a return track at the end.
 pub fn add_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
     new_track_items(ui, None, actions);
-    if ui.button("Add return track").clicked() {
+    if ui
+        .add(menu_button("Add return track", Shortcut::AddReturn))
+        .clicked()
+    {
         actions.push(MixerAction::AddReturn.into());
         ui.close();
     }
@@ -188,21 +198,17 @@ pub fn add_menu(ui: &mut Ui, actions: &mut Vec<Action>) {
 /// next to the track `after` in its group, or at the end.
 fn new_track_items(ui: &mut Ui, after: Option<TrackId>, actions: &mut Vec<Action>) {
     // The shortcuts add next to the selected track.
-    let button = |text: &str, keys: &str| {
-        let button = Button::new(text.to_owned());
-        if after.is_some() {
-            button.shortcut_text(keys)
-        } else {
-            button
-        }
-    };
+    let keys = |shortcut: Shortcut| after.map(|_| shortcut.into());
     let place = if after.is_some() {
         "The new track goes next to this track, into the same group"
     } else {
         "The new track goes to the end"
     };
     if ui
-        .add(button("Add instrument…", "Ctrl+Alt+I"))
+        .add(menu_button(
+            "Add instrument…",
+            keys(Shortcut::AddInstrument),
+        ))
         .hint(format!(
             "Find an instrument, a preset, a track preset or a drum kit. {place}"
         ))
@@ -212,7 +218,10 @@ fn new_track_items(ui: &mut Ui, after: Option<TrackId>, actions: &mut Vec<Action
         ui.close();
     }
     if ui
-        .add(button("Add audio track", "Ctrl+T"))
+        .add(menu_button(
+            "Add audio track",
+            keys(Shortcut::AddAudioTrack),
+        ))
         .hint(place)
         .clicked()
     {

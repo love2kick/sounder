@@ -13,7 +13,7 @@ fn names(harness: &Harness<'static, SounderApp>) -> Vec<String> {
 }
 
 /// The rectangle of the cell of a line, by its place left of the grid.
-fn line(harness: &Harness<'static, SounderApp>, track: TrackId, row: usize) -> Rect {
+pub(super) fn line(harness: &Harness<'static, SounderApp>, track: TrackId, row: usize) -> Rect {
     let slot = cell(harness, track, row);
     slot.translate(egui::vec2(-slot.width() - 4.0, 0.0))
 }
@@ -29,12 +29,7 @@ fn line_menu(
     right_click(harness, at);
     frames(harness, 3);
     for (index, label) in path.iter().enumerate() {
-        let nodes = harness.query_all_by(|node| {
-            let text = node.label().unwrap_or_default();
-            text.trim_end_matches('⏵').trim_end() == *label
-        });
-        let rect = nodes.map(|node| node.rect()).next_back();
-        let rect = rect.unwrap_or_else(|| panic!("no menu item {label}"));
+        let (rect, _) = super::menu_keys::entry(harness, label);
         click_at(harness, rect.center(), Modifiers::NONE);
         frames(harness, if index + 1 == path.len() { 3 } else { 6 });
     }

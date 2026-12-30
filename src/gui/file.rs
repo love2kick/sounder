@@ -11,6 +11,7 @@ use eframe::egui::{self, Ui};
 
 pub use self::export_window::{ExportClick, ExportForm, ExportStatus, export_window};
 use super::pack_window::PackUi;
+use super::shortcuts::{KeyCommand, Shortcut, menu_button};
 use super::versions::VersionsUi;
 use crate::controller::BrokenFile;
 use crate::gui::info::Hint;
@@ -149,15 +150,15 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi, more: impl FnOnce(&mut Ui)) -> Optio
                     }
                 }
             });
-            let mut item = |ui: &mut Ui, label: &str, shortcut: &str, value: FileRequest| {
-                let button = egui::Button::new(label).shortcut_text(shortcut);
-                if ui.add(button).clicked() {
-                    request = Some(value);
-                }
-            };
-            item(ui, "New", "Ctrl+N", FileRequest::New);
-            item(ui, "Open…", "Ctrl+O", FileRequest::Open);
-            item(ui, "Open packed project…", "", FileRequest::OpenPacked);
+            let mut item =
+                |ui: &mut Ui, label: &str, keys: Option<KeyCommand>, value: FileRequest| {
+                    if ui.add(menu_button(label, keys)).clicked() {
+                        request = Some(value);
+                    }
+                };
+            item(ui, "New", Shortcut::New.into(), FileRequest::New);
+            item(ui, "Open…", Shortcut::Open.into(), FileRequest::Open);
+            item(ui, "Open packed project…", None, FileRequest::OpenPacked);
             ui.menu_button("Open recent", |ui| {
                 if file.recent.is_empty() {
                     ui.weak("No recent projects");
@@ -173,23 +174,33 @@ pub fn menu(ui: &mut Ui, file: &mut FileUi, more: impl FnOnce(&mut Ui)) -> Optio
                 }
             });
             ui.separator();
-            let mut item = |ui: &mut Ui, label: &str, shortcut: &str, value: FileRequest| {
-                let button = egui::Button::new(label).shortcut_text(shortcut);
-                if ui.add(button).clicked() {
-                    request = Some(value);
-                }
-            };
-            item(ui, "Save", "Ctrl+S", FileRequest::Save);
-            item(ui, "Save as…", "Ctrl+Shift+S", FileRequest::SaveAs);
-            item(ui, "Collect and save…", "", FileRequest::Collect);
-            item(ui, "Pack into one file…", "", FileRequest::Pack);
-            item(ui, "Save as template…", "", FileRequest::SaveTemplate);
-            item(ui, "Versions…", "", FileRequest::Versions);
+            let mut item =
+                |ui: &mut Ui, label: &str, keys: Option<KeyCommand>, value: FileRequest| {
+                    if ui.add(menu_button(label, keys)).clicked() {
+                        request = Some(value);
+                    }
+                };
+            item(ui, "Save", Shortcut::Save.into(), FileRequest::Save);
+            item(ui, "Save as…", Shortcut::SaveAs.into(), FileRequest::SaveAs);
+            item(ui, "Collect and save…", None, FileRequest::Collect);
+            item(ui, "Pack into one file…", None, FileRequest::Pack);
+            item(ui, "Save as template…", None, FileRequest::SaveTemplate);
+            item(ui, "Versions…", None, FileRequest::Versions);
             ui.separator();
-            item(ui, "Load files…", "Ctrl+I", FileRequest::LoadFiles);
-            item(ui, "Export…", "Ctrl+Shift+R", FileRequest::ExportWindow);
+            item(
+                ui,
+                "Load files…",
+                Shortcut::LoadFiles.into(),
+                FileRequest::LoadFiles,
+            );
+            item(
+                ui,
+                "Export…",
+                Shortcut::Export.into(),
+                FileRequest::ExportWindow,
+            );
             ui.separator();
-            item(ui, "MIDI…", "", FileRequest::MidiWindow);
+            item(ui, "MIDI…", None, FileRequest::MidiWindow);
         });
         if response.response.clicked() {
             file.recent = crate::project_io::recent_projects();

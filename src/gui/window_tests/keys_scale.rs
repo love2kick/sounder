@@ -119,7 +119,7 @@ fn the_switch_needs_a_project_scale() {
     assert!(shows_text(&harness, "Keys: C3 · vel 100"));
     open_menu(&mut harness);
     let at = {
-        let node = harness.get_by_label("Keys in scale (Ctrl+Alt+K)");
+        let node = harness.get_by_label("Keys in scale Ctrl+Alt+K");
         assert!(node.accesskit_node().is_disabled());
         node.rect().center()
     };

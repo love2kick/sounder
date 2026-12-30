@@ -14,8 +14,9 @@ use super::curves::lufs_text;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit, step_menu};
 use super::lfo_picture::{self, Axes, Drag, LfoHandle};
-use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, menu_item_with, panel_width};
 use super::panel_window::DevicePanel;
+use super::shortcuts::KeyCommand;
 use super::theme::Palette;
 use super::{panel_window, picture, small_mono};
 use crate::controller::Controller;
@@ -318,7 +319,13 @@ impl Panel<'_> {
 
     /// Show the menu of the picture.
     fn menu(&self, ui: &mut Ui, actions: &mut Vec<Action>) {
-        menu_item(ui, "Reset the measurement", Some(self.restart()), actions);
+        menu_item_with(
+            ui,
+            "Reset the measurement",
+            KeyCommand::PanelSwitch,
+            Some(self.restart()),
+            actions,
+        );
         ui.separator();
         for (lufs, _, name) in TARGETS {
             let action = edit(self.parts, "Target", vec![(TARGET, lufs)]);

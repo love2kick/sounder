@@ -1,6 +1,6 @@
 //! The menu of a scene.
 
-use eframe::egui::{Button, RichText, Ui};
+use eframe::egui::{RichText, Ui};
 
 use super::line_items::{line_length_items, line_name_items, to_arrangement_items};
 use super::scene_cell::Line;
@@ -8,6 +8,7 @@ use super::toolbar::learn_items;
 use crate::controller::{GridPart, LearnTarget};
 use crate::gui::actions::{Action, AskNameAction, SceneAction};
 use crate::gui::menus;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
 /// Show the menu of a line: the usual actions first, all others under "More". `window` gets the
 /// scene whose settings window opens.
@@ -21,9 +22,21 @@ pub(super) fn scene_menu(
     ui.label(RichText::new(format!("{} {}", scene + 1, model.name)).strong());
     let plays = line.controller.project().line_plays(scene);
     let launch = Action::Scene(SceneAction::Launch(scene));
-    item(ui, true, "Launch", launch, actions);
+    item(
+        ui,
+        true,
+        ("Launch", Some(KeyCommand::Launch)),
+        launch,
+        actions,
+    );
     let from_here = Action::Scene(SceneAction::PlayLines(Some(scene)));
-    item(ui, plays, "Play in order from here", from_here, actions);
+    item(
+        ui,
+        plays,
+        ("Play in order from here", None),
+        from_here,
+        actions,
+    );
     ui.separator();
     look_items(ui, line, actions);
     ui.separator();
@@ -60,7 +73,10 @@ fn look_items(ui: &mut Ui, line: Line<'_>, actions: &mut Vec<Action>) {
         let name = |name: &str| Action::Scene(SceneAction::NameFromList(scene, name.to_owned()));
         line_name_items(ui, name, actions);
         ui.separator();
-        if ui.button("Other name…").clicked() {
+        if ui
+            .add(menu_button("Other name…", KeyCommand::Rename))
+            .clicked()
+        {
             actions.push(AskNameAction::Scene(scene).into());
             ui.close();
         }
@@ -99,14 +115,23 @@ fn place_items(ui: &mut Ui, line: Line<'_>, actions: &mut Vec<Action>) {
         });
     }
     let up = Action::Scene(SceneAction::Move(scene, scene.saturating_sub(1)));
-    item(ui, scene > 0, "Move up", up, actions);
+    item(ui, scene > 0, ("Move up", None), up, actions);
     let down = Action::Scene(SceneAction::Move(scene, scene + 1));
-    item(ui, scene + 1 < count, "Move down", down, actions);
+    item(ui, scene + 1 < count, ("Move down", None), down, actions);
 }
 
 /// Show a menu item that does `action` and closes the menu.
-fn item(ui: &mut Ui, enabled: bool, text: &str, action: Action, actions: &mut Vec<Action>) {
-    if ui.add_enabled(enabled, Button::new(text)).clicked() {
+fn item(
+    ui: &mut Ui,
+    enabled: bool,
+    (text, command): (&str, Option<KeyCommand>),
+    action: Action,
+    actions: &mut Vec<Action>,
+) {
+    if ui
+        .add_enabled(enabled, menu_button(text, command))
+        .clicked()
+    {
         actions.push(action);
         ui.close();
     }

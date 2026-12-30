@@ -8,6 +8,7 @@ use sounder_engine::ChannelTarget;
 use sounder_model::DeviceKind;
 
 use super::pad_editor::panel;
+use super::reverb_panel::menu;
 use super::*;
 use crate::controller::{DeviceChoice, NewTrack};
 
@@ -361,9 +362,7 @@ fn the_menu_of_a_band_changes_it() {
     let steps = depth(&harness);
     let at = handle(&harness, 2);
     let mut choose = |text: &str| {
-        right_click(&mut harness, at);
-        click_exact(&mut harness, text);
-        frames(&mut harness, 2);
+        menu(&mut harness, at, text);
         values(&harness, id)
     };
     assert_eq!(choose("Crush")[BAND[1].kind], Kind::Crush.value());
@@ -374,15 +373,11 @@ fn the_menu_of_a_band_changes_it() {
     assert_eq!(depth(&harness), steps + 3);
     // The menu of the picture splits at the pointer.
     let at = place(&harness, 60.0, 0.6);
-    right_click(&mut harness, at);
-    click_exact(&mut harness, "Split here");
-    frames(&mut harness, 2);
+    menu(&mut harness, at, "Split here");
     let split = value(&harness, id, SPLIT);
     assert!((split / 60.0 - 1.0).abs() < 0.03, "{split} Hz");
     let at = place(&harness, 95.0, 0.6);
-    right_click(&mut harness, at);
-    click_exact(&mut harness, "Remove band");
-    frames(&mut harness, 2);
+    menu(&mut harness, at, "Remove band");
     assert_eq!(bands(&harness, id), 3);
 }
 

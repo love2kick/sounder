@@ -8,6 +8,7 @@ use super::paint::value_label;
 use super::{LaneDrag, LaneState, LaneView, POINT_RADIUS, value_at_y, y_of};
 use crate::gui::actions::{Action, AutomationAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
 /// Show one point and handle its input: move, select, remove and curve menu.
 pub(super) fn lane_point(
@@ -154,7 +155,10 @@ pub(super) fn lane_point(
         // A shape has many points: a right-click often finds one of them.
         lane_menu(ui, lane, state, actions);
         ui.separator();
-        if ui.button("Delete point").clicked() {
+        if ui
+            .add(menu_button("Delete point", KeyCommand::RemovePoint))
+            .clicked()
+        {
             actions.push(AutomationAction::RemovePoint(owner, target, index).into());
             ui.close();
         }

@@ -17,6 +17,7 @@ use super::actions::{Action, AnalyzerAction, DeviceAction};
 use super::info::Hint;
 use super::panel_parts::{KNOB_GAP, KnobRules, PanelKnobs, Parts, panel_width};
 use super::panel_window::DevicePanel;
+use super::shortcuts::{KeyCommand, menu_check};
 use super::track_controls::{self, SOLO_COLOR};
 use super::{history_picture, knob_link, panel_window, picture};
 use crate::controller::Controller;
@@ -288,8 +289,8 @@ impl Panel<'_> {
     /// Show the menu of a band.
     fn menu(&self, ui: &mut Ui, band: usize, actions: &mut Vec<Action>) {
         let mut solo = self.is_solo(band);
-        let check = egui::Checkbox::new(&mut solo, "Solo");
-        if ui.add_enabled(!self.parts.device.bypass, check).clicked() {
+        let entry = ("Solo", KeyCommand::PanelSwitch);
+        if menu_check(ui, !self.parts.device.bypass, &mut solo, entry).clicked() {
             actions.push(self.toggle_solo(band));
             ui.close();
         }

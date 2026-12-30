@@ -5,6 +5,7 @@ use sounder_engine::ChannelTarget;
 use sounder_model::{AutomationOwner, AutomationTarget, DeviceKind};
 
 use super::pad_editor::panel;
+use super::reverb_panel::menu;
 use super::*;
 use crate::controller::{DeviceChoice, NewTrack};
 
@@ -32,7 +33,7 @@ fn eq_window(
     (harness, id)
 }
 
-fn standard() -> (Window, DeviceId) {
+pub(super) fn standard() -> (Window, DeviceId) {
     eq_window(SIZE, |_| {})
 }
 
@@ -58,12 +59,12 @@ fn control(harness: &Window, label: &str) -> Rect {
     found[0]
 }
 
-fn handle(harness: &Window, number: usize) -> Pos2 {
+pub(super) fn handle(harness: &Window, number: usize) -> Pos2 {
     control(harness, &format!("Point {number} handle")).center()
 }
 
 /// A free place of the picture, above the curve and away from the handles.
-fn free_place(harness: &Window) -> Pos2 {
+pub(super) fn free_place(harness: &Window) -> Pos2 {
     let area = control(harness, PICTURE);
     pos_at(area, 0.4, 0.2)
 }
@@ -241,9 +242,7 @@ fn the_menu_of_a_handle_sets_the_type_and_removes_the_point() {
 fn the_menu_of_the_picture_adds_and_sets_the_points() {
     let (mut harness, id) = standard();
     let at = free_place(&harness);
-    right_click(&mut harness, at);
-    click_exact(&mut harness, "Add a point here");
-    frames(&mut harness, 2);
+    menu(&mut harness, at, "Add a point here");
     assert!(handle(&harness, 6).distance(at) < 1.0);
     let at = pos_at(control(&harness, PICTURE), 0.7, 0.2);
     right_click(&mut harness, at);

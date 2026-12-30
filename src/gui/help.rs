@@ -6,7 +6,7 @@
 use eframe::egui::{self, Ui};
 
 use super::commands;
-use super::shortcuts::{self, Shortcut};
+use super::shortcuts::{self, Shortcut, system_keys};
 use super::ui_driver::person_only;
 use super::updates::UpdatesUi;
 use crate::updates::UpdateChoices;
@@ -46,9 +46,9 @@ impl Default for HelpUi {
 /// Give the tabs: all, global, the places of the local keys in their order, console.
 pub fn tabs() -> Vec<&'static str> {
     let mut tabs = vec![ALL, GLOBAL];
-    for (place, _, _) in shortcuts::LOCAL {
-        if !tabs.contains(place) {
-            tabs.push(place);
+    for line in shortcuts::local() {
+        if !tabs.contains(&line.place) {
+            tabs.push(line.place);
         }
     }
     tabs.push(CONSOLE);
@@ -127,10 +127,10 @@ impl HelpUi {
                     }
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(
+                        ui.label(system_keys(
                             "Ctrl+Shift+P finds and runs any command. The user guide is in \
                              docs/user-guide.md.",
-                        );
+                        ));
                         self.whats_new |= ui.button("What's new").clicked();
                     });
                 });
@@ -147,11 +147,12 @@ impl HelpUi {
             .max_col_width(HELP_TEXT_WIDTH)
             .show(ui, |ui| {
                 for binding in shortcuts::listed() {
-                    if !matches(&self.search, &[binding.keys, binding.text, GLOBAL]) {
+                    let keys = system_keys(binding.keys);
+                    if !matches(&self.search, &[&keys, binding.label, binding.text, GLOBAL]) {
                         continue;
                     }
                     if ui
-                        .button(egui::RichText::new(binding.keys).monospace())
+                        .button(egui::RichText::new(keys).monospace())
                         .on_hover_text("Click to run")
                         .clicked()
                     {
@@ -170,17 +171,19 @@ impl HelpUi {
             .striped(true)
             .max_col_width(HELP_TEXT_WIDTH)
             .show(ui, |ui| {
-                for (place, keys, text) in shortcuts::LOCAL {
-                    if (self.tab != ALL && self.tab != *place)
-                        || !matches(&self.search, &[place, keys, text])
+                for line in shortcuts::local() {
+                    let place = line.place;
+                    let (keys, text) = (system_keys(line.keys), system_keys(line.text));
+                    if (self.tab != ALL && self.tab != place)
+                        || !matches(&self.search, &[place, line.label, &keys, &text])
                     {
                         continue;
                     }
                     if self.tab == ALL {
-                        ui.weak(*place);
+                        ui.weak(place);
                     }
-                    ui.monospace(*keys);
-                    ui.label(*text);
+                    ui.monospace(keys);
+                    ui.label(text);
                     ui.end_row();
                 }
             });

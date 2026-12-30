@@ -1,12 +1,13 @@
 //! The context menu of the ruler.
 
-use eframe::egui::{Button, Response, Ui};
+use eframe::egui::{Response, Ui};
 use sounder_core::time::TimeSignature;
 
 use super::ArrangementUi;
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::{Action, ClipAction, RangeEdit, SongAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 use crate::gui::{menus, session};
 
 /// The time signatures of the menu.
@@ -67,7 +68,7 @@ fn range_items(
         let range = (range.tracks.as_slice(), range.start, range.end);
         menus::bounce_menu(ui, controller, range, actions);
     }
-    let delete = Button::new("Delete time (close the gap)").shortcut_text("Ctrl+Delete");
+    let delete = menu_button("Delete time (close the gap)", KeyCommand::DeleteTime);
     if ui
         .add_enabled(range.is_some(), delete)
         .why("Delete time: select a time range first (drag on an empty place of a track)")

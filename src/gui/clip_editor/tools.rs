@@ -11,6 +11,7 @@ use super::{ClipEditorUi, midi_tools, note_menu};
 use crate::gui::actions::{Action, DialogAction};
 use crate::gui::info::Hint;
 use crate::gui::line_light;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
 /// The toolbar above the notes: one row, or two rows in a narrow editor.
 pub(super) fn toolbar(
@@ -75,7 +76,13 @@ fn quantize_tools(
     ui.menu_button("⏷", |ui| {
         quantize_controls(ui, &mut state.quantize);
         line_light::separator(ui);
-        if ui.button("Quantize settings… (Ctrl+Shift+U)").clicked() {
+        if ui
+            .add(menu_button(
+                "Quantize settings…",
+                KeyCommand::QuantizeSettings,
+            ))
+            .clicked()
+        {
             state.quantize.window = true;
             ui.close();
         }

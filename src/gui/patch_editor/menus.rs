@@ -8,6 +8,7 @@ use sounder_patch::{ModuleId, ModuleKind, PatchKind};
 use super::interact::paste_part;
 use super::{Hit, OpenGraph, State, clipboard_id};
 use crate::gui::actions::Action;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
 /// Show the right-click menu of the graph at `place` (graph points) for `target`.
 pub(super) fn context_menu(
@@ -38,7 +39,7 @@ pub(super) fn context_menu(
             add_menu(ui, open, state, place, actions);
             let clipboard = ui.data(|d| d.get_temp::<Graph>(clipboard_id()));
             if let Some(part) = clipboard
-                && ui.button("Paste (Ctrl+V)").clicked()
+                && ui.add(menu_button("Paste", KeyCommand::Paste)).clicked()
             {
                 let first = part.modules.first().map_or((0.0, 0.0), |m| m.position);
                 let offset = vec2(place.x - first.0, place.y - first.1);
@@ -66,7 +67,10 @@ fn module_items(
         state.open_sub_patch(id);
         ui.close();
     }
-    if ui.button("Duplicate (Ctrl+D)").clicked() {
+    if ui
+        .add(menu_button("Duplicate", KeyCommand::Duplicate))
+        .clicked()
+    {
         let ids = if state.selected.contains(&id) {
             state.selected.clone()
         } else {
@@ -76,7 +80,10 @@ fn module_items(
         actions.extend(paste_part(open, &path, &part, vec2(24.0, 24.0), state));
         ui.close();
     }
-    if ui.button("Remove (Delete)").clicked() {
+    // Delete removes all selected modules, this entry only this one.
+    let others = state.selected.contains(&id) && state.selected.len() > 1;
+    let key = (!others).then_some(KeyCommand::Delete);
+    if ui.add(menu_button("Remove", key)).clicked() {
         actions.extend(open.edit(&path, "Remove module", |g| {
             let _ = g.remove(id);
         }));

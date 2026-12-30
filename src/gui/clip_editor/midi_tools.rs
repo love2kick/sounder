@@ -12,6 +12,7 @@ use super::{ClipEditorUi, again};
 use crate::controller::NoteTool;
 use crate::gui::actions::{Action, MidiClipAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
 /// The values of the tools with settings. The menu keeps them between uses.
 #[derive(Debug, Clone, PartialEq)]
@@ -309,7 +310,7 @@ pub(super) fn clip_items(
     if ui
         .add_enabled(
             !state.selection.is_empty(),
-            egui::Button::new("Loop to selection (Ctrl+L)"),
+            menu_button("Loop to selection", KeyCommand::LoopNotes),
         )
         .why("Loop to selection: select notes first")
         .clicked()

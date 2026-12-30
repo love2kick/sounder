@@ -260,7 +260,10 @@ the file tables of the architecture.
   (`src/gui/layout_lint.rs`) and the window test
   `controls_keep_their_rects_while_values_change` check these rules.
 - Put new keyboard shortcuts in the tables of `src/gui/shortcuts/` (`global.rs`,
-  or `local.rs` for the keys of one view), so the Help list shows them.
+  or `local/` for the keys of one view), so the Help list shows them.
+- A menu entry with keys is a `shortcuts::menu_button` with its `KeyCommand`. Do not write the
+  keys into the text: the lint test `menus_take_their_keys_from_the_table` finds them. Show keys
+  only if they do the same as the entry (`src/gui/window_tests/menu_keys.rs`).
 - Put a new action into the type of its subject in `src/gui/actions/`. An action that
   only the window runs goes into `actions/window.rs`.
 - For a screenshot of the window, use `SOUNDER_SCREENSHOT` (the window saves

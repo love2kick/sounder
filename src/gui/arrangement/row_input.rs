@@ -14,6 +14,7 @@ use crate::gui::actions::{
 };
 use crate::gui::edge_scroll::shown_part;
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{Shortcut, menu_button};
 use crate::gui::{browser, menus};
 
 /// Show the empty places of all clip rows. The clips come on top of them.
@@ -141,7 +142,7 @@ fn row_menu(
     let range = state.selection.range.as_ref();
     if let Some(range) = range.filter(|range| range.tracks.contains(&track.id)) {
         if ui
-            .add(Button::new("Loop this").shortcut_text("Ctrl+Shift+L"))
+            .add(menu_button("Loop this", Shortcut::LoopThis))
             .hint("Set the loop to the time selection and turn the loop on")
             .clicked()
         {
@@ -153,7 +154,8 @@ fn row_menu(
         menus::bounce_menu(ui, controller, range, actions);
     }
     let bar = MusicalPosition::from_ticks(at, signature).bar;
-    let paste = Button::new(format!("Paste here (bar {bar})")).shortcut_text("Ctrl+V");
+    // No keys here: Ctrl+V and Shift+Insert act at the insert marker, these entries at the pointer.
+    let paste = Button::new(format!("Paste here (bar {bar})"));
     if ui
         .add_enabled(controller.has_clipboard(), paste)
         .why("Paste: nothing is copied. Copy a clip first (Ctrl+C)")
@@ -163,7 +165,7 @@ fn row_menu(
         ui.close();
     }
     if ui
-        .add(Button::new("Insert silence here (1 bar)").shortcut_text("Shift+Insert"))
+        .button("Insert silence here (1 bar)")
         .hint("Move the clips after this place one bar later. A clip over the place is cut.")
         .clicked()
     {

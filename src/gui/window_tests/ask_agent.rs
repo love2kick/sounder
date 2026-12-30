@@ -69,11 +69,11 @@ fn the_mixer_menus_do_not_ask_the_agent() {
     let (mut harness, [_, snare, ..], _) = small_mixer();
     let snare = ChannelTarget::Track(snare);
     let track = name_rect(&harness, snare).center();
-    check_menu_at(&mut harness, track, "Delete the track");
+    check_menu_at(&mut harness, track, "Delete the track Delete");
     let master = name_rect(&harness, ChannelTarget::Master).center();
-    check_menu_at(&mut harness, master, "Add return track");
+    check_menu_at(&mut harness, master, "Add return track Ctrl+Shift+B");
     let eq = control(&harness, snare, "EQ").center();
-    check_menu_at(&mut harness, eq, "Remove (Delete)");
+    check_menu_at(&mut harness, eq, "Remove Delete");
 }
 
 /// The menu of a clip slot has no "Ask the agent", also under "More".
@@ -98,7 +98,7 @@ fn the_arrangement_menus_do_not_ask_the_agent() {
     check_menu_at(&mut harness, Pos2::new(at.x, ruler), "Add locator here");
     let row = harness.state().arrangement.row_rect(track).unwrap();
     let header = row.left_top() + egui::vec2(14.0, row.height() - 8.0);
-    check_menu_at(&mut harness, header, "Delete the track");
+    check_menu_at(&mut harness, header, "Delete the track Delete");
 }
 
 /// The menu of a sample in the browser has no "Ask the agent".

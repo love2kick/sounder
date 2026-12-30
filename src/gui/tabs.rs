@@ -18,6 +18,7 @@ use eframe::egui::{
 
 use super::info::Hint;
 use super::line_light;
+use super::shortcuts::{KeyCommand, Shortcut, menu_button};
 use crate::controller::ClipRef;
 pub use crate::settings::ViewTab;
 
@@ -511,31 +512,34 @@ fn fit(natural: &[f32], room: f32, active: usize) -> (Vec<usize>, f32) {
 /// Show the tab menu and give the change that the user chose.
 fn tab_menu(ui: &mut Ui, index: usize, count: usize, closable: bool) -> Option<Op> {
     let mut op = None;
-    let mut item = |ui: &mut Ui, enabled: bool, text: &str, shortcut: &str, chosen: Op| {
-        let mut button = egui::Button::new(text);
-        if !shortcut.is_empty() {
-            button = button.shortcut_text(shortcut);
-        }
-        if ui.add_enabled(enabled, button).clicked() {
-            op = Some(chosen);
-            ui.close();
-        }
-    };
-    item(ui, closable, "Close", "Ctrl+W", Op::Close(index));
-    item(ui, true, "Close other tabs", "", Op::CloseOthers(index));
+    let mut item =
+        |ui: &mut Ui, enabled: bool, text: &str, keys: Option<KeyCommand>, chosen: Op| {
+            if ui.add_enabled(enabled, menu_button(text, keys)).clicked() {
+                op = Some(chosen);
+                ui.close();
+            }
+        };
+    item(
+        ui,
+        closable,
+        "Close",
+        Shortcut::CloseTab.into(),
+        Op::Close(index),
+    );
+    item(ui, true, "Close other tabs", None, Op::CloseOthers(index));
     ui.separator();
     item(
         ui,
         index > 0,
         "Move to the left",
-        "",
+        None,
         Op::Move(index, index.saturating_sub(1)),
     );
     item(
         ui,
         index + 1 < count,
         "Move to the right",
-        "",
+        None,
         Op::Move(index, index + 1),
     );
     op

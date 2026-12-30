@@ -14,8 +14,9 @@ use super::actions::{Action, DeviceAction};
 use super::info::Hint;
 use super::lfo_panel::{self, off_button};
 use super::lfo_picture::Axes;
-use super::panel_parts::{PanelKnobs, Parts, menu_item};
+use super::panel_parts::{PanelKnobs, Parts, menu_item_with};
 use super::picture::{self, Spot};
+use super::shortcuts::KeyCommand;
 
 /// The steps of the grid from 0 to 100 % of the level.
 const LEVEL_STEPS: f32 = 8.0;
@@ -265,13 +266,25 @@ impl<'a> Drawing<'a> {
         self.parts.reset("Reset drawn shape", &all)
     }
 
-    /// Show the first items of the menu of the picture, or of a `point`.
-    pub fn menu(&self, ui: &mut Ui, point: Option<usize>, actions: &mut Vec<Action>) {
+    /// Show the first items of the menu of the picture, or of a `point`. `draw` tells the keys
+    /// of "Draw this shape".
+    pub fn menu(
+        &self,
+        ui: &mut Ui,
+        (point, draw): (Option<usize>, Option<KeyCommand>),
+        actions: &mut Vec<Action>,
+    ) {
         if let Some(n) = point {
-            menu_item(ui, "Remove point", self.remove_point(n), actions);
+            menu_item_with(
+                ui,
+                "Remove point",
+                KeyCommand::Delete,
+                self.remove_point(n),
+                actions,
+            );
             ui.separator();
         }
-        menu_item(ui, "Draw this shape", self.draw_this(), actions);
+        menu_item_with(ui, "Draw this shape", draw, self.draw_this(), actions);
     }
 
     /// Show the lines and the grids as items of the menu of the picture.

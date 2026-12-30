@@ -7,6 +7,7 @@
 use eframe::egui::{self, Align, Key, Layout, RichText, Ui};
 
 use super::commands::{self, Command, Run};
+use super::shortcuts::system_keys;
 
 /// The number of commands that the list shows.
 const ROWS: usize = 14;
@@ -174,7 +175,7 @@ fn command_row(ui: &mut Ui, command: &Command, selected: bool) -> bool {
     // command with its help text) is cut, and the window keeps its width.
     let response = ui
         .with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.monospace(command.keys);
+            ui.monospace(system_keys(command.keys));
             ui.label(RichText::new(&command.group).weak().small());
             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.add(egui::Button::selectable(selected, &command.name).truncate())

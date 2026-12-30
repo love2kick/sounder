@@ -12,8 +12,9 @@ use super::actions::Action;
 use super::info::Hint;
 use super::lfo_panel::{button_row, edit};
 use super::lfo_picture;
-use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, menu_item_with, panel_width};
 use super::panel_window::DevicePanel;
+use super::shortcuts::KeyCommand;
 use super::theme::Palette;
 use super::{history_picture, label_mono, panel_window, picture, scope_choice, small_mono};
 use crate::controller::Controller;
@@ -277,7 +278,7 @@ impl Panel<'_> {
             "Mute the output"
         };
         let action = (!self.parts.device.bypass).then(|| self.parts.toggle_listen());
-        menu_item(ui, name, action, actions);
+        menu_item_with(ui, name, KeyCommand::PanelSwitch, action, actions);
     }
 
     /// Do the keys of the panel: Up and Down move the reference by 1 Hz, with Shift by 0.1 Hz.

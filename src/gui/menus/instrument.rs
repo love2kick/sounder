@@ -10,6 +10,7 @@ use super::{instrument_label, unfreeze_item};
 use crate::controller::Controller;
 use crate::gui::actions::{Action, InstrumentAction, SelectAction, ShowAction, WindowAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 use crate::gui::sound_chooser::SoundGoal;
 
 /// Give the hover text of the instrument label of a track (see
@@ -138,7 +139,11 @@ pub fn instrument_menu(
     let id = track.id;
     let has_instrument = track.instrument.is_some();
     replace_instrument_item(ui, track, actions);
-    if has_instrument && ui.button("Remove instrument").clicked() {
+    if has_instrument
+        && ui
+            .add(menu_button("Remove instrument", KeyCommand::Delete))
+            .clicked()
+    {
         actions.push(InstrumentAction::Set(id, None).into());
         ui.close();
     }

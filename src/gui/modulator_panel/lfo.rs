@@ -15,6 +15,7 @@ use crate::gui::lfo_panel::{self, button_row, faster, step_menu};
 use crate::gui::lfo_picture::{self, Axes, Drag, LfoHandle, Sides};
 use crate::gui::panel_parts::{PanelKnobs, Parts, menu_item};
 use crate::gui::picture;
+use crate::gui::shortcuts::KeyCommand;
 
 const SPEED: Speed = Speed {
     rate: RATE,
@@ -181,7 +182,8 @@ impl<'a> Panel<'a> {
 
     /// Show the menu of the picture or of a point.
     fn menu(&self, ui: &mut Ui, point: Option<usize>, actions: &mut Vec<Action>) {
-        self.drawing.menu(ui, point, actions);
+        self.drawing
+            .menu(ui, (point, Some(KeyCommand::PanelSwitch)), actions);
         ui.separator();
         self.drawing.menu_settings(ui, actions);
         ui.separator();

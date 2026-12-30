@@ -17,6 +17,7 @@ use crate::gui::actions::{
     Action, AskNameAction, ClipAction, DialogAction, ShowAction, SlotAction,
 };
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, Shortcut, menu_button};
 use crate::gui::{audio_panel, menus};
 use crate::settings::ViewTab;
 
@@ -55,8 +56,12 @@ fn clip_length_items(ui: &mut Ui, at: Slot<'_>, midi: bool, actions: &mut Vec<Ac
 }
 
 /// Show a menu item with its keys. Tell if the user clicked it.
-fn item(ui: &mut Ui, text: impl Into<egui::WidgetText>, keys: &str) -> bool {
-    let clicked = ui.add(Button::new(text).shortcut_text(keys)).clicked();
+fn item<'a>(
+    ui: &mut Ui,
+    text: impl egui::IntoAtoms<'a>,
+    command: impl Into<Option<KeyCommand>>,
+) -> bool {
+    let clicked = ui.add(menu_button(text, command)).clicked();
     if clicked {
         ui.close();
     }
@@ -110,7 +115,7 @@ fn full_menu(
         open_items(ui, at, slot, actions);
         ui.separator();
         source_items(ui, at, slot, actions);
-        if item(ui, "Cut", "Ctrl+X") {
+        if item(ui, "Cut", KeyCommand::Cut) {
             actions.push(SlotAction::CutBlock(block.0, block.1).into());
         }
     });
@@ -126,7 +131,7 @@ fn clip_items(
 ) {
     let clip = at.clip_ref();
     let midi = slot.clip.midi().is_some();
-    if item(ui, "Edit", "") {
+    if item(ui, "Edit", KeyCommand::OpenClip) {
         actions.push(ShowAction::Editor(clip).into());
     }
     if midi {
@@ -138,7 +143,7 @@ fn clip_items(
     ui.menu_button("Loop", |ui| {
         repeat_items(ui, at, slot, selection, actions);
     });
-    if item(ui, "Rename…", "") {
+    if item(ui, "Rename…", None) {
         actions.push(AskNameAction::Clip(clip).into());
     }
     ui.menu_button("Color", |ui| {
@@ -159,7 +164,7 @@ fn overdub_item(ui: &mut Ui, at: Slot<'_>, actions: &mut Vec<Action>) {
     } else {
         ("● Overdub", OVERDUB_HINT)
     };
-    let button = Button::new(text).shortcut_text("R");
+    let button = menu_button(text, KeyCommand::RecordSlot);
     if ui.add(button).hint(hint).clicked() {
         actions.push(SlotAction::Overdub(at.track.id, at.scene).into());
         ui.close();
@@ -176,7 +181,7 @@ fn block_items(
     actions: &mut Vec<Action>,
 ) {
     let (tracks, rows) = block;
-    if item(ui, "Copy", "Ctrl+C") {
+    if item(ui, "Copy", KeyCommand::Copy) {
         actions.push(SlotAction::CopyBlock(tracks.clone(), rows.clone()).into());
     }
     paste_item(ui, at, actions);
@@ -188,11 +193,15 @@ fn block_items(
     } else {
         ""
     };
-    if item(ui, format!("Duplicate to {new}line {}", to + 1), "Ctrl+D") {
+    if item(
+        ui,
+        format!("Duplicate to {new}line {}", to + 1),
+        KeyCommand::Duplicate,
+    ) {
         duplicate(at.controller, state, block, actions);
     }
     let text = if several { "Delete clips" } else { "Delete" };
-    if item(ui, text, "Del") {
+    if item(ui, text, KeyCommand::Delete) {
         actions.push(SlotAction::ClearBlock(tracks.clone(), rows.clone()).into());
     }
 }
@@ -236,10 +245,14 @@ fn open_items(ui: &mut Ui, at: Slot<'_>, slot: &SlotModel, actions: &mut Vec<Act
     let clip = at.clip_ref();
     if let Some(audio) = slot.clip.audio() {
         let on = audio.warp.is_none();
-        if item(ui, if on { "Warp on" } else { "Warp off" }, "W") {
+        if item(
+            ui,
+            if on { "Warp on" } else { "Warp off" },
+            KeyCommand::Warp,
+        ) {
             actions.push(audio_panel::warp_action(clip, on));
         }
-        if item(ui, "Open in the Clip tab", "Ctrl+Shift+W") {
+        if item(ui, "Open in the Clip tab", Shortcut::ClipSettings) {
             actions.push(ShowAction::Editor(clip).into());
         }
     }
@@ -263,7 +276,7 @@ fn source_items(ui: &mut Ui, at: Slot<'_>, slot: &SlotModel, actions: &mut Vec<A
         ui.close();
     }
     from_arrangement_item(ui, at, actions);
-    if item(ui, "Load another file…", "") {
+    if item(ui, "Load another file…", None) {
         actions.push(DialogAction::Slot(track, scene).into());
     }
 }
@@ -275,10 +288,11 @@ fn record_menu(
     slot_state: SlotState,
     actions: &mut Vec<Action>,
 ) {
-    if slot_state == SlotState::Recording && item(ui, "End at the next bar", "R") {
+    if slot_state == SlotState::Recording && item(ui, "End at the next bar", KeyCommand::RecordSlot)
+    {
         actions.push(SlotAction::Press(track, scene).into());
     }
-    if item(ui, "Cancel the recording", "Del") {
+    if item(ui, "Cancel the recording", KeyCommand::Delete) {
         actions.push(SlotAction::CancelRecord(track).into());
     }
 }
@@ -289,22 +303,22 @@ fn empty_menu(ui: &mut Ui, at: Slot<'_>, state: &mut SessionUi, actions: &mut Ve
     let midi = at.track.is_midi();
     if at.track.routing.group {
         ui.weak("A group has no clips.");
-        if item(ui, "Stop the group", "") {
+        if item(ui, "Stop the group", None) {
             actions.push(SlotAction::StopClips(Some(track)).into());
         }
         return;
     }
     if midi {
         let length = bars_text(f64::from(at.controller.line_bars(scene)), 4);
-        if item(ui, format!("New clip, {length}"), "N") {
+        if item(ui, format!("New clip, {length}"), KeyCommand::NewClip) {
             new_clip(at.cell(), &mut state.selection, actions);
         }
-        if item(ui, format!("● Record {length}"), "R") {
+        if item(ui, format!("● Record {length}"), KeyCommand::RecordSlot) {
             state.selection.select(at.cell());
             actions.push(SlotAction::Record(track, scene).into());
         }
     }
-    let keys = if midi { "" } else { "N" };
+    let keys = (!midi).then_some(KeyCommand::NewClip);
     if item(ui, "Load sample or MIDI file…", keys) {
         actions.push(DialogAction::Slot(track, scene).into());
     }
@@ -352,7 +366,7 @@ fn paste_item(ui: &mut Ui, at: Slot<'_>, actions: &mut Vec<Action>) {
     if ui
         .add_enabled(
             at.controller.has_slot_clipboard(),
-            Button::new("Paste").shortcut_text("Ctrl+V"),
+            menu_button("Paste", KeyCommand::Paste),
         )
         .why("Paste: no clip is copied. Copy a clip first (Ctrl+C)")
         .clicked()

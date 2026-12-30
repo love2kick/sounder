@@ -14,6 +14,7 @@ use sounder_model::{MAX_NOTE_CHARS, ProjectNote};
 
 use super::actions::{Action, NoteAction};
 use super::info::Hint;
+use super::shortcuts::{KeyCommand, menu_button};
 use super::theme::Palette;
 use crate::controller::{Controller, NotePlace};
 use crate::project_io::{last_work_text, local_time_text};
@@ -606,14 +607,14 @@ impl NotesUi {
     /// Show the menu of a note.
     fn row_menu(&mut self, ui: &mut Ui, note: &ProjectNote, actions: &mut Vec<Action>) {
         self.selected = Some(note.id);
-        let item = |ui: &mut Ui, text: &str, keys: &str| {
-            let clicked = ui.add(Button::new(text).shortcut_text(keys)).clicked();
+        let item = |ui: &mut Ui, text: &str, command: KeyCommand| {
+            let clicked = ui.add(menu_button(text, command)).clicked();
             if clicked {
                 ui.close();
             }
             clicked
         };
-        if item(ui, "Edit the text", "Shift+Enter") {
+        if item(ui, "Edit the text", KeyCommand::EditNote) {
             self.start_edit(note);
         }
         let done = if note.done {
@@ -621,11 +622,11 @@ impl NotesUi {
         } else {
             "Set to done"
         };
-        if item(ui, done, "Space") {
+        if item(ui, done, KeyCommand::NoteDone) {
             actions.push(NoteAction::Done(note.id, !note.done).into());
         }
         ui.separator();
-        if item(ui, "Delete the note", "Delete") {
+        if item(ui, "Delete the note", KeyCommand::Delete) {
             actions.push(NoteAction::Remove(note.id).into());
         }
     }

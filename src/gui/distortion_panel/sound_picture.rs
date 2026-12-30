@@ -10,6 +10,7 @@ use super::{DRIVE_PER_DRAG, Panel};
 use crate::controller::distortion::split_range;
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::KeyCommand;
 use crate::gui::{label_mono, picture, small_mono};
 
 /// The levels in dB at the top and at the bottom of the picture: the range
@@ -62,7 +63,12 @@ impl Panel<'_> {
         response.context_menu(|ui| {
             let hz = ui.data(|d| d.get_temp::<f32>(self.part_id("menu place", 0)));
             let hz = hz.unwrap_or_else(|| self.center(selected));
-            self.band_menu(ui, self.band_at(hz), hz, actions);
+            self.band_menu(
+                ui,
+                (self.band_at(hz), hz),
+                Some(KeyCommand::AddPoint),
+                actions,
+            );
         });
         response.hint(
             "Double-click a band to split it. Wheel: drive. Right-click for the menu. The filled \
@@ -240,7 +246,7 @@ impl Panel<'_> {
         }
         let moves = [place.level, place.drive];
         (self.parts).learn_menu(&response, &moves, actions, |ui, actions| {
-            self.band_menu(ui, n, self.center(n), actions);
+            self.band_menu(ui, (n, self.center(n)), None, actions);
         });
         let hot = response.hovered() || response.dragged();
         self.band_box(ui, &ui.painter_at(axes.rect), grip, n, (selected, hot));

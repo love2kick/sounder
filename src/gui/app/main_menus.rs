@@ -6,7 +6,7 @@ use super::edit_keys::key_events;
 use crate::gui::actions::{Action, TrackAction, WindowAction};
 use crate::gui::again;
 use crate::gui::info::Hint;
-use crate::gui::shortcuts::Shortcut;
+use crate::gui::shortcuts::{KeyCommand, Shortcut, menu_button};
 
 /// Show the Edit menu. Give the key presses of the chosen item: the place
 /// that has the edit keys (see the status bar) handles them in the next frame.
@@ -16,22 +16,19 @@ pub(super) fn edit_menu(
     last: Option<&again::Repeat>,
     actions: &mut Vec<Action>,
 ) -> Vec<egui::Event> {
-    const ITEMS: [(&str, &str, Key, bool); 7] = [
-        ("Undo", "Ctrl+Z", Key::Z, false),
-        ("Redo", "Ctrl+Shift+Z", Key::Z, true),
-        ("Copy", "Ctrl+C", Key::C, false),
-        ("Paste", "Ctrl+V", Key::V, false),
-        ("Duplicate", "Ctrl+D", Key::D, false),
-        ("Select all", "Ctrl+A", Key::A, false),
-        ("Delete", "Delete", Key::Delete, false),
+    const ITEMS: [(&str, KeyCommand, Key, bool); 7] = [
+        ("Undo", KeyCommand::Global(Shortcut::Undo), Key::Z, false),
+        ("Redo", KeyCommand::Global(Shortcut::Redo), Key::Z, true),
+        ("Copy", KeyCommand::Copy, Key::C, false),
+        ("Paste", KeyCommand::Paste, Key::V, false),
+        ("Duplicate", KeyCommand::Duplicate, Key::D, false),
+        ("Select all", KeyCommand::SelectAll, Key::A, false),
+        ("Delete", KeyCommand::Delete, Key::Delete, false),
     ];
     let mut events = Vec::new();
     ui.menu_button("Edit", |ui| {
-        for (name, keys, key, shift) in ITEMS {
-            if ui
-                .add(egui::Button::new(name).shortcut_text(keys))
-                .clicked()
-            {
+        for (name, command, key, shift) in ITEMS {
+            if ui.add(menu_button(name, command)).clicked() {
                 events = key_events(key, key != Key::Delete, shift);
                 ui.close();
             }
@@ -60,19 +57,19 @@ fn again_items(ui: &mut Ui, last: Option<&again::Repeat>, actions: &mut Vec<Acti
     let items = [
         (
             format!("Again: {name}"),
-            "F4",
+            Shortcut::Again,
             false,
             "Do the last command again, for the clip, the track or the device that you select",
         ),
         (
             "Again on the next".to_owned(),
-            "Shift+F4",
+            Shortcut::AgainNext,
             true,
             "Select the next clip or track, and do the last command there",
         ),
     ];
-    for (text, keys, next, hint) in items {
-        let button = egui::Button::new(text).shortcut_text(keys);
+    for (text, shortcut, next, hint) in items {
+        let button = menu_button(text, shortcut);
         if ui
             .add_enabled(last.is_some(), button)
             .hint(hint)
@@ -103,15 +100,11 @@ pub(super) fn view_menu(
 ) -> Option<Shortcut> {
     let mut chosen = None;
     ui.menu_button("View", |ui| {
-        let full = egui::Button::new("Full screen")
-            .shortcut_text("F11")
-            .selected(fullscreen);
+        let full = menu_button("Full screen", Shortcut::FullScreen).selected(fullscreen);
         if ui.add(full).clicked() {
             chosen = Some(Shortcut::FullScreen);
         }
-        let detail = egui::Button::new("Detail area")
-            .shortcut_text("Ctrl+Shift+D")
-            .selected(detail_shown);
+        let detail = menu_button("Detail area", Shortcut::DetailArea).selected(detail_shown);
         if ui.add(detail).clicked() {
             chosen = Some(Shortcut::DetailArea);
         }
@@ -125,21 +118,19 @@ pub(super) fn view_menu(
         }
         ui.separator();
         ui.weak(format!("Interface size {:.0} %", zoom * 100.0));
-        for (label, keys, shortcut) in [
-            ("Larger interface", "Ctrl+Alt+=", Shortcut::InterfaceLarger),
+        for (label, shortcut) in [
+            ("Larger interface", Shortcut::InterfaceLarger),
             (
                 "Smaller interface",
-                "Ctrl+Alt+-",
                 Shortcut::InterfaceSmaller,
             ),
             (
                 "Interface size 100 %",
-                "Ctrl+Alt+0",
                 Shortcut::InterfaceReset,
             ),
         ] {
             if ui
-                .add(egui::Button::new(label).shortcut_text(keys))
+                .add(menu_button(label, shortcut))
                 .clicked()
             {
                 chosen = Some(shortcut);

@@ -494,7 +494,7 @@ fn key(args: &UiKeyArgs, limits: &Limits) -> Result<(VecDeque<Vec<Event>>, Value
 }
 
 /// Read a key with modifiers, for example `Ctrl+Shift+P`.
-fn parse_key(text: &str) -> Result<(Key, Modifiers), String> {
+pub(super) fn parse_key(text: &str) -> Result<(Key, Modifiers), String> {
     let parts: Vec<&str> = text.split('+').map(str::trim).collect();
     let (name, names) = parts.split_last().ok_or("Give a key.")?;
     let names: Vec<String> = names.iter().map(|n| (*n).to_owned()).collect();

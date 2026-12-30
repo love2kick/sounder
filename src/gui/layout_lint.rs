@@ -1,6 +1,8 @@
 //! A lint over the window sources for the grid rules (phase 125): no egui
 //! value box that grows with its text and no free value label in a row.
 //!
+//! A second lint finds menu entries that write their keys by hand (phase 254).
+//!
 //! The rules are in `AGENTS.md` (GUI rules, "Strict grids"). The cells are
 //! in `sounder_ui::cell`.
 
@@ -147,5 +149,97 @@ fn window_sources_keep_the_grid_rules() {
     assert!(
         found.is_empty(),
         "use sounder_ui::cell (value_text, slider_cell, slider_box) at: {found:#?}"
+    );
+}
+
+/// Tell if `text` is a key or a mouse gesture, for example `Ctrl+D`, `Delete` or `Double-click`.
+fn is_key_text(text: &str) -> bool {
+    let keys = ["Delete", "Insert", "Enter", "Space", "Esc", "Double-click"];
+    let starts = ["Ctrl+", "Cmd+", "Alt+", "Shift+"];
+    let is_function_key = text
+        .strip_prefix('F')
+        .is_some_and(|n| n.parse::<u8>().is_ok());
+    keys.contains(&text) || is_function_key || starts.iter().any(|start| text.starts_with(start))
+}
+
+/// Give the name of the call that has the place at the end of `before` as an argument.
+fn open_call(before: &str) -> &str {
+    let mut closed = 0;
+    for (at, sign) in before.char_indices().rev() {
+        match sign {
+            ')' => closed += 1,
+            '(' if closed > 0 => closed -= 1,
+            '(' => {
+                let name = &before[..at];
+                let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+                return &name[name.trim_end_matches(is_name).len()..];
+            }
+            ';' if closed == 0 => return "",
+            _ => {}
+        }
+    }
+    ""
+}
+
+/// Give the places of `text` that write the keys of a menu entry by hand: a `shortcut_text`, or a
+/// button text that ends with keys in parentheses. The keys come from the table of the shortcuts.
+fn hand_written_keys(name: &str, text: &str) -> Vec<String> {
+    const ENTRIES: [&str; 8] = [
+        "button",
+        "new",
+        "item",
+        "menu_button",
+        "menu_item",
+        "checkbox",
+        "selectable_label",
+        "radio",
+    ];
+    let calls = text.match_indices(".shortcut_text(").map(|(at, _)| at);
+    let ends = text.match_indices(")\"").filter_map(|(end, _)| {
+        let line = &text[text[..end].rfind('\n').map_or(0, |at| at + 1)..end];
+        let (label, keys) = line.rsplit_once('(')?;
+        let quote = end - line.len() + label.rfind('"')?;
+        let is_entry = ENTRIES.contains(&open_call(&text[..quote]));
+        (is_entry && is_key_text(keys)).then_some(end)
+    });
+    calls
+        .chain(ends)
+        .map(|at| format!("{name}:{}", text[..at].lines().count()))
+        .collect()
+}
+
+#[test]
+fn the_lint_finds_keys_that_are_written_by_hand() {
+    for bad in [
+        "ui.add(Button::new(\"Cut\").shortcut_text(\"Ctrl+X\"));",
+        "if ui.button(\"Remove (Delete)\").clicked() {",
+        "item(ui, \"Quantize settings… (Ctrl+Shift+U)\")",
+        "item(ui, if muted { \"Unmute (Alt+click)\" } else { \"Mute\" })",
+        "ui.checkbox(&mut state.on(), \"Keys (F4)\")",
+    ] {
+        assert_eq!(hand_written_keys("x.rs", bad), ["x.rs:1"], "{bad}");
+    }
+    for good in [
+        "ui.add(menu_button(\"Cut\", KeyCommand::Cut));",
+        "ui.button(\"On\").hint(\"Turn it on (Enter)\")",
+        "ui.button(\"Insert silence here (1 bar)\")",
+    ] {
+        assert!(hand_written_keys("x.rs", good).is_empty(), "{good}");
+    }
+}
+
+/// Phase 254: the keys in the menus come only from the table of the shortcuts.
+#[test]
+fn menus_take_their_keys_from_the_table() {
+    let found: Vec<String> = sources()
+        .iter()
+        .filter(|(name, _)| {
+            name != "src/gui/shortcuts/command.rs" && !name.contains("/window_tests/")
+        })
+        .flat_map(|(name, text)| hand_written_keys(name, text))
+        .collect();
+    assert!(
+        found.is_empty(),
+        "use shortcuts::menu_button at: {found:#?}"
     );
 }

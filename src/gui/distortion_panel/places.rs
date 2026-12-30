@@ -40,7 +40,7 @@ impl Panel<'_> {
                         self.select(ui.ctx(), n);
                     }
                     let hz = self.center(n);
-                    response.context_menu(|ui| self.band_menu(ui, n, hz, actions));
+                    response.context_menu(|ui| self.band_menu(ui, (n, hz), None, actions));
                 }
             }
             ui.add_space(8.0);

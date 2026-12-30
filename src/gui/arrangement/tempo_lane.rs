@@ -10,6 +10,7 @@ use super::{ArrangementUi, RULER_HEIGHT};
 use crate::controller::Controller;
 use crate::gui::actions::{Action, SongAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 use crate::gui::theme::Palette;
 
 /// The height of the tempo lane.
@@ -190,7 +191,10 @@ fn point_menu(ui: &mut Ui, index: usize, point: &TempoPoint, actions: &mut Vec<A
     if ui.checkbox(&mut ramp, "Ramp to the next point").changed() {
         actions.push(SongAction::SetTempoRamp(index, ramp).into());
     }
-    if ui.button("Remove tempo point").clicked() {
+    if ui
+        .add(menu_button("Remove tempo point", KeyCommand::RemovePoint))
+        .clicked()
+    {
         actions.push(SongAction::RemoveTempoPoint(index).into());
         ui.close();
     }

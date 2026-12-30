@@ -82,6 +82,7 @@ mod lines;
 mod mdrc;
 mod mdrc_large;
 mod mdrc_pages;
+mod menu_keys;
 mod midi_learn;
 mod midi_panel;
 mod midi_ports;

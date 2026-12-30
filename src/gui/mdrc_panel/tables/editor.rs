@@ -13,6 +13,7 @@ use super::super::{GAP, menu, menu_cell, row_height};
 use crate::controller::mods::ModOwner;
 use crate::gui::actions::{Action, SynthAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 use crate::gui::text::{small_font, small_mono};
 use crate::gui::theme::Palette;
 
@@ -408,10 +409,13 @@ impl<T: TableStep> Editor<'_, T> {
                     selected = Some((step, kind));
                 }
             }
-            if ui.button("Add a step after it").clicked() {
+            if ui
+                .add(menu_button("Add a step after it", KeyCommand::AddStep))
+                .clicked()
+            {
                 self.insert(step, actions);
             }
-            if ui.button("Remove").clicked() {
+            if ui.add(menu_button("Remove", KeyCommand::Delete)).clicked() {
                 self.remove(step, actions);
             }
             let settings = self.table.settings();

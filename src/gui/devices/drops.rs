@@ -113,7 +113,7 @@ pub(super) fn add_target(ui: &mut Ui, chain: &Chain<'_>, actions: &mut Vec<Actio
         accept_device_drop(ui, &button, controller, target, actions);
         let items = |ui: &mut Ui, actions: &mut Vec<Action>| {
             ui.label(RichText::new("Add an effect").strong());
-            if controller.has_copied_device() && ui.button("Paste device (Ctrl+V)").clicked() {
+            if controller.has_copied_device() && ui.button("Paste device").clicked() {
                 actions.push(DeviceAction::Paste(target, None).into());
                 ui.close();
             }

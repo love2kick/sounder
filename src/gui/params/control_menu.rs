@@ -8,6 +8,7 @@ use sounder_model::{MacroTarget, RackOwner};
 use crate::controller::{Controller, LearnTarget};
 use crate::gui::actions::{Action, MidiAction, ModulationAction, RackAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 use crate::gui::{automation_chooser, knob_routes, learn, mod_card, mod_colors, mod_steps};
 
 /// The control whose menu shows.
@@ -17,6 +18,8 @@ pub(super) struct Subject<'a> {
     pub info: &'a ParamInfo,
     /// The MIDI learn target, or `None` for a parameter that cannot be learned.
     pub learn: Option<LearnTarget>,
+    /// Tells if a double-click on the control sets the default value.
+    pub resets: bool,
 }
 
 /// Show the menu item that opens the card of a control with `routes`.
@@ -124,7 +127,10 @@ pub(super) fn control_menu(
         ui.close();
     }
     if ui
-        .button(format!("Default value ({})", info.format(info.default)))
+        .add(menu_button(
+            format!("Default value ({})", info.format(info.default)),
+            subject.resets.then_some(KeyCommand::ResetControl),
+        ))
         .clicked()
     {
         actions.push(action(info.default));

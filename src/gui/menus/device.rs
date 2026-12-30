@@ -10,6 +10,7 @@ use crate::controller::{Controller, DeviceChoice};
 use crate::gui::actions::{Action, DeviceAction, PluginAction, RackAction};
 use crate::gui::devices::plugin_menu;
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
 /// Show the effects as items: the MIDI effects (with `midi`), the built-in
 /// audio effects and the CLAP effects.
@@ -89,8 +90,8 @@ pub fn device_menu(
     }
     move_items(ui, id, position, count, actions);
     if ui
-        .button("Group into a rack")
-        .hint("Put the device into a new rack (Ctrl+G)")
+        .add(menu_button("Group into a rack", KeyCommand::GroupDevice))
+        .hint("Put the device into a new rack")
         .clicked()
     {
         actions.push(RackAction::Group(id).into());
@@ -105,13 +106,16 @@ pub fn device_menu(
     }
     plugin_window_item(ui, controller, Owner::Device(id), actions);
     ui.separator();
-    if ui.button("Duplicate (Ctrl+D)").clicked() {
+    if ui
+        .add(menu_button("Duplicate", KeyCommand::Duplicate))
+        .clicked()
+    {
         actions.push(DeviceAction::Duplicate(id).into());
         ui.close();
     }
     copy_items(ui, controller, (target, id, position), actions);
     ui.separator();
-    if ui.button("Remove (Delete)").clicked() {
+    if ui.add(menu_button("Remove", KeyCommand::Delete)).clicked() {
         actions.push(DeviceAction::Remove(id).into());
         ui.close();
     }
@@ -181,18 +185,18 @@ fn copy_items(
     (target, id, position): (ChannelTarget, DeviceId, usize),
     actions: &mut Vec<Action>,
 ) {
-    if ui.button("Copy (Ctrl+C)").clicked() {
+    if ui.add(menu_button("Copy", KeyCommand::Copy)).clicked() {
         actions.push(DeviceAction::Copy(id).into());
         ui.close();
     }
-    if ui.button("Cut (Ctrl+X)").clicked() {
+    if ui.add(menu_button("Cut", KeyCommand::Cut)).clicked() {
         actions.push(DeviceAction::Cut(id).into());
         ui.close();
     }
     if ui
         .add_enabled(
             controller.has_copied_device(),
-            Button::new("Paste after (Ctrl+V)"),
+            menu_button("Paste after", KeyCommand::Paste),
         )
         .why("Paste: no device is copied. Copy a device first (Ctrl+C)")
         .clicked()

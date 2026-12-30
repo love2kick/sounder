@@ -2815,7 +2815,7 @@ Start, files and settings of the program, in `src/`.
 | `src/gui/menus.rs` | The shared items of the right-click menus and the track colors |
 | `src/gui/menus/` | The menus: `track.rs`, `freeze.rs`, `instrument.rs`, `device.rs`, `routing.rs` |
 | `src/gui/shortcuts.rs` | The keys of a shortcut and the Help list |
-| `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` (keys of one view, for the Help list) |
+| `src/gui/shortcuts/` | The tables: `global.rs` (keys of the window), `local.rs` with `local/panels.rs` and `local/views.rs` (keys and mouse gestures of one view). `command.rs`: `KeyCommand`, the name of a function with keys, and `menu_button`, the menu entry that shows the keys from the tables ("Cmd" on macOS) |
 | `src/gui/versions.rs` | The window "Versions" |
 | `src/gui/pack_window.rs` | The window "Packed project" |
 | `src/gui/work.rs` | `Work`: a task of a view on a worker thread |

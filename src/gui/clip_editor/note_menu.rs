@@ -1,6 +1,6 @@
 //! The right-click menus of the notes and the "Transform" menu.
 
-use eframe::egui::{self, Button, Ui};
+use eframe::egui::{self, Ui};
 
 use super::again::NoteCommand;
 use super::edits::NoteEdit;
@@ -10,10 +10,15 @@ use super::quantize::quantize_selection;
 use super::{ClipEditorUi, again, midi_tools};
 use crate::gui::actions::Action;
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
-/// Show a menu button and close the menu after a click.
-fn item(ui: &mut Ui, text: impl Into<egui::WidgetText>) -> bool {
-    let clicked = ui.button(text).clicked();
+/// Show a menu button with its keys, and close the menu after a click.
+fn item<'a>(
+    ui: &mut Ui,
+    text: impl egui::IntoAtoms<'a>,
+    command: impl Into<Option<KeyCommand>>,
+) -> bool {
+    let clicked = ui.add(menu_button(text, command)).clicked();
     if clicked {
         ui.close();
     }
@@ -28,7 +33,7 @@ pub(super) fn transform_items(
     actions: &mut Vec<Action>,
 ) {
     let mut edit = None;
-    if item(ui, "Legato") {
+    if item(ui, "Legato", None) {
         edit = Some(NoteEdit::Legato);
     }
     ui.horizontal(|ui| {
@@ -54,19 +59,19 @@ pub(super) fn transform_items(
         .hint("The largest velocity change of a humanize");
     });
     ui.separator();
-    if item(ui, "Length × 2") {
+    if item(ui, "Length × 2", None) {
         edit = Some(NoteEdit::ScaleLength(2.0));
     }
-    if item(ui, "Length ÷ 2") {
+    if item(ui, "Length ÷ 2", None) {
         edit = Some(NoteEdit::ScaleLength(0.5));
     }
-    if item(ui, "Octave up (Shift+Up)") {
+    if item(ui, "Octave up", KeyCommand::OctaveUp) {
         edit = Some(NoteEdit::Transpose(12));
     }
-    if item(ui, "Octave down (Shift+Down)") {
+    if item(ui, "Octave down", KeyCommand::OctaveDown) {
         edit = Some(NoteEdit::Transpose(-12));
     }
-    if item(ui, "Split at the insert marker (Ctrl+E)") {
+    if item(ui, "Split at the insert marker", KeyCommand::SplitNotes) {
         edit = Some(NoteEdit::Split(state.insert));
     }
     if let Some(edit) = edit {
@@ -97,29 +102,26 @@ pub(super) fn note_menu(
     actions: &mut Vec<Action>,
 ) {
     let mut edit = None;
-    if item(ui, "Quantize (Ctrl+U)") {
+    if item(ui, "Quantize", KeyCommand::Quantize) {
         quantize_selection(state, clip, actions);
     }
-    if item(ui, "Quantize settings… (Ctrl+Shift+U)") {
+    if item(ui, "Quantize settings…", KeyCommand::QuantizeSettings) {
         state.quantize.window = true;
     }
-    if item(ui, "Legato") {
+    if item(ui, "Legato", None) {
         edit = Some(NoteEdit::Legato);
     }
-    if item(ui, "Duplicate (Ctrl+D)") {
+    if item(ui, "Duplicate", KeyCommand::Duplicate) {
         duplicate_selection(state, clip, actions);
     }
-    if item(ui, "Delete (Delete)") {
+    if item(ui, "Delete", KeyCommand::Delete) {
         delete_selection(state, clip, actions);
     }
     let muted = !state.selection.is_empty() && state.selection.iter().all(|n| n.muted);
     if item(
         ui,
-        if muted {
-            "Unmute (Alt+click)"
-        } else {
-            "Mute (Alt+click)"
-        },
+        if muted { "Unmute" } else { "Mute" },
+        KeyCommand::MuteNotes,
     ) {
         midi_tools::apply_tool(
             ui,
@@ -145,7 +147,7 @@ fn value_menus(ui: &mut Ui) -> Option<NoteEdit> {
     let mut edit = None;
     ui.menu_button("Velocity", |ui| {
         for velocity in [127, 100, 80, 64, 40] {
-            if item(ui, format!("Set {velocity}")) {
+            if item(ui, format!("Set {velocity}"), None) {
                 edit = Some(NoteEdit::Velocity(velocity));
             }
         }
@@ -156,7 +158,7 @@ fn value_menus(ui: &mut Ui) -> Option<NoteEdit> {
             (1.25, "125 %"),
             (1.5, "150 %"),
         ] {
-            if item(ui, format!("Scale {text}")) {
+            if item(ui, format!("Scale {text}"), None) {
                 edit = Some(NoteEdit::ScaleVelocity(factor));
             }
         }
@@ -164,24 +166,24 @@ fn value_menus(ui: &mut Ui) -> Option<NoteEdit> {
     });
     ui.menu_button("Chance", |ui| {
         for chance in [100, 75, 50, 25, 10] {
-            if item(ui, format!("{chance} %")) {
+            if item(ui, format!("{chance} %"), None) {
                 edit = Some(NoteEdit::Chance(chance));
             }
         }
     });
     ui.menu_button("Length", |ui| {
-        if item(ui, "× 2") {
+        if item(ui, "× 2", None) {
             edit = Some(NoteEdit::ScaleLength(2.0));
         }
-        if item(ui, "÷ 2") {
+        if item(ui, "÷ 2", None) {
             edit = Some(NoteEdit::ScaleLength(0.5));
         }
     });
     ui.menu_button("Transpose", |ui| {
-        if item(ui, "Octave up") {
+        if item(ui, "Octave up", KeyCommand::OctaveUp) {
             edit = Some(NoteEdit::Transpose(12));
         }
-        if item(ui, "Octave down") {
+        if item(ui, "Octave down", KeyCommand::OctaveDown) {
             edit = Some(NoteEdit::Transpose(-12));
         }
     });
@@ -198,7 +200,7 @@ pub(super) fn empty_menu(
     if ui
         .add_enabled(
             !state.clipboard.is_empty(),
-            Button::new("Paste here (Ctrl+V)"),
+            menu_button("Paste here", KeyCommand::Paste),
         )
         .why("Paste: no notes are copied. Copy notes first (Ctrl+C)")
         .clicked()
@@ -206,17 +208,17 @@ pub(super) fn empty_menu(
         paste(state, clip, actions);
         ui.close();
     }
-    if item(ui, "Select all (Ctrl+A)") {
+    if item(ui, "Select all", KeyCommand::SelectAll) {
         state.selection = clip.midi.notes().to_vec();
     }
-    if item(ui, "Quantize all notes") {
+    if item(ui, "Quantize all notes", None) {
         state.selection.clear();
         quantize_selection(state, clip, actions);
     }
-    if item(ui, "Quantize settings… (Ctrl+Shift+U)") {
+    if item(ui, "Quantize settings…", KeyCommand::QuantizeSettings) {
         state.quantize.window = true;
     }
-    if item(ui, "Generate…") {
+    if item(ui, "Generate…", None) {
         state.generate.open = true;
     }
 }

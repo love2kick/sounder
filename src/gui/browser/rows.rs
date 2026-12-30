@@ -19,6 +19,7 @@ use crate::candidates::MAX_CANDIDATES;
 use crate::controller::Place;
 use crate::gui::actions::{Action, BrowserAction, ShowAction, SoundAction, WindowAction};
 use crate::gui::info::Hint;
+use crate::gui::shortcuts::{KeyCommand, menu_button};
 
 /// The width of the cell of one mark at the right end of a row in points.
 const MARK_WIDTH: f32 = 16.0;
@@ -330,7 +331,13 @@ impl Rows<'_> {
 
     /// Show the menu of a row.
     fn menu(&mut self, ui: &mut Ui, entry: &Entry, key: &str) {
-        if ui.button(add_text(self.place(entry))).clicked() {
+        if ui
+            .add(menu_button(
+                add_text(self.place(entry)),
+                KeyCommand::UseItem,
+            ))
+            .clicked()
+        {
             self.use_entry(entry);
             ui.close();
         }
@@ -341,7 +348,11 @@ impl Rows<'_> {
         if let BrowserItem::Track(path) = &entry.item {
             self.track_item(ui, path);
         }
-        if entry.item.can_preview() && ui.button("Preview").clicked() {
+        if entry.item.can_preview()
+            && ui
+                .add(menu_button("Preview", KeyCommand::PreviewItem))
+                .clicked()
+        {
             self.push(SoundAction::Preview(entry.item.clone()));
             ui.close();
         }
@@ -374,13 +385,19 @@ impl Rows<'_> {
     /// Show the menu items for the marks "◆" and "✓".
     fn mark_items(&mut self, ui: &mut Ui, key: &str) {
         if self.is_candidate(key) {
-            if ui.button("Remove from candidates").clicked() {
+            if ui
+                .add(menu_button(
+                    "Remove from candidates",
+                    KeyCommand::RemoveCandidate,
+                ))
+                .clicked()
+            {
                 self.push(BrowserAction::RemoveCandidate(key.to_owned()));
                 ui.close();
             }
         } else if ui
-            .button("Add to candidates")
-            .hint("Put it aside to compare it later (Right in the list)")
+            .add(menu_button("Add to candidates", KeyCommand::AddCandidate))
+            .hint("Put it aside to compare it later")
             .clicked()
         {
             self.push(BrowserAction::AddCandidate(key.to_owned()));

@@ -186,11 +186,7 @@ fn the_limit_the_menu_and_clear_with_undo() {
         let mut rows = rects_of(harness, &row_name("limit", n));
         rows.retain(|r| list(harness).contains(r.center()));
         let at = rows.last().unwrap().center();
-        let click = ui_driver::click_events(at, PointerButton::Secondary, Modifiers::NONE, 1);
-        play(harness, click);
-        frames(harness, 2);
-        click_exact(harness, item);
-        frames(harness, 3);
+        super::reverb_panel::menu(harness, at, item);
     };
     menu(&mut harness, 0, "Add to candidates");
     assert_eq!(candidates(&harness).len(), 32);

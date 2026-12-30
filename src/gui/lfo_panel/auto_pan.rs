@@ -13,8 +13,9 @@ use crate::gui::actions::Action;
 use crate::gui::drawn_points::{Drawing, Places};
 use crate::gui::info::Hint;
 use crate::gui::lfo_picture::{self, Axes, Drag, LfoHandle, Sides};
-use crate::gui::panel_parts::{PanelKnobs, Parts, menu_item};
+use crate::gui::panel_parts::{PanelKnobs, Parts, menu_item, menu_item_with};
 use crate::gui::picture;
+use crate::gui::shortcuts::KeyCommand;
 
 /// The short names of the shapes.
 const NAMES: [&str; 8] = [
@@ -218,10 +219,18 @@ impl<'a> Panel<'a> {
     /// Show the menu of the picture or of a point.
     fn menu(&self, ui: &mut Ui, point: Option<usize>, actions: &mut Vec<Action>) {
         let parts = self.parts;
-        self.drawing.menu(ui, point, actions);
+        self.drawing.menu(ui, (point, None), actions);
         ui.separator();
         for (name, phase) in [("Tremolo", 0.0), ("Pan", 180.0)] {
-            menu_item(ui, name, edit(parts, name, vec![(PHASE, phase)]), actions);
+            // Enter goes to the other one of the two.
+            let next = if parts.values[PHASE] == 0.0 {
+                180.0
+            } else {
+                0.0
+            };
+            let key = (phase == next).then_some(KeyCommand::PanelSwitch);
+            let action = edit(parts, name, vec![(PHASE, phase)]);
+            menu_item_with(ui, name, key, action, actions);
         }
         ui.separator();
         menu_item(ui, "Reset drawn shape", self.drawing.reset(), actions);

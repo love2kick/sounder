@@ -1,4 +1,7 @@
+use super::command::{keys_on, table_keys};
+use super::local::ViewKeys;
 use super::*;
+use crate::gui::ui_driver::parse_key;
 
 #[test]
 fn no_two_bindings_have_the_same_keys() {
@@ -88,7 +91,10 @@ fn no_shortcut_has_keys_of_the_desktop() {
         assert!(!taken.contains(&name), "{} belongs to the desktop", name);
     }
     // The texts of the keys in the views name none of them.
-    for (place, keys, text) in LOCAL {
+    for ViewKeys {
+        place, keys, text, ..
+    } in local()
+    {
         for word in format!("{keys} {text}").split([' ', ',', '(', ')', ':', '.']) {
             assert!(!taken.iter().any(|t| t == word), "{place}: {word}");
         }
@@ -161,4 +167,66 @@ fn every_action_has_a_shortcut() {
     for action in all {
         assert!(GLOBAL.iter().any(|b| b.action == action), "{action:?}");
     }
+}
+
+/// Phase 254: the key text of a shortcut names its real key. The menus show this text.
+#[test]
+fn the_texts_of_the_global_keys_name_their_keys() {
+    for binding in listed() {
+        // `Ctrl+4 to Ctrl+8` has the first key of a line for more than one shortcut.
+        let keys = binding.keys.split(" to ").next().unwrap();
+        let keys = keys.replace("++", "+Plus");
+        let parsed = parse_key(&keys).unwrap_or_else(|e| panic!("{keys}: {e}"));
+        assert_eq!(parsed, (binding.key, binding.modifiers), "{keys}");
+        assert!(!binding.label.is_empty(), "{keys} has no label");
+    }
+}
+
+/// The mouse gestures that a menu can show in place of keys.
+const GESTURES: [&str; 3] = ["Double-click", "Alt+click", "Ctrl+drag"];
+
+/// Phase 254: a function of the views has one line with a real key or a gesture, and each
+/// name of a function has a line.
+#[test]
+fn the_functions_of_the_views_have_real_keys() {
+    let lines: Vec<_> = local().filter(|line| line.command.is_some()).collect();
+    for line in &lines {
+        let same = lines.iter().filter(|other| other.command == line.command);
+        assert_eq!(same.count(), 1, "{:?}", line.command);
+        assert!(!line.label.is_empty(), "{:?} has no label", line.command);
+        let keys = line.keys.trim_end_matches(" (piano off)");
+        assert!(
+            GESTURES.contains(&keys) || parse_key(keys).is_ok(),
+            "{keys} is not a key"
+        );
+    }
+    let source = include_str!("command.rs");
+    let start = source.find("pub enum KeyCommand {").unwrap();
+    let names = source[start..].lines().skip(1).take_while(|l| *l != "}");
+    for name in names.map(str::trim).filter(|l| !l.starts_with("//")) {
+        let name = name.trim_end_matches(',');
+        let has_line = lines
+            .iter()
+            .any(|line| line.command.is_some_and(|c| format!("{c:?}") == name));
+        assert!(
+            has_line || name.starts_with("Global("),
+            "{name} has no keys"
+        );
+    }
+}
+
+#[test]
+fn a_command_gives_the_keys_of_the_table() {
+    assert_eq!(table_keys(Shortcut::Save.into()), "Ctrl+S");
+    assert_eq!(table_keys(Shortcut::InterfaceLarger.into()), "Ctrl+Alt+=");
+    assert_eq!(table_keys(Shortcut::LineLight.into()), "");
+    assert_eq!(table_keys(KeyCommand::DeleteTime), "Ctrl+Delete");
+}
+
+#[test]
+fn the_texts_have_cmd_on_macos() {
+    assert_eq!(keys_on("Ctrl+Shift+S", true), "Cmd+Shift+S");
+    assert_eq!(keys_on("Ctrl+C, Ctrl+X", true), "Cmd+C, Cmd+X");
+    assert_eq!(keys_on("Alt+4", true), "Alt+4");
+    assert_eq!(keys_on("Ctrl+Shift+S", false), "Ctrl+Shift+S");
 }

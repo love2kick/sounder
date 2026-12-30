@@ -18,8 +18,9 @@ use sounder_ui::wheel;
 
 use super::actions::{Action, DeviceAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, menu_item_with, panel_width};
 use super::panel_window::DevicePanel;
+use super::shortcuts::KeyCommand;
 use super::{history_picture, knob_link, panel_window, picture};
 use crate::controller::Controller;
 
@@ -351,7 +352,13 @@ impl Panel<'_> {
     /// Show the menu of the picture or of a point.
     fn menu(&self, ui: &mut Ui, point: Option<usize>, actions: &mut Vec<Action>) {
         if let Some(n) = point {
-            menu_item(ui, "Remove point", self.remove_point(n), actions);
+            menu_item_with(
+                ui,
+                "Remove point",
+                KeyCommand::Delete,
+                self.remove_point(n),
+                actions,
+            );
             for (line, name, _) in LINES {
                 menu_item(ui, name, self.set_line(Some(n), line), actions);
             }

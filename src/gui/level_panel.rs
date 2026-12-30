@@ -18,9 +18,10 @@ use sounder_ui::handle::GRIP;
 
 use super::actions::{Action, MixerAction};
 use super::info::Hint;
-use super::panel_parts::{PanelKnobs, Parts, menu_item, panel_width};
+use super::panel_parts::{PanelKnobs, Parts, menu_item, menu_item_with, panel_width};
 use super::panel_window::DevicePanel;
 use super::picture::{self, Shown, Spot};
+use super::shortcuts::KeyCommand;
 use super::{history_picture, panel_window};
 use crate::controller::Controller;
 
@@ -335,7 +336,13 @@ impl Panel<'_> {
                 menu_item(ui, name, self.parts.reset(name, &cuts), actions);
             }
             DeviceKind::Limiter => {
-                menu_item(ui, "Reset loudness", Some(self.reset_loudness()), actions);
+                menu_item_with(
+                    ui,
+                    "Reset loudness",
+                    KeyCommand::PanelSwitch,
+                    Some(self.reset_loudness()),
+                    actions,
+                );
             }
             _ => {}
         }

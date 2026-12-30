@@ -8,6 +8,7 @@ use sounder_io::midi::MidiPort;
 use super::actions::{Action, MidiAction};
 use super::keyboard::ComputerKeyboard;
 use super::midi_ports;
+use super::shortcuts::{Shortcut, menu_check};
 use super::tools::learn_text;
 use super::ui_driver::person_only;
 use crate::controller::Controller;
@@ -81,8 +82,8 @@ pub fn window(
 /// Show the switch "Keys in scale". Tell if the user changed `on`.
 pub fn scale_switch(ui: &mut Ui, controller: &Controller, on: &mut bool) -> bool {
     let scale = controller.keys_scale();
-    let text = "Keys in scale (Ctrl+Alt+K)";
-    let response = ui.add_enabled(scale.is_ok(), egui::Checkbox::new(on, text));
+    let entry = ("Keys in scale", Shortcut::KeysInScale.into());
+    let response = menu_check(ui, scale.is_ok(), on, entry);
     match scale {
         Err(reason) => response.why(reason).changed(),
         Ok(scale) => response

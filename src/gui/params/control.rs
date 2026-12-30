@@ -274,6 +274,7 @@ where
             id: control.id,
             info: control.info,
             learn: control.learn,
+            resets: !control.is_list(),
         };
         // The menu has its own popup id: the context menu of a response closes
         // `response.id.with("popup")` on a left click, the id of the list of a
@@ -350,6 +351,7 @@ where
                 id,
                 info,
                 learn,
+                resets: false,
             };
             control_menu(ui, &subject, &action, actions);
             card_item(ui, id, info, &routes);

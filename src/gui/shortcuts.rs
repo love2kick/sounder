@@ -1,16 +1,18 @@
-//! The keyboard shortcuts of the window and the list for the Help window.
+//! The keyboard shortcuts of the window, the list for the Help window and the keys in the menus.
 //!
 //! The global shortcuts use a modifier key, a function key or a key that the
 //! computer keyboard piano does not use. Thus they do not conflict with the
 //! piano. A text field with the focus gets all keys first.
 
+mod command;
 mod global;
 mod local;
 
 use eframe::egui::{Event, InputState, Key, KeyboardShortcut, Modifiers};
 
+pub use self::command::{KeyCommand, menu_button, menu_check, system_keys};
 pub use self::global::GLOBAL;
-pub use self::local::LOCAL;
+pub use self::local::local;
 
 /// An action of a global shortcut.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +154,7 @@ pub enum Shortcut {
     InterfaceReset,
 }
 
-/// One global shortcut: the key, the modifiers, the action and the text for the list.
+/// One global shortcut: the key, the modifiers, the action and the texts.
 pub struct Binding {
     /// The modifiers. `COMMAND` is Ctrl, or Cmd on macOS.
     pub modifiers: Modifiers,
@@ -160,6 +162,8 @@ pub struct Binding {
     pub key: Key,
     /// The action.
     pub action: Shortcut,
+    /// The short label.
+    pub label: &'static str,
     /// The keys for people, for example `Ctrl+S`.
     pub keys: &'static str,
     /// What the shortcut does.
@@ -170,6 +174,7 @@ const fn bind(
     modifiers: Modifiers,
     key: Key,
     action: Shortcut,
+    label: &'static str,
     keys: &'static str,
     text: &'static str,
 ) -> Binding {
@@ -177,6 +182,7 @@ const fn bind(
         modifiers,
         key,
         action,
+        label,
         keys,
         text,
     }
